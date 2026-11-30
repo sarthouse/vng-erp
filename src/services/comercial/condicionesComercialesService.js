@@ -204,6 +204,27 @@ function replaceListaItems(listaId, items) {
   }
 }
 
+export function listListaPrecioItemsByPlantilla(plantillaId) {
+  const ptId = Number(plantillaId);
+  if (!ptId) return [];
+  const all = listaPrecioItemRepo.query('i')
+    .select(
+      'i.*',
+      "COALESCE(lp.nombre, '') as lista_nombre",
+      "COALESCE(p.nombre, '') as producto_nombre",
+      "COALESCE(p.sku, '') as sku",
+      'COALESCE(p.precio, 0) as precio_catalogo',
+      'p.plantilla_id as producto_plantilla_id',
+      "COALESCE(pt.nombre, '') as plantilla_nombre"
+    )
+    .leftJoin('listas_precios', 'lp', 'lp.id', 'i.lista_precio_id')
+    .leftJoin('productos', 'p', 'p.id', 'i.producto_id')
+    .leftJoin('producto_plantillas', 'pt', 'pt.id', 'i.plantilla_id')
+    .orderBy('i.id', 'ASC')
+    .all();
+  return all.filter(r => Number(r.plantilla_id) === ptId || Number(r.producto_plantilla_id) === ptId);
+}
+
 export function addListaPrecioItem(listaId, it = {}) {
   const prodId = it.producto_id ? Number(it.producto_id) : null;
   const ptId = it.plantilla_id ? Number(it.plantilla_id) : null;
@@ -219,6 +240,26 @@ export function addListaPrecioItem(listaId, it = {}) {
     descuento_pct: Number(it.descuento_pct) || 0,
     cantidad_minima: Math.max(0, Number(it.cantidad_minima) || 1),
   });
+}
+
+export function updateListaPrecioItem(itemId, it = {}) {
+  const row = listaPrecioItemRepo.findById(itemId);
+  if (!row) return false;
+  const prodId = it.producto_id !== undefined ? (it.producto_id ? Number(it.producto_id) : null) : row.producto_id;
+  const ptId = it.plantilla_id !== undefined ? (it.plantilla_id ? Number(it.plantilla_id) : null) : row.plantilla_id;
+  if (!prodId && !ptId) throw new Error('Debe indicar un producto o plantilla');
+  const precioFijo = it.precio_fijo !== undefined
+    ? (it.precio_fijo !== '' && it.precio_fijo !== null ? Number(it.precio_fijo) : null)
+    : row.precio_fijo;
+  listaPrecioItemRepo.update(itemId, {
+    lista_precio_id: it.lista_precio_id ? Number(it.lista_precio_id) : row.lista_precio_id,
+    producto_id: prodId,
+    plantilla_id: ptId,
+    precio_fijo: precioFijo,
+    descuento_pct: it.descuento_pct !== undefined ? (Number(it.descuento_pct) || 0) : row.descuento_pct,
+    cantidad_minima: it.cantidad_minima !== undefined ? Math.max(0, Number(it.cantidad_minima) || 1) : row.cantidad_minima,
+  });
+  return true;
 }
 
 export function deleteListaPrecioItem(itemId) {

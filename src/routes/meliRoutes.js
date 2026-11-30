@@ -1,0 +1,86 @@
+import { json, parseBody } from './http.js';
+import {
+  getMeliConfig,
+  saveMeliConfig,
+  getMeliOAuthUrl,
+  exchangeMeliOAuthCode,
+  testMeliConnection,
+  importarPublicacionesMeli,
+  importarOrdenesMeli,
+  runMeliPollingCycleForCurrentDb,
+  syncStockPreciosMeli,
+  listMeliOrdenes,
+  listMeliPublicaciones,
+  listMeliSyncLogs,
+} from '../services/comercial/meliService.js';
+
+export async function handleMeliRoutes(req, res, pathname, user) {
+  if (!pathname.startsWith('/api/meli')) return false;
+
+  const send = (status, data) => {
+    json(res, status, data);
+    return true;
+  };
+
+  try {
+    if (pathname === '/api/meli/config' && req.method === 'GET') {
+      return send(200, getMeliConfig({ unmask: false }));
+    }
+    if (pathname === '/api/meli/config' && req.method === 'PUT') {
+      return send(200, saveMeliConfig(await parseBody(req), user));
+    }
+    if (pathname === '/api/meli/config/test' && req.method === 'POST') {
+      return send(200, await testMeliConnection());
+    }
+    if (pathname === '/api/meli/oauth/url' && req.method === 'GET') {
+      return send(200, { url: getMeliOAuthUrl() });
+    }
+    if (pathname === '/api/meli/oauth/exchange' && req.method === 'POST') {
+      const b = await parseBody(req);
+      return send(200, await exchangeMeliOAuthCode(b.code, user));
+    }
+    if (pathname === '/api/meli/oauth/callback' && req.method === 'GET') {
+      const qs = new URL(req.url, 'http://localhost').searchParams;
+      const code = qs.get('code');
+      if (!code) return send(400, { error: 'Falta parámetro code de Mercado Libre' });
+      await exchangeMeliOAuthCode(code, user);
+      res.writeHead(302, { Location: '/mercadolibre?oauth=ok' });
+      res.end();
+      return true;
+    }
+
+    if (pathname === '/api/meli/ordenes' && req.method === 'GET') {
+      return send(200, listMeliOrdenes());
+    }
+    if (pathname === '/api/meli/publicaciones' && req.method === 'GET') {
+      return send(200, listMeliPublicaciones());
+    }
+    if (pathname === '/api/meli/logs' && req.method === 'GET') {
+      return send(200, listMeliSyncLogs());
+    }
+
+    if (pathname === '/api/meli/sync/publicaciones' && req.method === 'POST') {
+      const b = await parseBody(req).catch(() => ({}));
+      return send(200, await importarPublicacionesMeli(b, user));
+    }
+    if (pathname === '/api/meli/sync/ordenes' && req.method === 'POST') {
+      const b = await parseBody(req).catch(() => ({}));
+      if (b.polling) {
+        return send(200, await runMeliPollingCycleForCurrentDb({ force: true }));
+      }
+      return send(200, await importarOrdenesMeli(b, user));
+    }
+    if (pathname === '/api/meli/sync/stock' && req.method === 'POST') {
+      const b = await parseBody(req).catch(() => ({}));
+      return send(200, await syncStockPreciosMeli(b.producto_ids || null, { syncStock: true, syncPrice: false }, user));
+    }
+    if (pathname === '/api/meli/sync/precios' && req.method === 'POST') {
+      const b = await parseBody(req).catch(() => ({}));
+      return send(200, await syncStockPreciosMeli(b.producto_ids || null, { syncStock: false, syncPrice: true }, user));
+    }
+
+    return send(404, { error: 'Endpoint Mercado Libre no encontrado' });
+  } catch (err) {
+    return send(err.status || 400, { error: err.message });
+  }
+}

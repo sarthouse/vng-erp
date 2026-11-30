@@ -273,6 +273,7 @@ function bindHeaderColumnPicker(triggerBtn, menuEl, { hiddenCols, onToggle }) {
  * - Ordenamiento por columna (Click-to-sort en encabezados)
  * - Fila de totales opcional (c.sum / c.footer)
  * - Paginación ligera automática cuando hay más de pageSize filas
+ * - Agrupamiento jerárquico desplegable estilo Odoo (groupBy / groupByOptions)
  */
 export function renderDataTable(container, {
   columns = [],
@@ -287,6 +288,11 @@ export function renderDataTable(container, {
   bulkActions = [],
   exportFilename = 'seleccion.csv',
   tableKey = '',
+  groupBy = null,
+  groupByOptions = [],
+  defaultCollapsed = false,
+  groupEmptyLabel = 'Sin definir',
+  renderGroupRow = null,
 } = {}) {
   if (!container) return;
   if (!rows.length) {
@@ -312,6 +318,11 @@ export function renderDataTable(container, {
   let sortDir = container.__veSortDir ?? 1;
   let currentPage = container.__vePage ?? 1;
   let currentPageSize = container.__vePageSize !== undefined ? container.__vePageSize : pageSize;
+  let activeGroupBy = container.__veGroupBy !== undefined
+    ? container.__veGroupBy
+    : (prefs.groupBy !== undefined ? prefs.groupBy : groupBy);
+  const collapsedGroups = container.__veCollapsedGroups || new Set();
+  container.__veCollapsedGroups = collapsedGroups;
 
   const resolveId = typeof getRowId === 'function' ? getRowId : (r, i) => (r?.id !== undefined && r?.id !== null ? r.id : i);
 
@@ -336,19 +347,59 @@ export function renderDataTable(container, {
     }
 
     const totalRows = orderedRows.length;
-    const effectiveSize = paginate ? Number(currentPageSize || 0) : 0;
-    const totalPages = effectiveSize > 0 ? Math.max(1, Math.ceil(totalRows / effectiveSize)) : 1;
-    if (currentPage > totalPages) currentPage = totalPages;
-    if (currentPage < 1) currentPage = 1;
-    container.__vePage = currentPage;
+    const isGrouped = Boolean(activeGroupBy);
+    const groupOpt = typeof activeGroupBy === 'string'
+      ? (groupByOptions || []).find(o => o.key === activeGroupBy) || null
+      : null;
 
-    const startIdx = effectiveSize > 0 ? (currentPage - 1) * effectiveSize : 0;
-    const visibleRows = effectiveSize > 0 && totalRows > effectiveSize
-      ? orderedRows.slice(startIdx, startIdx + effectiveSize)
-      : orderedRows;
+    let groupedEntries = null;
+    let visibleRows = orderedRows;
+    let startIdx = 0;
+    let totalPages = 1;
+    let showPager = false;
+
+    if (isGrouped) {
+      const emptyLbl = groupOpt?.emptyLabel || groupEmptyLabel;
+      const getGroupVal = typeof activeGroupBy === 'function'
+        ? activeGroupBy
+        : (typeof groupOpt?.getValue === 'function'
+          ? groupOpt.getValue
+          : (r) => r?.[activeGroupBy]);
+      const gMap = new Map();
+      for (const r of orderedRows) {
+        const raw = getGroupVal(r);
+        const key = (raw !== null && raw !== undefined && String(raw).trim() !== '') ? String(raw).trim() : emptyLbl;
+        if (!gMap.has(key)) gMap.set(key, []);
+        gMap.get(key).push(r);
+      }
+      groupedEntries = Array.from(gMap.entries()).sort(([ka], [kb]) => {
+        if (ka === emptyLbl && kb !== emptyLbl) return 1;
+        if (kb === emptyLbl && ka !== emptyLbl) return -1;
+        return ka.localeCompare(kb, 'es', { numeric: true });
+      });
+      if (defaultCollapsed && !container.__veCollapsedInitFor?.[String(activeGroupBy)]) {
+        container.__veCollapsedInitFor = { ...(container.__veCollapsedInitFor || {}), [String(activeGroupBy)]: true };
+        for (const [k] of groupedEntries) collapsedGroups.add(k);
+      }
+      visibleRows = [];
+      for (const [k, gRows] of groupedEntries) {
+        if (!collapsedGroups.has(k)) visibleRows.push(...gRows);
+      }
+    } else {
+      const effectiveSize = paginate ? Number(currentPageSize || 0) : 0;
+      totalPages = effectiveSize > 0 ? Math.max(1, Math.ceil(totalRows / effectiveSize)) : 1;
+      if (currentPage > totalPages) currentPage = totalPages;
+      if (currentPage < 1) currentPage = 1;
+      container.__vePage = currentPage;
+
+      startIdx = effectiveSize > 0 ? (currentPage - 1) * effectiveSize : 0;
+      visibleRows = effectiveSize > 0 && totalRows > effectiveSize
+        ? orderedRows.slice(startIdx, startIdx + effectiveSize)
+        : orderedRows;
+      showPager = paginate && totalRows > Math.min(...pageSizeOptions.filter(n => n > 0), pageSize || 25);
+    }
     const fromNum = totalRows === 0 ? 0 : startIdx + 1;
     const toNum = startIdx + visibleRows.length;
-    const showPager = paginate && totalRows > Math.min(...pageSizeOptions.filter(n => n > 0), pageSize || 25);
 
     const idList = visibleRows.map((r, i) => String(resolveId(r, i)));
     const hasFooter = activeColumns.some(c => typeof c.sum === 'function' || c.footer !== undefined);
@@ -356,8 +407,92 @@ export function renderDataTable(container, {
       .map((c, idx) => ({ idx, id: getColId(c, idx), label: c.label }))
       .filter(c => c.label && c.label.toLowerCase() !== 'acciones');
     const showColPicker = toggleableCols.length > 1;
+    const totalColSpan = activeColumns.length + (selectable ? 1 : 0) + (showColPicker ? 1 : 0);
+
+    const renderDataRow = (r, visibleIdx, isTreeChild = false) => {
+      const rid = idList[visibleIdx];
+      return `
+        <tr data-row-id="${esc(rid)}" ${isTreeChild ? 'class="ve-tree-child-row"' : ''}>
+          ${selectable ? `<td class="bulk-col"><input type="checkbox" class="bulk-check" data-bulk-row="${esc(rid)}" /></td>` : ''}
+          ${activeColumns.map(c => {
+            const content = c.render ? c.render(r) : esc(r[c.key] ?? '');
+            const tdCls = [
+              c.align === 'right' ? 'num' : '',
+              c.nowrap ? 'nowrap' : '',
+            ].filter(Boolean).join(' ');
+            return `<td class="${tdCls}">${content}</td>`;
+          }).join('')}
+          ${showColPicker ? '<td class="ve-col-picker-td"></td>' : ''}
+        </tr>
+      `;
+    };
+
+    let tbodyHtml = '';
+    if (groupedEntries) {
+      let cursor = 0;
+      for (const [gKey, gRows] of groupedEntries) {
+        const isCollapsed = collapsedGroups.has(gKey);
+        const caretHtml = `<span class="ve-tree-caret">${isCollapsed ? '▸' : '▾'}</span>`;
+        if (typeof renderGroupRow === 'function') {
+          tbodyHtml += `<tr class="ve-tree-group-row" data-ve-group="${esc(gKey)}">${renderGroupRow(gKey, gRows, isCollapsed, caretHtml, activeColumns, { selectable, showColPicker })}</tr>`;
+        } else {
+          const hasGroupSums = activeColumns.some(c => typeof c.sum === 'function');
+          if (hasGroupSums) {
+            tbodyHtml += `
+              <tr class="ve-tree-group-row" data-ve-group="${esc(gKey)}">
+                ${selectable ? '<td class="bulk-col"></td>' : ''}
+                ${activeColumns.map((c, idx) => {
+                  if (idx === 0) {
+                    return `<td>${caretHtml}<span>${esc(gKey)}</span><span class="ve-tree-badge">(${gRows.length})</span></td>`;
+                  }
+                  if (typeof c.sum === 'function') {
+                    return `<td class="${c.align === 'right' ? 'num' : ''}">${c.sum(gRows)}</td>`;
+                  }
+                  return '<td></td>';
+                }).join('')}
+                ${showColPicker ? '<td class="ve-col-picker-td"></td>' : ''}
+              </tr>
+            `;
+          } else {
+            tbodyHtml += `
+              <tr class="ve-tree-group-row" data-ve-group="${esc(gKey)}">
+                <td colspan="${totalColSpan}">${caretHtml}<span>${esc(gKey)}</span><span class="ve-tree-badge">(${gRows.length})</span></td>
+              </tr>
+            `;
+          }
+        }
+        if (!isCollapsed) {
+          for (let j = 0; j < gRows.length; j++) {
+            tbodyHtml += renderDataRow(gRows[j], cursor, true);
+            cursor++;
+          }
+        }
+      }
+    } else {
+      tbodyHtml = visibleRows.map((r, i) => renderDataRow(r, i, false)).join('');
+    }
+
+    const showGroupBar = (groupByOptions && groupByOptions.length > 0) || isGrouped;
 
     container.innerHTML = `
+      ${showGroupBar ? `
+        <div class="ve-table-groupbar">
+          <div class="ve-table-groupbar-left">
+            ${groupByOptions.length ? `
+              <span class="muted nowrap">Agrupar por:</span>
+              <select class="w-auto ve-group-select" data-ve-group-by aria-label="Agrupar por">
+                <option value="">Sin agrupar</option>
+                ${groupByOptions.map(o => `<option value="${esc(o.key)}" ${activeGroupBy === o.key ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+              </select>
+            ` : ''}
+            ${isGrouped ? `
+              <button type="button" class="btn btn-sm" data-ve-expand-all>Expandir todo</button>
+              <button type="button" class="btn btn-sm" data-ve-collapse-all>Contraer todo</button>
+            ` : ''}
+          </div>
+          ${isGrouped ? `<span class="muted ve-table-groupbar-meta">${groupedEntries.length} grupos · ${totalRows} registros</span>` : ''}
+        </div>
+      ` : ''}
       ${selectable ? renderBulkBarHtml(bulkActions) : ''}
       <div class="table-wrap">
         <table class="data-table">
@@ -381,20 +516,7 @@ export function renderDataTable(container, {
             </tr>
           </thead>
           <tbody>
-            ${visibleRows.map((r, i) => `
-              <tr data-row-id="${esc(idList[i])}">
-                ${selectable ? `<td class="bulk-col"><input type="checkbox" class="bulk-check" data-bulk-row="${esc(idList[i])}" /></td>` : ''}
-                ${activeColumns.map(c => {
-                  const content = c.render ? c.render(r) : esc(r[c.key] ?? '');
-                  const tdCls = [
-                    c.align === 'right' ? 'num' : '',
-                    c.nowrap ? 'nowrap' : '',
-                  ].filter(Boolean).join(' ');
-                  return `<td class="${tdCls}">${content}</td>`;
-                }).join('')}
-                ${showColPicker ? '<td class="ve-col-picker-td"></td>' : ''}
-              </tr>
-            `).join('')}
+            ${tbodyHtml}
           </tbody>
           ${hasFooter ? `
             <tfoot>
@@ -471,6 +593,36 @@ export function renderDataTable(container, {
       if (currentPage < totalPages) { currentPage++; drawTable(); }
     });
 
+    container.querySelector('[data-ve-group-by]')?.addEventListener('change', (e) => {
+      activeGroupBy = e.target.value || null;
+      container.__veGroupBy = activeGroupBy;
+      collapsedGroups.clear();
+      currentPage = 1;
+      savePrefs({ ...loadPrefs(), hiddenCols: [...hiddenCols], groupBy: activeGroupBy });
+      drawTable();
+    });
+
+    container.querySelector('[data-ve-expand-all]')?.addEventListener('click', () => {
+      collapsedGroups.clear();
+      drawTable();
+    });
+
+    container.querySelector('[data-ve-collapse-all]')?.addEventListener('click', () => {
+      if (groupedEntries) {
+        for (const [k] of groupedEntries) collapsedGroups.add(k);
+        drawTable();
+      }
+    });
+
+    container.querySelectorAll('[data-ve-group]').forEach(tr => {
+      tr.addEventListener('click', () => {
+        const gKey = tr.dataset.veGroup;
+        if (collapsedGroups.has(gKey)) collapsedGroups.delete(gKey);
+        else collapsedGroups.add(gKey);
+        drawTable();
+      });
+    });
+
     if (showColPicker) {
       bindHeaderColumnPicker(
         container.querySelector('[data-ve-col-toggle]'),
@@ -478,7 +630,7 @@ export function renderDataTable(container, {
         {
           hiddenCols,
           onToggle: () => {
-            savePrefs({ hiddenCols: [...hiddenCols] });
+            savePrefs({ ...loadPrefs(), hiddenCols: [...hiddenCols] });
             drawTable();
           },
         }

@@ -205,6 +205,7 @@ const REGISTRY = {
       es_taller: Number(c.es_taller || 0),
       es_empleado: Number(c.es_empleado || 0),
       notas: c.notas || '',
+      custom_fields: parseJsonSafe(c.custom_fields_json, {}),
     })),
     importItem: (item, { mode }) => {
       const nombre = normStr(item.nombre);
@@ -231,6 +232,7 @@ const REGISTRY = {
         es_taller: item.es_taller ? 1 : 0,
         es_empleado: item.es_empleado ? 1 : 0,
         observaciones: normStr(item.observaciones ?? item.notas),
+        ...(item.custom_fields !== undefined ? { custom_fields: item.custom_fields } : {}),
       };
       if (existing) {
         if (mode === 'skip_existing') return 'skipped';
@@ -283,6 +285,7 @@ const REGISTRY = {
         se_vende: Number(pt.se_vende || 0),
         cuenta_venta_codigo: pt.cuenta_venta_id ? (ctas.get(pt.cuenta_venta_id) || '') : '',
         cuenta_compra_codigo: pt.cuenta_compra_id ? (ctas.get(pt.cuenta_compra_id) || '') : '',
+        custom_fields: parseJsonSafe(pt.custom_fields_json, {}),
         variantes: allProds
           .filter(p => Number(p.plantilla_id) === Number(pt.id))
           .map(p => ({
@@ -293,6 +296,7 @@ const REGISTRY = {
             precio: Number(p.precio || 0),
             stock_minimo: Number(p.stock_minimo || 0),
             combinacion: parseJsonSafe(p.combinacion_json, {}),
+            custom_fields: parseJsonSafe(p.custom_fields_json, {}),
           })),
       }));
     },
@@ -324,6 +328,7 @@ const REGISTRY = {
           se_vende: item.se_vende ? 1 : 0,
           cuenta_venta_id: ctaV || existing.cuenta_venta_id || null,
           cuenta_compra_id: ctaC || existing.cuenta_compra_id || null,
+          ...(item.custom_fields !== undefined ? { custom_fields: item.custom_fields } : {}),
         };
         plantillaRepo.validate(updData, { partial: true });
         plantillaRepo.update(existing.id, updData);

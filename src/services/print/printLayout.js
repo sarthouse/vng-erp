@@ -196,3 +196,25 @@ export function drawTicketHeader(doc, { wMm, m, copyLabel, titulo, letra, codAfi
   doc.line(m, y, wMm - m, y, { color: '#0F1F2A', lineWidth: 0.4 });
   return { y: y + 2.2, sz, w };
 }
+
+export function drawCustomFieldsBlock(doc, defs = [], values = {}, { x, y, maxW, title = 'Datos Adicionales', size = 7.2 } = {}) {
+  const active = (defs || []).filter(d => Number(d.activo) !== 0 && Number(d.visible_en_pdf) === 1);
+  const vals = values && typeof values === 'object' ? values : {};
+  const lines = [];
+  for (const d of active) {
+    const v = vals[d.nombre_tecnico];
+    if (v === undefined || v === null || v === '') continue;
+    const formatted = d.tipo === 'boolean' ? (v ? 'Sí' : 'No') : d.tipo === 'date' ? fmtDateAr(v) : String(v);
+    lines.push(`${d.etiqueta}: ${formatted}`);
+  }
+  if (!lines.length) return y;
+  let curY = y;
+  if (title) {
+    doc.text(title, x, curY, { size, bold: true });
+    curY += 3.8;
+  }
+  for (const line of lines) {
+    curY = doc.textBlock(line, x, curY, maxW, { size, color: '#334155', lineHeight: 1.2 });
+  }
+  return curY;
+}

@@ -63,37 +63,70 @@ export async function renderConfigView() {
     ].join('');
   };
 
-  const DEFAULT_CTA_FIELDS = [
-    // Comercial e Impuestos
-    { key: 'cta_clientes_id', label: 'Clientes / Deudores por Ventas', def: '1.1.03' },
-    { key: 'cta_proveedores_id', label: 'Proveedores', def: '2.1.01' },
-    { key: 'cta_ventas_id', label: 'Ventas por Defecto', def: '4.1.01' },
-    { key: 'cta_compras_id', label: 'Compras / Costo Mercadería por Defecto', def: '5.1.01' },
-    { key: 'cta_iva_credito_id', label: 'IVA Crédito Fiscal', def: '1.1.04' },
-    { key: 'cta_iva_debito_id', label: 'IVA Débito Fiscal', def: '2.1.02' },
-    { key: 'cta_iva_pagar_id', label: 'IVA a Pagar (Posición Mensual)', def: '2.1.05' },
-    { key: 'cta_perc_sufridas_id', label: 'Percepciones y Retenciones Sufridas', def: '1.1.05' },
-    { key: 'cta_ret_depositar_id', label: 'Percepciones / Retenciones a Depositar', def: '2.1.03' },
-    // Inventario, Producción y Tesorería
-    { key: 'cta_mercaderias_id', label: 'Bienes de Cambio / Mercaderías', def: '1.1.06' },
-    { key: 'cta_cmv_id', label: 'Costo de Mercadería Vendida (CMV)', def: '5.1.01' },
-    { key: 'cta_mano_obra_id', label: 'Mano de Obra / Talleres / Sueldos Prod.', def: '5.1.02' },
-    { key: 'cta_valores_depositar_id', label: 'Valores a Depositar (Cheques Terceros)', def: '1.1.07' },
-    { key: 'cta_cheques_diferidos_id', label: 'Cheques Diferidos a Pagar', def: '2.1.04' },
-    // Contabilidad y Activos Fijos
-    { key: 'cta_dif_cambio_pos_id', label: 'Diferencia de Cambio Positiva', def: '4.2.01' },
-    { key: 'cta_dif_cambio_neg_id', label: 'Diferencia de Cambio Negativa', def: '5.2.08' },
-    { key: 'cta_resultado_ejercicio_id', label: 'Resultado del Ejercicio (Cierre)', def: '3.2.01' },
-    { key: 'cta_bienes_uso_id', label: 'Bienes de Uso (Activos Fijos)', def: '1.2.01' },
-    { key: 'cta_amort_acum_id', label: 'Amortizaciones Acumuladas', def: '1.2.02' },
-    { key: 'cta_amort_gasto_id', label: 'Amortizaciones del Ejercicio', def: '5.2.09' },
-    { key: 'cta_gastos_id', label: 'Otros Gastos Operativos / Baja Activos', def: '5.2.07' },
-    // RRHH y Nómina
-    { key: 'cta_sueldos_admin_id', label: 'Sueldos y Cargas Sociales (Admin)', def: '5.2.06' },
-    { key: 'cta_sueldos_pagar_id', label: 'Sueldos y Jornales a Pagar', def: '2.1.06' },
-    { key: 'cta_cargas_pagar_id', label: 'Cargas Sociales y Retenciones a Depositar', def: '2.1.07' },
-    { key: 'cta_sindicato_pagar_id', label: 'Cuota Sindical a Depositar', def: '2.1.08' },
+  const DEFAULT_CTA_SECTIONS = [
+    {
+      title: 'Comercial',
+      subtitle: 'Cuentas corrientes de clientes/proveedores y resultados principales de facturación.',
+      fields: [
+        { key: 'cta_clientes_id', label: 'Clientes / Deudores por Ventas', def: '1.1.03' },
+        { key: 'cta_proveedores_id', label: 'Proveedores', def: '2.1.01' },
+        { key: 'cta_ventas_id', label: 'Ventas por Defecto', def: '4.1.01' },
+        { key: 'cta_compras_id', label: 'Compras / Costo Mercadería por Defecto', def: '5.1.01' },
+      ],
+    },
+    {
+      title: 'Impuestos y ARCA',
+      subtitle: 'Crédito/Débito fiscal de IVA, posición mensual y retenciones o percepciones.',
+      fields: [
+        { key: 'cta_iva_credito_id', label: 'IVA Crédito Fiscal', def: '1.1.04' },
+        { key: 'cta_iva_debito_id', label: 'IVA Débito Fiscal', def: '2.1.02' },
+        { key: 'cta_iva_pagar_id', label: 'IVA a Pagar (Posición Mensual)', def: '2.1.05' },
+        { key: 'cta_perc_sufridas_id', label: 'Percepciones y Retenciones Sufridas', def: '1.1.05' },
+        { key: 'cta_ret_depositar_id', label: 'Percepciones / Retenciones a Depositar', def: '2.1.03' },
+      ],
+    },
+    {
+      title: 'Inventario y Producción',
+      subtitle: 'Valuación de mercaderías, costo de mercadería vendida y mano de obra productiva.',
+      fields: [
+        { key: 'cta_mercaderias_id', label: 'Bienes de Cambio / Mercaderías', def: '1.1.06' },
+        { key: 'cta_cmv_id', label: 'Costo de Mercadería Vendida (CMV)', def: '5.1.01' },
+        { key: 'cta_mano_obra_id', label: 'Mano de Obra / Talleres / Sueldos Prod.', def: '5.1.02' },
+      ],
+    },
+    {
+      title: 'Tesorería y Diferencias de Cambio',
+      subtitle: 'Cartera de cheques y resultados por valuación en moneda extranjera.',
+      fields: [
+        { key: 'cta_valores_depositar_id', label: 'Valores a Depositar (Cheques Terceros)', def: '1.1.07' },
+        { key: 'cta_cheques_diferidos_id', label: 'Cheques Diferidos a Pagar', def: '2.1.04' },
+        { key: 'cta_dif_cambio_pos_id', label: 'Diferencia de Cambio Positiva', def: '4.2.01' },
+        { key: 'cta_dif_cambio_neg_id', label: 'Diferencia de Cambio Negativa', def: '5.2.08' },
+      ],
+    },
+    {
+      title: 'Activos Fijos y Cierre Contable',
+      subtitle: 'Bienes de uso, amortizaciones, bajas patrimoniales y resultado del ejercicio.',
+      fields: [
+        { key: 'cta_bienes_uso_id', label: 'Bienes de Uso (Activos Fijos)', def: '1.2.01' },
+        { key: 'cta_amort_acum_id', label: 'Amortizaciones Acumuladas', def: '1.2.02' },
+        { key: 'cta_amort_gasto_id', label: 'Amortizaciones del Ejercicio', def: '5.2.09' },
+        { key: 'cta_gastos_id', label: 'Otros Gastos Operativos / Baja Activos', def: '5.2.07' },
+        { key: 'cta_resultado_ejercicio_id', label: 'Resultado del Ejercicio (Cierre)', def: '3.2.01' },
+      ],
+    },
+    {
+      title: 'RRHH y Nómina',
+      subtitle: 'Devengamiento de sueldos administrativos, cargas sociales y aportes a depositar.',
+      fields: [
+        { key: 'cta_sueldos_admin_id', label: 'Sueldos y Cargas Sociales (Admin)', def: '5.2.06' },
+        { key: 'cta_sueldos_pagar_id', label: 'Sueldos y Jornales a Pagar', def: '2.1.06' },
+        { key: 'cta_cargas_pagar_id', label: 'Cargas Sociales y Retenciones a Depositar', def: '2.1.07' },
+        { key: 'cta_sindicato_pagar_id', label: 'Cuota Sindical a Depositar', def: '2.1.08' },
+      ],
+    },
   ];
+  const DEFAULT_CTA_FIELDS = DEFAULT_CTA_SECTIONS.flatMap(s => s.fields);
 
   const tabs = [
     { id: 'empresa', label: 'Empresa y Fiscal' },
@@ -375,25 +408,40 @@ export async function renderConfigView() {
     </section>
 
     <section class="config-tab-panel ${activeConfigTab === 'cuentas_contables' ? 'active' : ''}" data-config-panel="cuentas_contables">
-      <div class="card">
+      <div class="card mb-md">
         <div class="card-header">
           <div>
             <h2>Cuentas Contables por Defecto</h2>
-            <span class="muted text-md">Cuentas utilizadas automáticamente en asientos de ventas, compras, impuestos, inventario, tesorería, activos fijos, nómina y cierres cuando no hay una cuenta específica en el ítem o diario.</span>
+            <span class="muted text-md">Cuentas utilizadas automáticamente en asientos cuando no hay una cuenta específica en el ítem o diario.</span>
           </div>
+          <button type="submit" form="form-cuentas-defecto" class="btn btn-primary">Guardar Cuentas por Defecto</button>
         </div>
-        <form id="form-cuentas-defecto" class="form-grid">
-          ${DEFAULT_CTA_FIELDS.map(f => `
-            <label>
-              <span>${esc(f.label)}</span>
-              <select name="${f.key}">${ctaOptions(empresa[f.key], f.def)}</select>
-            </label>
-          `).join('')}
-          <div class="full modal-footer">
-            <button type="submit" class="btn btn-primary">Guardar Cuentas por Defecto</button>
-          </div>
-        </form>
       </div>
+      <form id="form-cuentas-defecto">
+        ${DEFAULT_CTA_SECTIONS.map(sec => `
+          <div class="card mb-md">
+            <div class="card-header">
+              <div>
+                <h3>${esc(sec.title)}</h3>
+                <span class="muted text-sm">${esc(sec.subtitle)}</span>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="form-grid mb-0">
+                ${sec.fields.map(f => `
+                  <label>
+                    <span>${esc(f.label)}</span>
+                    <select name="${f.key}">${ctaOptions(empresa[f.key], f.def)}</select>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `).join('')}
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary">Guardar Cuentas por Defecto</button>
+        </div>
+      </form>
     </section>
 
     <section class="config-tab-panel ${activeConfigTab === 'importacion' ? 'active' : ''}" data-config-panel="importacion">

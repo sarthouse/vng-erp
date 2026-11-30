@@ -77,8 +77,14 @@ export async function renderPlantillasView() {
 
     renderDataTable(root.querySelector('#plt-table-wrap'), {
       rows: filtered,
+      tableKey: 'plantillas',
       emptyText: 'No hay plantillas que coincidan con el filtro.',
       exportFilename: `productos_${new Date().toISOString().slice(0, 10)}.csv`,
+      groupByOptions: [
+        { key: 'categoria', label: 'Categoría', emptyLabel: 'Sin categoría' },
+        { key: 'tipo', label: 'Tipo', emptyLabel: 'Sin tipo' },
+        { key: 'proveedor_nombre', label: 'Proveedor', emptyLabel: 'Sin proveedor' },
+      ],
       bulkActions: [
         {
           id: 'eliminar',
@@ -204,17 +210,18 @@ export async function renderPlantillasView() {
       { label: 'Vendibles', value: String(plantillas.filter(p => p.se_vende).length), tone: 'success' },
     ]);
 
-    root.querySelectorAll('[data-del-pt]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        if (!(await showConfirmModal('¿Eliminar esta plantilla y sus variantes?'))) return;
-        try {
-          await api(`/api/plantillas/${btn.dataset.delPt}`, { method: 'DELETE' });
-          toast('Plantilla eliminada');
-          await renderPlantillasView();
-        } catch (err) {
-          toast(err.message, true);
-        }
-      });
+    const tableWrap = root.querySelector('#plt-table-wrap');
+    tableWrap?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-del-pt]');
+      if (!btn) return;
+      if (!(await showConfirmModal('¿Eliminar esta plantilla y sus variantes?'))) return;
+      try {
+        await api(`/api/plantillas/${btn.dataset.delPt}`, { method: 'DELETE' });
+        toast('Plantilla eliminada');
+        await renderPlantillasView();
+      } catch (err) {
+        toast(err.message, true);
+      }
     });
   };
 

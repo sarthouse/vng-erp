@@ -19,6 +19,7 @@ import {
 import { generarAsientoNomina } from './rrhh/nominaService.js';
 import { getCurrentDbName, runWithDatabase } from '../db.js';
 import { syncStockProductosPostCommit } from './comercial/wooService.js';
+import { syncStockMeliPostCommit } from './comercial/meliService.js';
 
 const productoEvtRepo = new BaseRepository({ model: MODELS.productos });
 const ventaEvtRepo = new BaseRepository({ model: MODELS.ventas });
@@ -195,6 +196,7 @@ export function registerDomainSubscribers() {
     const dbName = getCurrentDbName();
     setImmediate(() => {
       runWithDatabase(dbName, () => syncStockProductosPostCommit(productIds)).catch(() => {});
+      runWithDatabase(dbName, () => syncStockMeliPostCommit(productIds)).catch(() => {});
     });
   }, { id: 'operacion_stock.confirmada:woo_stock_sync', priority: 90 });
 }

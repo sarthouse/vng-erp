@@ -33,6 +33,7 @@ import {
 import { renderComprasView, renderCompraFormView } from './views/comercial/comprasView.js';
 import { renderVentasView, renderVentaFormView } from './views/comercial/ventasView.js';
 import { renderWooView } from './views/comercial/wooView.js';
+import { renderMeliView } from './views/comercial/meliView.js';
 import { renderComercialReglasView } from './views/comercial/comercialReglasView.js';
 import { renderCondicionesComercialesView } from './views/comercial/condicionesComercialesView.js';
 import { renderOrdenesCompraView } from './views/comercial/ordenesCompraView.js';
@@ -84,6 +85,7 @@ addRoute('/compras/:id', (_c, params) => renderCompraFormView(params), 'comercia
 
 addRoute('/ventas', () => renderVentasView(), 'comercial.ver');
 addRoute('/woo', () => renderWooView(), 'comercial.ver');
+addRoute('/mercadolibre', () => renderMeliView(), 'comercial.ver');
 addRoute('/ordenes-compra', () => renderOrdenesCompraView(), 'comercial.ver');
 addRoute('/ventas/reglas', () => renderComercialReglasView(), 'comercial.ver');
 addRoute('/condiciones-comerciales', () => renderCondicionesComercialesView(), 'comercial.ver');

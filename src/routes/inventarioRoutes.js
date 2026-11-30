@@ -135,8 +135,17 @@ export async function handleInventarioRoutes(req, res, pathname, user) {
     return true;
   }
   if (plantMatch && req.method === 'DELETE') {
-    prodCatSvc.deletePlantilla(Number(plantMatch[1]));
-    json(res, 200, { ok: true });
+    try {
+      const deleted = prodCatSvc.deletePlantilla(Number(plantMatch[1]));
+      if (!deleted) json(res, 404, { error: 'Plantilla no encontrada' });
+      else json(res, 200, { ok: true });
+    } catch (e) {
+      if (String(e.message).includes('FOREIGN KEY') || String(e.message).includes('constraint')) {
+        json(res, 409, { error: 'No se puede eliminar la plantilla porque tiene recetas, movimientos de stock o comprobantes asociados.' });
+      } else {
+        json(res, 400, { error: e.message });
+      }
+    }
     return true;
   }
 

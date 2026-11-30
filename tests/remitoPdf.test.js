@@ -204,5 +204,6 @@ test('Venta PDF soporta ticket80 y ticket58 con CAE, QR fiscal y leyenda RG 5003
     assert.ok(str.includes('Vto CAE: 03/12/2026'), `${formato} debe incluir Vto CAE`);
     assert.ok(str.includes('Conserve su ticket'), `${formato} debe incluir print_pie_comprobante`);
     assert.ok(str.includes('27.618'), `${formato} debe incluir leyenda RG 5003/21 para Factura A a Monotributo`);
+    assert.ok(str.includes(' re\n') || str.includes('re\nf\n') || str.includes(' re '), `${formato} debe dibujar el QR fiscal AFIP`);
   }
 });

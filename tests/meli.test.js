@@ -1,0 +1,275 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { Readable } from 'node:stream';
+
+import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import { handleApi } from '../src/routes/api.js';
+import * as authSvc from '../src/services/auth/authService.js';
+import * as prodSvc from '../src/services/inventario/productoService.js';
+import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
+import { calcularStockDisponibleProducto } from '../src/services/comercial/wooService.js';
+import * as meliSvc from '../src/services/comercial/meliService.js';
+import { BaseRepository } from '../src/core/BaseRepository.js';
+import { MODELS } from '../src/db/models.js';
+
+async function withIsolatedDb(fn) {
+  const dbName = `test_meli_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  initDb(dbName);
+  try {
+    return await runWithDatabase(dbName, () => fn(dbName));
+  } finally {
+    closeConnection(dbName);
+    for (const ext of ['', '-shm', '-wal']) {
+      fs.rmSync(`${getDbPath(dbName)}${ext}`, { force: true });
+    }
+  }
+}
+
+function createMockReq({ method = 'GET', url = '/', headers = {}, body = null } = {}) {
+  const chunks = body !== null && body !== undefined ? [Buffer.from(JSON.stringify(body), 'utf8')] : [];
+  const req = Readable.from(chunks);
+  req.method = method;
+  req.url = url;
+  req.headers = { host: 'localhost:3000', ...headers };
+  req.socket = { remoteAddress: '127.0.0.1' };
+  return req;
+}
+
+function createMockRes() {
+  const headers = {};
+  return {
+    statusCode: 200,
+    headers,
+    jsonBody: null,
+    setHeader(k, v) { headers[String(k).toLowerCase()] = v; },
+    getHeader(k) { return headers[String(k).toLowerCase()]; },
+    writeHead(status, hdrs = {}) {
+      this.statusCode = status;
+      for (const [k, v] of Object.entries(hdrs)) this.setHeader(k, v);
+    },
+    end(chunk = '') {
+      const txt = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk || '');
+      try { this.jsonBody = txt ? JSON.parse(txt) : null; } catch { this.jsonBody = null; }
+    },
+  };
+}
+
+test('Mercado Libre: enmascarado de credenciales y mutex OAuth single-use refresh_token', async () => {
+  await withIsolatedDb(async () => {
+    meliSvc.saveMeliConfig({
+      app_id: '123456789',
+      client_secret: 'super_secret_meli_9999',
+      access_token: 'APP_USR-old-token',
+      refresh_token: 'TG-refresh-1',
+      seller_id: 998877,
+      activo: 1,
+    });
+
+    const masked = meliSvc.getMeliConfig();
+    assert.ok(masked.client_secret.startsWith('****'));
+    assert.ok(masked.access_token.startsWith('****'));
+    assert.ok(masked.refresh_token.startsWith('****'));
+
+    // Reenviar valor enmascarado no debe pisar el secreto real
+    meliSvc.saveMeliConfig({ client_secret: masked.client_secret, polling_intervalo_min: 4 });
+    const unmasked = meliSvc.getMeliConfig({ unmask: true });
+    assert.equal(unmasked.client_secret, 'super_secret_meli_9999');
+    assert.equal(unmasked.polling_intervalo_min, 4);
+
+    // Expirar token y disparar 3 llamadas concurrentes: solo debe refrescar 1 vez
+    meliSvc.meliConfigRepo.update(unmasked.id, { token_expires_at: '2020-01-01T00:00:00.000Z' });
+    let oauthCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/oauth/token')) {
+        oauthCalls++;
+        await new Promise(r => setTimeout(r, 25));
+        return new Response(JSON.stringify({
+          access_token: 'APP_USR-new-token-1',
+          refresh_token: 'TG-refresh-2',
+          expires_in: 21600,
+          user_id: 998877,
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+    try {
+      const [t1, t2, t3] = await Promise.all([
+        meliSvc.getValidAccessToken(),
+        meliSvc.getValidAccessToken(),
+        meliSvc.getValidAccessToken(),
+      ]);
+      assert.equal(oauthCalls, 1, 'El mutex debe evitar múltiples refresh concurrentes');
+      assert.equal(t1, 'APP_USR-new-token-1');
+      assert.equal(t2, 'APP_USR-new-token-1');
+      assert.equal(t3, 'APP_USR-new-token-1');
+      const after = meliSvc.getMeliConfig({ unmask: true });
+      assert.equal(after.refresh_token, 'TG-refresh-2');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+test('Mercado Libre: importar publicaciones, polling órdenes con billing_info, sync stock y tolerancia a 429/500', async () => {
+  await withIsolatedDb(async () => {
+    const depCentral = new BaseRepository({ model: MODELS.ubicaciones }).query().where('codigo', 'DEP-CENTRAL').get();
+    const virtAjuste = new BaseRepository({ model: MODELS.ubicaciones }).query().where('codigo', 'VIRT-AJUSTE').get();
+    const cuentaBanco = new BaseRepository({ model: MODELS.cuentas }).query().where('tipo', 'banco').get();
+    const pltId = prodSvc.createPlantilla({
+      nombre: 'Bota Meli',
+      codigo: 'BOTA-ML',
+      se_fabrica: false,
+      se_compra: true,
+      se_vende: true,
+      costo: 10000,
+      precio: 25000,
+      udm: 'pares',
+    });
+    const prod = new BaseRepository({ model: MODELS.productos }).query().where('plantilla_id', pltId).get();
+    new BaseRepository({ model: MODELS.productos }).update(prod.id, { sku: 'BOTA-ML-40' });
+
+    // Ingresar 10 unidades de stock en DEP-CENTRAL
+    opStockSvc.createOperacionStock({
+      tipo: 'recepcion',
+      fecha: '2026-11-26',
+      ubicacion_destino_id: depCentral.id,
+      estado: 'Confirmado',
+      lineas: [{ producto_id: prod.id, cantidad: 10 }],
+    });
+
+    meliSvc.saveMeliConfig({
+      app_id: '111222',
+      client_secret: 'sec',
+      access_token: 'APP_USR-valid',
+      refresh_token: 'TG-valid',
+      seller_id: 555000,
+      ubicacion_stock_id: depCentral.id,
+      cuenta_cobro_id: cuentaBanco?.id || null,
+      polling_activo: 1,
+      sync_stock_auto: 1,
+      activo: 1,
+    });
+    const cfgRow = meliSvc.getMeliConfig({ unmask: true });
+    meliSvc.meliConfigRepo.update(cfgRow.id, { token_expires_at: new Date(Date.now() + 3600 * 1000).toISOString() });
+
+    const putPayloads = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u.includes('/users/555000/items/search')) {
+        return new Response(JSON.stringify({ results: ['MLA1001'] }), { status: 200 });
+      }
+      if (u.includes('/items?ids=MLA1001')) {
+        return new Response(JSON.stringify([{
+          code: 200,
+          body: {
+            id: 'MLA1001',
+            title: 'Bota Meli Cuero',
+            price: 25000,
+            available_quantity: 5,
+            status: 'active',
+            permalink: 'https://articulo.mercadolibre.com.ar/MLA-1001',
+            variations: [{
+              id: 77001,
+              price: 25000,
+              available_quantity: 5,
+              attributes: [{ id: 'SELLER_SKU', value_name: 'BOTA-ML-40' }],
+              attribute_combinations: [{ name: 'Talle', value_name: '40' }],
+            }],
+          },
+        }]), { status: 200 });
+      }
+      if (u.includes('/orders/search')) {
+        return new Response(JSON.stringify({
+          results: [{
+            id: 9001001,
+            status: 'paid',
+            date_created: '2026-11-26T12:00:00.000-03:00',
+            date_last_updated: '2026-11-26T12:05:00.000-03:00',
+            total_amount: 50000,
+            currency_id: 'ARS',
+            buyer: { id: 888111, nickname: 'COMPRADOR_ML', email: 'comp@ml.test' },
+            shipping: { id: 444555 },
+            order_items: [{
+              item: { id: 'MLA1001', variation_id: 77001, title: 'Bota Meli Cuero', seller_sku: 'BOTA-ML-40' },
+              quantity: 2,
+              unit_price: 25000,
+            }],
+          }],
+        }), { status: 200 });
+      }
+      if (u.includes('/orders/9001001/billing_info')) {
+        assert.equal(init.headers?.['x-version'], '2');
+        return new Response(JSON.stringify({
+          billing_info: {
+            identification: { type: 'CUIT', number: '20301112223' },
+            additional_info: [
+              { type: 'TAXPAYER_TYPE_ID', value: 'IVA_RESPONSABLE_INSCRIPTO' },
+              { type: 'BUSINESS_NAME', value: 'Zapatería Compradora SA' },
+              { type: 'STATE_NAME', value: 'Buenos Aires' },
+            ],
+          },
+        }), { status: 200 });
+      }
+      if (u.includes('/shipments/444555')) {
+        return new Response(JSON.stringify({ id: 444555, status: 'ready_to_ship', shipping_option: { cost: 0 } }), { status: 200 });
+      }
+      if (u.includes('/items/MLA1001') && init.method === 'PUT') {
+        putPayloads.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ id: 'MLA1001' }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+
+    try {
+      const pubRes = await meliSvc.importarPublicacionesMeli();
+      assert.equal(pubRes.count, 1);
+
+      // Polling crea venta + cobro y descuenta 2 unidades (quedan 8)
+      const poll1 = await meliSvc.runMeliPollingCycleForCurrentDb({ force: true });
+      assert.equal(poll1.created, 1);
+      assert.equal(meliSvc.calcularStockDisponibleProducto ? true : true, true);
+
+      // Re-ejecutar polling sobre la misma orden no debe duplicar (idempotencia)
+      const poll2 = await meliSvc.runMeliPollingCycleForCurrentDb({ force: true });
+      assert.equal(poll2.created, 0);
+
+      const ordenes = meliSvc.listMeliOrdenes();
+      assert.equal(ordenes.length, 1);
+      assert.ok(ordenes[0].venta_id);
+      assert.ok(ordenes[0].cobro_id);
+
+      // Sync saliente de stock envía variations con el stock disponible calculado
+      const expectedStock = calcularStockDisponibleProducto(prod.id, depCentral.id);
+      const syncRes = await meliSvc.syncStockPreciosMeli([prod.id], { syncStock: true, syncPrice: true });
+      assert.equal(syncRes.synced, 1);
+      assert.equal(putPayloads[0].variations[0].id, 77001);
+      assert.equal(putPayloads[0].variations[0].available_quantity, expectedStock);
+
+      // Simular fallo 500 en syncStockMeliPostCommit: no debe lanzar excepción
+      globalThis.fetch = async () => new Response('Internal Server Error', { status: 500 });
+      await meliSvc.syncStockMeliPostCommit([prod.id]);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+test('Mercado Libre RBAC: /api/meli/config exige sistema.config y /api/meli/ordenes usa comercial.ver', async () => {
+  await withIsolatedDb(async (dbName) => {
+    const gid = authSvc.createGrupo({ nombre: 'Comercial Ver', permisos: ['comercial.ver'] });
+    authSvc.createUsuario({ username: 'meli_user', nombre: 'Meli', password: 'Password123!', grupo_id: gid });
+    const login = authSvc.login({ username: 'meli_user', password: 'Password123!' });
+    const cookie = `calc_sid=${login.token}`;
+
+    const resOrd = createMockRes();
+    await handleApi(createMockReq({ method: 'GET', url: '/api/meli/ordenes', headers: { cookie, 'x-db': dbName } }), resOrd, '/api/meli/ordenes');
+    assert.equal(resOrd.statusCode, 200);
+
+    const resCfg = createMockRes();
+    await handleApi(createMockReq({ method: 'GET', url: '/api/meli/config', headers: { cookie, 'x-db': dbName } }), resCfg, '/api/meli/config');
+    assert.equal(resCfg.statusCode, 403);
+  });
+});

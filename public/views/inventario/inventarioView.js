@@ -3,7 +3,7 @@ import { esc, fmtNum, badgeForTipo } from '../../lib/format.js';
 import { renderMetaPanel } from '../../lib/metaPanel.js';
 import { printRemito, openPdfFromEndpoint } from '../../lib/print/index.js';
 import { mountCombobox } from '../../lib/autocomplete.js';
-import { renderDataTable, renderSpreadsheetTable } from '../../lib/engine/index.js';
+import { renderDataTable } from '../../lib/engine/index.js';
 
 const MOV_LABEL = {
   compra: '<span class="badge badge-ok">Recepción</span>',
@@ -127,53 +127,93 @@ export async function renderInventarioView() {
     `;
 
     const isFiltering = Boolean(search.trim() || onlyAlerts);
-    renderSpreadsheetTable(root.querySelector('#inv-stock-table'), {
+    renderDataTable(root.querySelector('#inv-stock-table'), {
       rows: filteredInv,
+      tableKey: 'inventario_saldos',
       emptyText: 'No hay componentes para mostrar.',
-      compact: true,
-      pasteEnabled: false,
-      showDirty: false,
-      groupBy: (i) => i.plantilla_nombre || i.nombre,
+      exportFilename: `existencias_${new Date().toISOString().slice(0, 10)}.csv`,
+      groupBy: 'plantilla',
       defaultCollapsed: !isFiltering,
-      columns: [
-        { key: 'nombre', label: 'Componente', type: 'readonly', render: i => `<a href="${i.plantilla_id ? `/plantillas/${i.plantilla_id}` : '/productos'}" data-link class="link-primary" style="padding-left:18px;">${esc(i.nombre)}</a>` },
-        { key: 'tipo', label: 'Tipo', type: 'readonly', render: i => badgeForTipo(i.tipo) },
-        { key: 'proveedor_nombre', label: 'Proveedor', type: 'readonly', render: i => esc(i.proveedor_nombre || '-') },
-        { key: 'stock', label: 'Stock Físico', type: 'readonly', align: 'right', nowrap: true, render: i => `${fmtNum(i.stock)} ${esc(i.udm)}` },
-        { key: 'reservado', label: 'Reservado OP', type: 'readonly', align: 'right', nowrap: true, render: i => fmtNum(i.reservado) },
-        { key: 'disponible', label: 'Disponible', type: 'readonly', align: 'right', nowrap: true, render: i => `<strong style="${i.disponible < 0 ? 'color:var(--color-accent);' : ''}">${fmtNum(i.disponible)}</strong>` },
-        { key: 'stock_minimo', label: 'Stock Mínimo', type: 'readonly', align: 'right', nowrap: true, render: i => fmtNum(i.stock_minimo) },
-        { key: 'a_comprar', label: 'A Comprar', type: 'readonly', align: 'right', nowrap: true, render: i => `<strong>${i.a_comprar > 0 ? fmtNum(i.a_comprar) : '-'}</strong>` },
-        { key: 'alerta_minimo', label: 'Estado', type: 'readonly', render: i => i.alerta_minimo ? '<span class="badge badge-cancelado">Stock Bajo</span>' : '<span class="badge badge-ok">OK</span>' },
+      groupByOptions: [
+        { key: 'plantilla', label: 'Plantilla', getValue: (i) => i.plantilla_nombre || i.nombre },
+        ...(inventario.some(i => i.categoria) ? [{ key: 'categoria', label: 'Categoría', emptyLabel: 'Sin categoría' }] : []),
+        { key: 'tipo', label: 'Tipo', emptyLabel: 'Sin tipo' },
+        { key: 'proveedor_nombre', label: 'Proveedor', emptyLabel: 'Sin proveedor' },
       ],
-      renderGroupRow: (groupName, groupRows, _isCollapsed, caretHtml) => {
-        const first = groupRows[0] || {};
-        const sumStock = groupRows.reduce((s, r) => s + Number(r.stock || 0), 0);
-        const sumRes = groupRows.reduce((s, r) => s + Number(r.reservado || 0), 0);
-        const sumDisp = groupRows.reduce((s, r) => s + Number(r.disponible || 0), 0);
-        const sumMin = groupRows.reduce((s, r) => s + Number(r.stock_minimo || 0), 0);
-        const sumComp = groupRows.reduce((s, r) => s + Number(r.a_comprar || 0), 0);
-        const hasAlert = groupRows.some(r => r.alerta_minimo);
-        return `
-          <td>${caretHtml} <strong>${esc(groupName)}</strong> <span class="badge badge-muted">${groupRows.length}</span></td>
-          <td>${badgeForTipo(first.tipo)}</td>
-          <td>${esc(first.proveedor_nombre || '-')}</td>
-          <td class="num nowrap"><strong>${fmtNum(sumStock)} ${esc(first.udm || '')}</strong></td>
-          <td class="num nowrap"><strong>${fmtNum(sumRes)}</strong></td>
-          <td class="num nowrap"><strong style="${sumDisp < 0 ? 'color:var(--color-accent);' : ''}">${fmtNum(sumDisp)}</strong></td>
-          <td class="num nowrap">${fmtNum(sumMin)}</td>
-          <td class="num nowrap"><strong>${sumComp > 0 ? fmtNum(sumComp) : '-'}</strong></td>
-          <td>${hasAlert ? '<span class="badge badge-cancelado">Stock Bajo</span>' : '<span class="badge badge-ok">OK</span>'}</td>
-        `;
-      },
+      columns: [
+        {
+          key: 'nombre',
+          label: 'Componente',
+          render: i => `<a href="${i.plantilla_id ? `/plantillas/${i.plantilla_id}` : '/productos'}" data-link class="link-primary">${esc(i.nombre)}</a>`,
+        },
+        { key: 'tipo', label: 'Tipo', render: i => badgeForTipo(i.tipo) },
+        { key: 'proveedor_nombre', label: 'Proveedor', render: i => esc(i.proveedor_nombre || '-') },
+        {
+          key: 'stock',
+          label: 'Stock Físico',
+          align: 'right',
+          nowrap: true,
+          render: i => `${fmtNum(i.stock)} ${esc(i.udm)}`,
+          sum: (gRows) => `<strong>${fmtNum(gRows.reduce((s, r) => s + Number(r.stock || 0), 0))} ${esc(gRows[0]?.udm || '')}</strong>`,
+        },
+        {
+          key: 'reservado',
+          label: 'Reservado OP',
+          align: 'right',
+          nowrap: true,
+          render: i => fmtNum(i.reservado),
+          sum: (gRows) => `<strong>${fmtNum(gRows.reduce((s, r) => s + Number(r.reservado || 0), 0))}</strong>`,
+        },
+        {
+          key: 'disponible',
+          label: 'Disponible',
+          align: 'right',
+          nowrap: true,
+          render: i => `<strong class="${i.disponible < 0 ? 'text-accent' : ''}">${fmtNum(i.disponible)}</strong>`,
+          sum: (gRows) => {
+            const sumDisp = gRows.reduce((s, r) => s + Number(r.disponible || 0), 0);
+            return `<strong class="${sumDisp < 0 ? 'text-accent' : ''}">${fmtNum(sumDisp)}</strong>`;
+          },
+        },
+        {
+          key: 'stock_minimo',
+          label: 'Stock Mínimo',
+          align: 'right',
+          nowrap: true,
+          render: i => fmtNum(i.stock_minimo),
+          sum: (gRows) => fmtNum(gRows.reduce((s, r) => s + Number(r.stock_minimo || 0), 0)),
+        },
+        {
+          key: 'a_comprar',
+          label: 'A Comprar',
+          align: 'right',
+          nowrap: true,
+          render: i => `<strong>${i.a_comprar > 0 ? fmtNum(i.a_comprar) : '-'}</strong>`,
+          sum: (gRows) => {
+            const sumComp = gRows.reduce((s, r) => s + Number(r.a_comprar || 0), 0);
+            return `<strong>${sumComp > 0 ? fmtNum(sumComp) : '-'}</strong>`;
+          },
+        },
+        {
+          key: 'alerta_minimo',
+          label: 'Estado',
+          render: i => i.alerta_minimo ? '<span class="badge badge-cancelado">Stock Bajo</span>' : '<span class="badge badge-ok">OK</span>',
+          sum: (gRows) => gRows.some(r => r.alerta_minimo) ? '<span class="badge badge-cancelado">Stock Bajo</span>' : '<span class="badge badge-ok">OK</span>',
+        },
+      ],
     });
 
     const filteredQuants = quants.filter(q => !quantUbicFilter || String(q.ubicacion_id) === String(quantUbicFilter));
     renderDataTable(root.querySelector('#inv-quants-table'), {
       rows: filteredQuants,
+      tableKey: 'inventario_quants',
       emptyText: 'No hay stock registrado en ubicaciones internas todavía.',
       exportFilename: `stock_ubicaciones_${new Date().toISOString().slice(0, 10)}.csv`,
       getRowId: (q, idx) => `${q.ubicacion_id}-${q.producto_id}-${q.lote || idx}`,
+      groupByOptions: [
+        { key: 'ubicacion_nombre', label: 'Ubicación' },
+        { key: 'item_nombre', label: 'Producto / Material' },
+      ],
       columns: [
         { label: 'Ubicación', render: q => `<span class="badge badge-muted">${esc(q.ubicacion_nombre)}</span>` },
         { label: 'Producto / Material', render: q => `<strong>${esc(q.item_nombre)}</strong>` },

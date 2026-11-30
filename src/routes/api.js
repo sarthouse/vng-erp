@@ -23,6 +23,7 @@ import { handleFiscalRoutes } from './fiscalRoutes.js';
 import { handleNominaRoutes } from './nominaRoutes.js';
 import { handleTareaRoutes } from './tareaRoutes.js';
 import { handleWooRoutes } from './wooRoutes.js';
+import { handleMeliRoutes } from './meliRoutes.js';
 
 export { json };
 
@@ -56,7 +57,7 @@ export async function handleApi(req, res, pathname) {
   const hasAny = (perms) => perms.some(p => authSvc.hasPermission(user, p));
   const isWrite = req.method !== 'GET';
   if ((pathname.startsWith('/api/permisos') || pathname.startsWith('/api/grupos') || pathname.startsWith('/api/usuarios')) && deny('sistema.usuarios')) return;
-  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
+  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
   if (pathname === '/api/afip/csr/download' && deny('sistema.config')) return;
   if (pathname.startsWith('/api/contactos')) {
     if (isWrite) {
@@ -80,6 +81,13 @@ export async function handleApi(req, res, pathname) {
   if (pathname.startsWith('/api/woo/config')) {
     if (deny('sistema.config')) return;
   } else if (pathname.startsWith('/api/woo')) {
+    if (!hasAny(isWrite ? ['comercial.editar', 'ventas.editar'] : ['comercial.ver', 'ventas.ver'])) {
+      if (deny(isWrite ? 'comercial.editar' : 'comercial.ver')) return;
+    }
+  }
+  if (pathname.startsWith('/api/meli/config') || pathname.startsWith('/api/meli/oauth')) {
+    if (deny('sistema.config')) return;
+  } else if (pathname.startsWith('/api/meli')) {
     if (!hasAny(isWrite ? ['comercial.editar', 'ventas.editar'] : ['comercial.ver', 'ventas.ver'])) {
       if (deny(isWrite ? 'comercial.editar' : 'comercial.ver')) return;
     }
@@ -210,6 +218,7 @@ export async function handleApi(req, res, pathname) {
   if (await handleNominaRoutes(req, res, pathname, user)) return;
   if (await handleTareaRoutes(req, res, pathname, user)) return;
   if (await handleWooRoutes(req, res, pathname, user)) return;
+  if (await handleMeliRoutes(req, res, pathname, user)) return;
 
   return json(res, 404, { error: 'Endpoint no encontrado' });
 }

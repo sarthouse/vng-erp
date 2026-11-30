@@ -1,4 +1,5 @@
 import { JURISDICCIONES_AR, PROVINCIAS_AR, getJurisdiccionByProvincia } from './jurisdicciones.js';
+import { toast } from './api.js';
 
 export { JURISDICCIONES_AR, PROVINCIAS_AR, getJurisdiccionByProvincia };
 
@@ -456,7 +457,7 @@ export function mountRichEditor(container, { value = '', placeholder = 'Escribí
 
   const readFileAsDataUrl = (file, maxBytes, label) => new Promise((resolve) => {
     if (file.size > maxBytes) {
-      alert(`El ${label} supera el tamaño máximo permitido (${Math.round(maxBytes / (1024 * 1024))} MB).`);
+      toast(`El ${label} supera el tamaño máximo permitido (${Math.round(maxBytes / (1024 * 1024))} MB).`, true);
       resolve('');
       return;
     }

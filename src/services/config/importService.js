@@ -22,6 +22,18 @@ function parseBool(v) {
   return s === '1' || s === 'si' || s === 'sí' || s === 'true' || s === 'x';
 }
 
+function extractCsvCustomFields(rawRow = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(rawRow || {})) {
+    const clean = String(k || '').trim();
+    const m = clean.match(/^cf[:_]([a-z][a-z0-9_]*)$/i);
+    if (m && v !== undefined && String(v).trim() !== '') {
+      out[m[1].toLowerCase()] = String(v).trim();
+    }
+  }
+  return out;
+}
+
 function normalizeHeaderKey(k) {
   return String(k || '')
     .replace(/^\uFEFF/, '')
@@ -107,6 +119,8 @@ export function importContactos(rows, defaults = {}) {
           es_taller: hasTaller ? parseBool(r.es_taller) : Boolean(defaults.es_taller),
           observaciones: r.observaciones || '',
         };
+        const cf = extractCsvCustomFields(rows[i]);
+        if (Object.keys(cf).length > 0) payload.custom_fields = cf;
 
         const existing = (cuitDigits && allContactos.find(c => String(c.cuit || '').replace(/\D+/g, '') === cuitDigits))
           || (emailNorm && allContactos.find(c => String(c.email || '').trim().toLowerCase() === emailNorm))
@@ -197,6 +211,8 @@ export function importProductos(rows) {
           minimo_compra: Number(r.minimo_compra) || 0,
           stock_minimo: Number(r.stock_minimo) || 0,
         };
+        const cf = extractCsvCustomFields(rows[i]);
+        if (Object.keys(cf).length > 0) payload.custom_fields = cf;
 
         const existing = (codigo && allPlantillas.find(pt => String(pt.codigo || '').trim().toLowerCase() === codigo.toLowerCase()))
           || allPlantillas.find(pt => String(pt.nombre || '').trim().toLowerCase() === nombre.toLowerCase());

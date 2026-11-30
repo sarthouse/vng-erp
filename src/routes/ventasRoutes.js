@@ -215,6 +215,12 @@ export async function handleVentasRoutes(req, res, pathname, user) {
     catch (e) { json(res, 400, { error: e.message }); }
     return true;
   }
+  if (pathname === '/api/listas-precios/items' && req.method === 'GET') {
+    const qs = new URL(req.url, 'http://localhost').searchParams;
+    const plantillaId = qs.get('plantilla_id');
+    json(res, 200, plantillaId ? condSvc.listListaPrecioItemsByPlantilla(Number(plantillaId)) : []);
+    return true;
+  }
   const lpItemsMatch = pathname.match(/^\/api\/listas-precios\/(\d+)\/items$/);
   if (lpItemsMatch && req.method === 'POST') {
     try { json(res, 201, { id: condSvc.addListaPrecioItem(Number(lpItemsMatch[1]), await parseBody(req)) }); }
@@ -222,6 +228,13 @@ export async function handleVentasRoutes(req, res, pathname, user) {
     return true;
   }
   const lpItemDelMatch = pathname.match(/^\/api\/listas-precios\/items\/(\d+)$/);
+  if (lpItemDelMatch && req.method === 'PUT') {
+    try {
+      if (!condSvc.updateListaPrecioItem(Number(lpItemDelMatch[1]), await parseBody(req))) json(res, 404, { error: 'Regla no encontrada' });
+      else json(res, 200, { ok: true });
+    } catch (e) { json(res, 400, { error: e.message }); }
+    return true;
+  }
   if (lpItemDelMatch && req.method === 'DELETE') {
     if (!condSvc.deleteListaPrecioItem(Number(lpItemDelMatch[1]))) json(res, 404, { error: 'Regla no encontrada' });
     else json(res, 200, { ok: true });

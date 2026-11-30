@@ -35,6 +35,7 @@ export const NAV_GROUPS = [
       { href: '/contactos', label: 'Contactos', perm: 'comercial.ver' },
       { href: '/condiciones-comerciales', label: 'Condiciones', perm: 'comercial.ver' },
       { href: '/woo', label: 'WooCommerce', perm: 'comercial.ver' },
+      { href: '/mercadolibre', label: 'Mercado Libre', perm: 'comercial.ver' },
     ],
   },
   {

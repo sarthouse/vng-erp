@@ -10,7 +10,7 @@ export async function renderPlantillaFormView({ id } = {}) {
   const root = document.getElementById('app-view');
   const isEdit = Boolean(id);
 
-  const [config, todosImpuestos, proveedores, existing, planCuentas, tarifasCompra, listasPrecios, historialPrecios, pltCfDefs] = await Promise.all([
+  const [config, todosImpuestos, proveedores, existing, planCuentas, tarifasCompra, listasPrecios, lpItemsPlantilla, historialPrecios, pltCfDefs] = await Promise.all([
     api('/api/config'),
     api('/api/impuestos?solo_activos=1').catch(() => []),
     api('/api/contactos?es_proveedor=1'),
@@ -18,6 +18,7 @@ export async function renderPlantillaFormView({ id } = {}) {
     api('/api/tesoreria/plan-cuentas').catch(() => []),
     isEdit ? api(`/api/producto-proveedores?plantilla_id=${id}`).catch(() => []) : Promise.resolve([]),
     isEdit ? api('/api/listas-precios?solo_activos=1').catch(() => []) : Promise.resolve([]),
+    isEdit ? api(`/api/listas-precios/items?plantilla_id=${id}`).catch(() => []) : Promise.resolve([]),
     isEdit ? api(`/api/plantillas/${id}/historial-precios`).catch(() => []) : Promise.resolve([]),
     fetchCustomFieldDefs('producto_plantillas'),
   ]);
@@ -230,83 +231,38 @@ export async function renderPlantillaFormView({ id } = {}) {
       <div class="card-header">
         <div>
           <h2>Productos / Variantes (${variantes.length})</h2>
-          <span class="muted text-sm">El stock físico es solo lectura (calculado desde Operaciones de Stock y quants por ubicación/lote).</span>
+          <span class="muted text-sm">Editá celdas directamente o pegá desde Excel; el stock físico es solo lectura (calculado desde Operaciones de Stock y quants por ubicación/lote).</span>
         </div>
         <a href="/operaciones-stock" data-link class="btn btn-sm">Operar Stock</a>
       </div>
-      <div class="table-wrap">
-        <table class="data-table no-bulk">
-          <thead>
-            <tr>
-              <th>Variante</th>
-              <th>SKU</th>
-              <th>Cód. Barras</th>
-              <th class="num">Costo</th>
-              <th class="num">Precio Venta</th>
-              <th class="num">Mín. Compra</th>
-              <th class="num">Stock Físico</th>
-              <th class="num">Stock Mín.</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${variantes.map(v => `
-              <tr data-prod-row="${v.id}">
-                <td><strong>${esc(v.nombre)}</strong></td>
-                <td><input type="text" class="pv-sku w-120" value="${esc(v.sku || '')}" /></td>
-                <td><input type="text" class="pv-barcode w-130" value="${esc(v.codigo_barras || '')}" placeholder="EAN / UPC" /></td>
-                <td class="num"><input type="number" step="0.01" min="0" class="pv-costo pv-num-input" value="${Number(v.costo || 0)}" /></td>
-                <td class="num"><input type="number" step="0.01" min="0" class="pv-precio pv-num-input" value="${Number(v.precio || 0)}" /></td>
-                <td class="num"><input type="number" step="0.01" min="0" class="pv-min pv-num-input" value="${Number(v.minimo_compra || 0)}" /></td>
-                <td class="num nowrap"><strong>${fmtNum(v.stock || 0)}</strong> <span class="muted sx-978ebc">${esc(pt.udm || '')}</span></td>
-                <td class="num"><input type="number" step="0.01" min="0" class="pv-stock-min pv-num-input" value="${Number(v.stock_minimo || 0)}" /></td>
-                <td class="actions"><button type="button" class="btn btn-sm btn-primary" data-save-prod="${v.id}">Guardar</button></td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
+      <div id="pt-variantes-sheet"></div>
     </div>
+  ` : '';
+
+  const condicionesTabHtml = (isEdit && (pt.se_compra || pt.se_vende !== 0)) ? `
+    ${pt.se_compra ? `
+      <div class="card${pt.se_vende !== 0 ? ' mb-md' : ''}">
+        <div class="card-header">
+          <div>
+            <h2>Tarifas de Compra por Proveedor</h2>
+            <span class="muted text-sm">Cargá o editá tarifas directamente en la grilla; completá la fila inferior para agregar una nueva.</span>
+          </div>
+        </div>
+        <div id="pt-tarifas-sheet"></div>
+      </div>
+    ` : ''}
     ${pt.se_vende !== 0 ? `
       <div class="card">
         <div class="card-header">
-          <h2>Reglas Rápidas en Listas de Precios</h2>
+          <div>
+            <h2>Reglas en Listas de Precios</h2>
+            <span class="muted text-sm">Editá reglas por lista y variante directamente en la grilla; completá la fila inferior para agregar una nueva.</span>
+          </div>
           <a href="/condiciones-comerciales" data-link class="btn btn-sm">Administrar Listas</a>
         </div>
-        <div class="card-body">
-          <form id="form-pt-lp-item" class="form-grid mb-0">
-            <label>
-              <span>Lista de Precios *</span>
-              <select name="lista_precio_id" required>
-                ${(listasPrecios || []).map(l => `<option value="${l.id}">${esc(l.nombre)}</option>`).join('')}
-              </select>
-            </label>
-            <label>
-              <span>Variantes (vacío = toda la plantilla)</span>
-              <div id="pt-lp-vars-ms"></div>
-            </label>
-            <label><span>Precio Fijo</span><input type="number" step="0.01" min="0" name="precio_fijo" placeholder="Opcional" /></label>
-            <label><span>Descuento (%)</span><input type="number" step="0.01" name="descuento_pct" value="0" /></label>
-            <label><span>Cant. Mínima</span><input type="number" step="1" min="1" name="cantidad_minima" value="1" /></label>
-            <div class="actions self-end">
-              <button type="submit" class="btn btn-primary">+ Agregar a Lista</button>
-            </div>
-          </form>
-        </div>
+        <div id="pt-lp-items-sheet"></div>
       </div>
     ` : ''}
-  ` : '';
-
-  const tarifasTabHtml = (isEdit && pt.se_compra) ? `
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h2>Tarifas de Compra por Proveedor</h2>
-          <span class="muted text-sm">Cargá o editá tarifas directamente en la grilla; completá la fila inferior para agregar una nueva.</span>
-        </div>
-      </div>
-      <div id="pt-tarifas-sheet"></div>
-    </div>
   ` : '';
 
   const recetasTabHtml = (isEdit && pt.se_fabrica) ? `
@@ -347,7 +303,12 @@ export async function renderPlantillaFormView({ id } = {}) {
   const tabs = [
     { id: 'general', label: 'General y Descripción', html: generalTabHtml },
     ...(isEdit ? [{ id: 'variantes', label: 'Variantes y Precios', badge: variantes.length, html: variantesTabHtml }] : []),
-    ...(isEdit && pt.se_compra ? [{ id: 'tarifas', label: 'Tarifas de Proveedor', badge: tarifasCompra.length, html: tarifasTabHtml }] : []),
+    ...(isEdit && (pt.se_compra || pt.se_vende !== 0) ? [{
+      id: 'condiciones',
+      label: 'Condiciones Comerciales',
+      badge: (pt.se_compra ? tarifasCompra.length : 0) + (pt.se_vende !== 0 ? lpItemsPlantilla.length : 0),
+      html: condicionesTabHtml,
+    }] : []),
     ...(isEdit && pt.se_fabrica ? [{ id: 'recetas', label: 'Recetas', badge: recetas.length, html: recetasTabHtml }] : []),
     ...(isEdit ? [{ id: 'historial', label: 'Historial de Precios', badge: historialPrecios.length, html: historialTabHtml }] : []),
   ];
@@ -624,61 +585,231 @@ export async function renderPlantillaFormView({ id } = {}) {
         }
       });
 
-      root.querySelectorAll('[data-save-prod]').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const row = root.querySelector(`[data-prod-row="${btn.dataset.saveProd}"]`);
-          try {
-            await api(`/api/productos/${btn.dataset.saveProd}`, {
-              method: 'PUT',
-              body: JSON.stringify({
-                sku: row.querySelector('.pv-sku').value.trim(),
-                codigo_barras: row.querySelector('.pv-barcode')?.value.trim() || '',
-                costo: Number(row.querySelector('.pv-costo').value) || 0,
-                precio: Number(row.querySelector('.pv-precio').value) || 0,
-                minimo_compra: Number(row.querySelector('.pv-min').value) || 0,
-                stock_minimo: Number(row.querySelector('.pv-stock-min').value) || 0,
-              }),
-            });
-            toast('Variante guardada');
-          } catch (err) {
-            toast(err.message, true);
-          }
+      const variantesSheetEl = root.querySelector('#pt-variantes-sheet');
+      if (variantesSheetEl) {
+        renderSpreadsheetTable(variantesSheetEl, {
+          rows: variantes || [],
+          emptyText: 'Sin variantes generadas.',
+          getRowId: (v) => v.id,
+          columns: [
+            {
+              key: 'nombre',
+              label: 'Variante',
+              type: 'readonly',
+              nowrap: true,
+              render: (v) => `<strong>${esc(v.nombre)}</strong>`,
+            },
+            {
+              key: 'sku',
+              label: 'SKU',
+              type: 'text',
+              placeholder: 'SKU',
+              render: (v) => v.sku ? `<code>${esc(v.sku)}</code>` : '<span class="muted">-</span>',
+            },
+            {
+              key: 'codigo_barras',
+              label: 'Cód. Barras',
+              type: 'text',
+              placeholder: 'EAN / UPC',
+              render: (v) => v.codigo_barras ? esc(v.codigo_barras) : '<span class="muted">-</span>',
+            },
+            {
+              key: 'costo',
+              label: 'Costo',
+              type: 'number',
+              align: 'right',
+              step: 0.01,
+              min: 0,
+              render: (v) => fmtMoney(v.costo || 0),
+            },
+            {
+              key: 'precio',
+              label: 'Precio Venta',
+              type: 'number',
+              align: 'right',
+              step: 0.01,
+              min: 0,
+              render: (v) => `<strong>${fmtMoney(v.precio || 0)}</strong>`,
+            },
+            {
+              key: 'minimo_compra',
+              label: 'Mín. Compra',
+              type: 'number',
+              align: 'right',
+              step: 0.01,
+              min: 0,
+              render: (v) => fmtNum(v.minimo_compra || 0),
+            },
+            {
+              key: 'stock',
+              label: 'Stock Físico',
+              type: 'readonly',
+              align: 'right',
+              nowrap: true,
+              render: (v) => `<strong>${fmtNum(v.stock || 0)}</strong> <span class="muted sx-978ebc">${esc(pt.udm || '')}</span>`,
+            },
+            {
+              key: 'stock_minimo',
+              label: 'Stock Mín.',
+              type: 'number',
+              align: 'right',
+              step: 0.01,
+              min: 0,
+              render: (v) => fmtNum(v.stock_minimo || 0),
+            },
+          ],
+          onCellChange: async ({ row }) => {
+            if (!row?.id) return;
+            try {
+              await api(`/api/productos/${row.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({
+                  sku: String(row.sku || '').trim(),
+                  codigo_barras: String(row.codigo_barras || '').trim(),
+                  costo: Number(row.costo) || 0,
+                  precio: Number(row.precio) || 0,
+                  minimo_compra: Number(row.minimo_compra) || 0,
+                  stock_minimo: Number(row.stock_minimo) || 0,
+                }),
+              });
+              toast('Variante guardada');
+            } catch (err) {
+              toast(err.message, true);
+              throw err;
+            }
+          },
         });
-      });
+      }
 
-      const varianteItems = (variantes || []).map(v => ({
-        value: String(v.id),
-        label: `${v.nombre}${v.sku ? ` [${v.sku}]` : ''}`,
-      }));
-      const msLpVars = isEdit ? mountMultiSelect(root.querySelector('#pt-lp-vars-ms'), {
-        placeholder: '-- Toda la plantilla (o elegir variantes) --',
-        items: varianteItems,
-      }) : null;
-
-      root.querySelector('#form-pt-lp-item')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const lpId = fd.get('lista_precio_id');
-        if (!lpId) return;
-        const selectedVars = msLpVars ? msLpVars.getValues().map(Number).filter(n => n > 0) : [];
-        const targets = selectedVars.length ? selectedVars : [null];
-        try {
-          for (const prodId of targets) {
-            await api(`/api/listas-precios/${lpId}/items`, {
-              method: 'POST',
-              body: {
-                plantilla_id: prodId ? null : Number(id),
-                producto_id: prodId,
-                precio_fijo: fd.get('precio_fijo') || null,
-                descuento_pct: Number(fd.get('descuento_pct') || 0),
-                cantidad_minima: Number(fd.get('cantidad_minima') || 1),
-              },
-            });
-          }
-          toast(targets.length > 1 ? `${targets.length} reglas agregadas a la lista de precios` : 'Regla agregada a la lista de precios');
-          await renderPlantillaFormView({ id });
-        } catch (err) { toast(err.message, true); }
-      });
+      const lpSheetEl = root.querySelector('#pt-lp-items-sheet');
+      if (lpSheetEl) {
+        const lpOptions = [
+          { value: '', label: '-- Seleccionar lista --' },
+          ...(listasPrecios || []).map(l => ({ value: String(l.id), label: l.nombre })),
+        ];
+        const lpVarOptions = [
+          { value: '', label: 'Toda la plantilla' },
+          ...(variantes || []).map(v => ({ value: String(v.id), label: v.nombre })),
+        ];
+        renderSpreadsheetTable(lpSheetEl, {
+          rows: lpItemsPlantilla || [],
+          getRowId: (r) => r.id,
+          defaultNewRow: () => ({
+            lista_precio_id: listasPrecios[0]?.id ? String(listasPrecios[0].id) : '',
+            producto_id: '',
+            precio_fijo: null,
+            descuento_pct: 0,
+            cantidad_minima: 1,
+          }),
+          columns: [
+            {
+              key: 'lista_precio_id',
+              label: 'Lista de Precios *',
+              type: 'select',
+              options: lpOptions,
+              getValue: (r) => String(r.lista_precio_id || ''),
+              render: (r) => r.__isNew
+                ? '<span class="muted">+ Seleccionar lista...</span>'
+                : `<strong>${esc(r.lista_nombre || lpOptions.find(o => o.value === String(r.lista_precio_id))?.label || '-')}</strong>`,
+            },
+            {
+              key: 'producto_id',
+              label: 'Alcance',
+              type: 'select',
+              options: lpVarOptions,
+              getValue: (r) => String(r.producto_id || ''),
+              render: (r) => r.producto_id
+                ? esc(r.producto_nombre || lpVarOptions.find(o => o.value === String(r.producto_id))?.label || '-')
+                : '<span class="badge badge-muted">Toda la plantilla</span>',
+            },
+            {
+              key: 'precio_fijo',
+              label: 'Precio Fijo',
+              type: 'number',
+              align: 'right',
+              step: 0.01,
+              min: 0,
+              placeholder: 'Opcional',
+              render: (r) => r.precio_fijo !== null && r.precio_fijo !== '' && r.precio_fijo !== undefined
+                ? `<strong>${fmtMoney(r.precio_fijo)}</strong>`
+                : '<span class="muted">-</span>',
+            },
+            {
+              key: 'descuento_pct',
+              label: 'Descuento (%)',
+              type: 'number',
+              align: 'right',
+              step: 0.01,
+              render: (r) => `${Number(r.descuento_pct || 0)}%`,
+            },
+            {
+              key: 'cantidad_minima',
+              label: 'Cant. Mínima',
+              type: 'number',
+              align: 'right',
+              step: 1,
+              min: 1,
+              render: (r) => fmtNum(r.cantidad_minima || 1),
+            },
+          ],
+          onCreateRow: async ({ row }) => {
+            const lpId = Number(row.lista_precio_id || 0);
+            if (!lpId) {
+              toast('Seleccioná una lista de precios para agregar la regla', true);
+              return false;
+            }
+            const prodId = row.producto_id ? Number(row.producto_id) : null;
+            try {
+              await api(`/api/listas-precios/${lpId}/items`, {
+                method: 'POST',
+                body: {
+                  plantilla_id: prodId ? null : Number(id),
+                  producto_id: prodId,
+                  precio_fijo: row.precio_fijo !== '' && row.precio_fijo !== null && row.precio_fijo !== undefined ? Number(row.precio_fijo) : null,
+                  descuento_pct: Number(row.descuento_pct || 0),
+                  cantidad_minima: Math.max(1, Number(row.cantidad_minima || 1)),
+                },
+              });
+              toast('Regla agregada a la lista de precios');
+              await renderPlantillaFormView({ id });
+            } catch (err) {
+              toast(err.message, true);
+              return false;
+            }
+          },
+          onCellChange: async ({ row }) => {
+            if (!row.id || row.__isNew) return;
+            const prodId = row.producto_id ? Number(row.producto_id) : null;
+            try {
+              await api(`/api/listas-precios/items/${row.id}`, {
+                method: 'PUT',
+                body: {
+                  lista_precio_id: Number(row.lista_precio_id),
+                  plantilla_id: prodId ? null : Number(id),
+                  producto_id: prodId,
+                  precio_fijo: row.precio_fijo !== '' && row.precio_fijo !== null && row.precio_fijo !== undefined ? Number(row.precio_fijo) : null,
+                  descuento_pct: Number(row.descuento_pct || 0),
+                  cantidad_minima: Math.max(1, Number(row.cantidad_minima || 1)),
+                },
+              });
+              toast('Regla actualizada');
+            } catch (err) {
+              toast(err.message, true);
+              throw err;
+            }
+          },
+          onDeleteRow: async (row) => {
+            if (!row?.id) return;
+            try {
+              await api(`/api/listas-precios/items/${row.id}`, { method: 'DELETE' });
+              toast('Regla eliminada');
+              await renderPlantillaFormView({ id });
+            } catch (err) {
+              toast(err.message, true);
+            }
+          },
+        });
+      }
 
       const tarifasSheetEl = root.querySelector('#pt-tarifas-sheet');
       if (tarifasSheetEl) {

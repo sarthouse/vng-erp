@@ -159,8 +159,8 @@ test('qrEncoder genera matrices QR válidas para payloads fiscales AFIP/ARCA y s
   const longMatrix = encodeQrMatrix('A'.repeat(220));
   assert.ok(Array.isArray(longMatrix) && longMatrix.length > emptyMatrix.length);
 
-  // Superando la capacidad de versión 10 retorna null de forma controlada
-  assert.equal(encodeQrMatrix('A'.repeat(400)), null);
+  // Superando la capacidad de versión 14 retorna null de forma controlada
+  assert.equal(encodeQrMatrix('A'.repeat(500)), null);
 });
 
 test('tareaService ejecuta CRUD completo, transiciones de estado y listado filtrado', () => {
