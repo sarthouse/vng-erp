@@ -1,16 +1,10 @@
-import { PdfDocument, PAGE_SIZES_MM, fmtDateAr, fmtNumAr, wrapTextMm } from './pdfBuilder.js';
+import { PAGE_SIZES_MM, fmtDateAr, fmtNumAr, wrapTextMm } from './pdfBuilder.js';
 import { ESTADOS_VENTA } from '../../core/stateMachine.js';
 import { splitComprobanteNumero } from './remitoPdfService.js';
 import { isFacturaAMonotributo } from '../afip/fiscalRules.js';
 import { encodeQrMatrix } from './qrEncoder.js';
-import {
-  fmtMoneyAr,
-  stampUnifiedFooter,
-  resolveCopyLabels,
-  resolvePrintFormat,
-  drawFiscalSheetHeader,
-  drawTicketHeader,
-} from './printLayout.js';
+import { ComprobanteFiscalPdf } from './basePrintDocument.js';
+import { fmtMoneyAr, drawTicketHeader } from './printLayout.js';
 
 function resolveLetraAndTitulo(venta = {}) {
   const caracter = venta.caracter || 'fiscal';
@@ -36,37 +30,22 @@ function resolveLetraAndTitulo(venta = {}) {
   else if (letra === 'C') codAfip = clase === 'nota_credito' ? 'COD. 013' : clase === 'nota_debito' ? 'COD. 012' : 'COD. 011';
   else if (letra === 'M') codAfip = clase === 'nota_credito' ? 'COD. 053' : clase === 'nota_debito' ? 'COD. 052' : 'COD. 051';
 
-  const subLetra = letra === 'X' ? 'NO VÁLIDO FACTURA' : 'COMPROBANTE FISCAL';
+  const subLetra = isPresupuesto ? 'PRESUPUESTO · NO VÁLIDO FACTURA' : (letra === 'X' ? 'NO VÁLIDO FACTURA' : 'COMPROBANTE FISCAL');
   const discriminaIva = caracter === 'fiscal' && (letra === 'A' || letra === 'M');
-  return { letra, codAfip, titulo, subLetra, discriminaIva, clase };
+  return { letra, codAfip, titulo, subLetra, discriminaIva, clase, isPresupuesto };
 }
 
-function renderVentaSheetPage(doc, { venta = {}, lineas = [] }, emp, copyLabel, fmt) {
-  const spec = PAGE_SIZES_MM[fmt] || PAGE_SIZES_MM.A4;
-  const isA5 = fmt === 'A5';
-  const eco = Number(emp.print_modo_economico ?? 0) === 1;
-  doc.addPage(spec.w, spec.h);
+function renderVentaSheetPage(service, doc, { venta = {}, lineas = [] }, emp, copyLabel, fmt) {
+  const ctx = service.createPageContext(doc, emp, fmt);
+  const { spec, m, w, yTop, yBottom, midX, fillHeader, borderCol, mutedCol, isA5, baseSz, theme } = ctx;
+  const { eco } = theme;
 
-  const m = spec.margin;
-  const w = spec.w - m * 2;
-  const yTop = m;
-  const yBottom = spec.h - m;
-  const midX = m + w / 2;
-
-  const fillHeader = eco ? '#FFFFFF' : '#F1F5F9';
-  const borderCol = '#0F1F2A';
-  const mutedCol = '#475569';
-  const baseSz = isA5 ? 7.2 : 8.2;
-
-  const { letra, codAfip, titulo, subLetra, discriminaIva, clase } = resolveLetraAndTitulo(venta);
+  const { letra, codAfip, titulo, subLetra, discriminaIva, clase, isPresupuesto } = resolveLetraAndTitulo(venta);
   const numero = venta.numero || `#${venta.id || ''}`;
   const { ptoVta, cbteNro } = splitComprobanteNumero(numero);
 
-  // Marco exterior de hoja completa
-  doc.rect(m, yTop, w, yBottom - yTop, { stroke: borderCol, lineWidth: 0.85 });
-
-  const { topBarH, curY: headerEndY } = drawFiscalSheetHeader(doc, {
-    m, w, yTop, isA5, copyLabel,
+  const { topBarH, curY: headerEndY } = service.drawFiscalHeader(doc, ctx, emp, {
+    copyLabel,
     letra,
     codAfip,
     subLetra,
@@ -74,7 +53,6 @@ function renderVentaSheetPage(doc, { venta = {}, lineas = [] }, emp, copyLabel, 
     ptoVta,
     cbteNro,
     fecha: venta.fecha,
-    emp,
   });
 
   // ── 2. DATOS DEL CLIENTE (2 COLUMNAS) ──────────────────────────────────────
@@ -84,7 +62,9 @@ function renderVentaSheetPage(doc, { venta = {}, lineas = [] }, emp, copyLabel, 
     `Razón Social / Cliente: ${cliNombre}`,
     venta.cliente_cuit ? `${venta.cliente_tipo_documento || 'CUIT'}: ${venta.cliente_cuit}` : 'DNI / CUIT: -',
     `Condición frente al IVA: ${venta.cliente_condicion_iva || 'Consumidor Final'}`,
-    `Condición de Venta: ${venta.condicion_venta || venta.estado || 'Contado'}`,
+    isPresupuesto
+      ? `Estado: Presupuesto (Borrador)${venta.fecha_vencimiento ? ` · Válido hasta: ${fmtDateAr(venta.fecha_vencimiento)}` : ''}`
+      : `Condición de Venta: ${venta.condicion_venta || venta.estado || 'Contado'}`,
   ];
   const rightClientRows = [
     venta.cliente_direccion ? `Domicilio: ${venta.cliente_direccion}` : '',
@@ -217,6 +197,24 @@ function renderVentaSheetPage(doc, { venta = {}, lineas = [] }, emp, copyLabel, 
       textW,
       { size: baseSz - 1.3, bold: isHomologacion, color: isHomologacion ? '#B91C1C' : mutedCol, lineHeight: 1.2 },
     );
+  } else if (isPresupuesto) {
+    doc.text('Presupuesto / Borrador:', m + 3, curFootY + 3, { size: baseSz - 0.5, bold: true });
+    doc.textBlock(
+      'Documento comercial no válido como factura ni comprobante fiscal.\nPrecios, impuestos y disponibilidad sujetos a confirmación.',
+      m + 3,
+      curFootY + 7.5,
+      leftColW,
+      { size: baseSz - 1, color: mutedCol, lineHeight: 1.25 },
+    );
+  } else if (venta.cai) {
+    doc.text(`CAI N°: ${venta.cai}${venta.cai_vencimiento ? `   ·   Vto. CAI: ${fmtDateAr(venta.cai_vencimiento)}` : ''}`, m + 3, curFootY + 3, { size: baseSz - 0.3, bold: true });
+    doc.textBlock(
+      'Comprobante de resguardo manual autorizado por ARCA (RG 100 / RG 1415).',
+      m + 3,
+      curFootY + 8,
+      leftColW,
+      { size: baseSz - 0.9, color: mutedCol, lineHeight: 1.25 },
+    );
   } else {
     doc.text('Aviso Informativo:', m + 3, curFootY + 3, { size: baseSz - 0.5, bold: true });
     doc.textBlock(
@@ -231,11 +229,12 @@ function renderVentaSheetPage(doc, { venta = {}, lineas = [] }, emp, copyLabel, 
   let ty = curFootY + 3;
   const rxLabel = totSplitX + 4;
   const rxVal = m + w - 4;
-  if (discriminaIva || otrosImpTotal > 0) {
+  const showIvaLine = (discriminaIva || isPresupuesto) && ivaTotal > 0;
+  if (discriminaIva || showIvaLine || otrosImpTotal > 0) {
     doc.text('Neto Gravado:', rxLabel, ty, { size: baseSz });
     doc.text(fmtMoneyAr(netoFinal), rxVal, ty, { size: baseSz, align: 'right' });
     ty += 4.5;
-    if (discriminaIva && ivaTotal > 0) {
+    if (showIvaLine) {
       doc.text('IVA Débito Fiscal:', rxLabel, ty, { size: baseSz });
       doc.text(fmtMoneyAr(ivaTotal), rxVal, ty, { size: baseSz, align: 'right' });
       ty += 4.5;
@@ -337,7 +336,7 @@ function renderVentaTicketPage(doc, { venta = {}, lineas = [] }, emp, copyLabel,
   const wMm = is58 ? 58 : 80;
   const m = is58 ? 2.5 : 3;
   const cw = wMm - m * 2;
-  const { letra, codAfip, titulo, discriminaIva } = resolveLetraAndTitulo(venta);
+  const { letra, codAfip, titulo, discriminaIva, isPresupuesto } = resolveLetraAndTitulo(venta);
   const numero = venta.numero || `#${venta.id || ''}`;
   const { ptoVta, cbteNro } = splitComprobanteNumero(numero);
   const esRg5003 = isFacturaAMonotributo(emp.condicion_iva, venta.cliente_condicion_iva, letra);
@@ -376,14 +375,14 @@ function renderVentaTicketPage(doc, { venta = {}, lineas = [] }, emp, copyLabel,
   }
 
   const netoFinal = Number(venta.neto ?? netoCalc);
-  const ivaFinal = discriminaIva ? Number(venta.iva ?? ivaCalc) : 0;
+  const ivaFinal = (discriminaIva || isPresupuesto) ? Number(venta.iva_monto ?? venta.iva ?? ivaCalc) : 0;
   const totalFinal = Number(venta.total || (netoFinal + ivaFinal));
 
   y += 0.8;
   doc.line(m, y, m + cw, y, { dashed: true, lineWidth: 0.4 });
   y += 2;
 
-  if (discriminaIva) {
+  if (discriminaIva || (isPresupuesto && ivaFinal > 0)) {
     doc.text('Neto Gravado:', m, y, { size: sz - 0.3 });
     doc.text(fmtMoneyAr(netoFinal), m + cw, y, { size: sz - 0.3, align: 'right' });
     y += 3.4;
@@ -441,6 +440,13 @@ function renderVentaTicketPage(doc, { venta = {}, lineas = [] }, emp, copyLabel,
       }
       y += qrMm + 2;
     }
+  } else if (venta.cai && !isPresupuesto) {
+    doc.line(m, y, m + cw, y, { dashed: true, lineWidth: 0.4 });
+    y += 2;
+    doc.text(`CAI: ${venta.cai}`, m, y, { size: sz - 0.3, bold: true });
+    y += 3.3;
+    doc.text(`Vto CAI: ${fmtDateAr(venta.cai_vencimiento) || '-'}`, m, y, { size: sz - 0.3 });
+    y += 4;
   }
 
   if (pie) {
@@ -448,19 +454,31 @@ function renderVentaTicketPage(doc, { venta = {}, lineas = [] }, emp, copyLabel,
   }
 }
 
-export function generateVentaPdf(payload = {}, emp = {}) {
-  const fmt = resolvePrintFormat(payload.formato, emp.print_formato, ['A4', 'A5', 'ticket80', 'ticket58']);
-  const labels = resolveCopyLabels(payload.copias, emp.print_copias);
-  const isTicket = fmt === 'ticket80' || fmt === 'ticket58';
+export class VentaPdfService extends ComprobanteFiscalPdf {
+  constructor(deps = {}) {
+    super(deps);
+  }
 
-  const doc = new PdfDocument();
-  for (const copyLabel of labels) {
-    if (isTicket) renderVentaTicketPage(doc, payload, emp, copyLabel, fmt);
-    else renderVentaSheetPage(doc, payload, emp, copyLabel, fmt);
+  buildDocument(doc, payload = {}, emp = {}) {
+    const { fmt, copies, isTicket } = this.resolveCopiesAndFormat(
+      { formato: payload.formato, copias: payload.copias },
+      { print_formato_comprobante: emp.print_formato, print_copias_defecto: emp.print_copias },
+      ['A4', 'A5', 'ticket80', 'ticket58'],
+    );
+
+    for (const copyLabel of copies) {
+      if (isTicket) renderVentaTicketPage(doc, payload, emp, copyLabel, fmt);
+      else renderVentaSheetPage(this, doc, payload, emp, copyLabel, fmt);
+    }
+    if (!isTicket) {
+      const spec = this.themeProvider.getPageSpec(fmt);
+      this.stampFooter(doc, emp, { margin: spec.margin });
+    }
   }
-  if (!isTicket) {
-    const spec = PAGE_SIZES_MM[fmt] || PAGE_SIZES_MM.A4;
-    stampUnifiedFooter(doc, emp, { margin: spec.margin });
-  }
-  return doc.toBuffer();
+}
+
+export const defaultVentaPdfService = new VentaPdfService();
+
+export function generateVentaPdf(payload = {}, emp = {}) {
+  return defaultVentaPdfService.render(payload, emp);
 }

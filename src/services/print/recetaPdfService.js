@@ -1,5 +1,5 @@
-import { PdfDocument, fmtNumAr } from './pdfBuilder.js';
-import { getPrintTheme, stampUnifiedFooter } from './printLayout.js';
+import { fmtNumAr } from './pdfBuilder.js';
+import { DocumentoLogisticoPdf } from './basePrintDocument.js';
 import { getRecetaById } from '../produccion/recetaService.js';
 import { getEmpresaConfig } from '../config/configService.js';
 
@@ -34,19 +34,26 @@ function parseRichHtmlBlocks(html) {
   return blocks;
 }
 
-function fmtMoneyPdf(n) {
-  return `$ ${Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+export class RecetaPdfService extends DocumentoLogisticoPdf {
+  constructor(deps = {}) {
+    super(deps);
+    this.getRecetaById = deps.getRecetaById || getRecetaById;
+    this.getEmpresaConfig = deps.getEmpresaConfig || getEmpresaConfig;
+  }
 
-export function buildRecetaFichaPdf(recetaId, { conCostos = true } = {}) {
-  const data = getRecetaById(Number(recetaId));
-  if (!data) return null;
-  const { receta, etapas = [], lineas = [], desgloseVariantes = [] } = data;
-  const empresa = getEmpresaConfig();
-  const theme = getPrintTheme(empresa);
+  buildFicha(recetaId, { conCostos = true } = {}) {
+    const data = this.getRecetaById(Number(recetaId));
+    if (!data) return null;
+    const empresa = this.getEmpresaConfig();
+    return this.render(data, empresa, { conCostos });
+  }
 
-  const doc = new PdfDocument();
-  doc.addPage(210, 297);
+  buildDocument(doc, data = {}, empresa = {}, { conCostos = true } = {}) {
+    const { receta, etapas = [], lineas = [], desgloseVariantes = [] } = data;
+    const theme = this.resolveTheme(empresa);
+    const fmtMoneyPdf = (n) => this.fmtMoney(n);
+
+    doc.addPage(210, 297);
   const M = 12;
   const W = 210 - M * 2;
   let y = 11;
@@ -285,6 +292,12 @@ export function buildRecetaFichaPdf(recetaId, { conCostos = true } = {}) {
     doc.text(fmtMoneyPdf(totCost), boxX + boxW - 3, y + 13, { size: 9, bold: true, color: '#0F172A', align: 'right' });
   }
 
-  stampUnifiedFooter(doc, empresa, { margin: M });
-  return doc.toBuffer();
+    this.stampFooter(doc, empresa, { margin: M });
+  }
+}
+
+export const defaultRecetaPdfService = new RecetaPdfService();
+
+export function buildRecetaFichaPdf(recetaId, { conCostos = true } = {}) {
+  return defaultRecetaPdfService.buildFicha(recetaId, { conCostos });
 }

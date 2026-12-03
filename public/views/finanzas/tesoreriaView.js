@@ -745,8 +745,7 @@ export async function renderPagoFormView() {
       const activeRets = (retencionesConfig || []).filter(r => r.activo !== 0);
       root.querySelector('#btn-add-retencion')?.addEventListener('click', () => {
         const row = document.createElement('div');
-        row.className = 'ret-row';
-        row.style.cssText = 'display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:8px;align-items:center;';
+        row.className = 'ret-row tes-budget-row';
         row.innerHTML = `
           <select class="ret-imp">
             <option value="">-- Retención --</option>

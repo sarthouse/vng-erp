@@ -1,5 +1,14 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { ESTADOS_PEDIDO } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_PEDIDO, ESTADOS_ORDEN } from '../../core/stateMachine.js';
+
+export const PEDIDO_SM = createStateMachine({
+  [ESTADOS_PEDIDO.BORRADOR]: [ESTADOS_PEDIDO.CONFIRMADO, ESTADOS_PEDIDO.CANCELADO],
+  [ESTADOS_PEDIDO.CONFIRMADO]: [ESTADOS_PEDIDO.EN_PRODUCCION, ESTADOS_PEDIDO.ENTREGA_PARCIAL, ESTADOS_PEDIDO.ENTREGADO, ESTADOS_PEDIDO.CANCELADO],
+  [ESTADOS_PEDIDO.EN_PRODUCCION]: [ESTADOS_PEDIDO.ENTREGA_PARCIAL, ESTADOS_PEDIDO.ENTREGADO, ESTADOS_PEDIDO.CANCELADO],
+  [ESTADOS_PEDIDO.ENTREGA_PARCIAL]: [ESTADOS_PEDIDO.CONFIRMADO, ESTADOS_PEDIDO.EN_PRODUCCION, ESTADOS_PEDIDO.ENTREGADO, ESTADOS_PEDIDO.CANCELADO],
+  [ESTADOS_PEDIDO.ENTREGADO]: [],
+  [ESTADOS_PEDIDO.CANCELADO]: [],
+}, { label: 'Pedido de Producción' });
 import { convertUnitFromDb } from '../config/configService.js';
 import { listProductosFabricablesConCurva } from './curvaService.js';
 import { resolveVariantForPlantilla } from './presupuestoService.js';
@@ -273,7 +282,7 @@ export class PedidoService {
       pedido: nextPedido,
       fecha,
       fecha_est: fechaEst,
-      estado: b.estado || 'Borrador',
+      estado: b.estado || ESTADOS_PEDIDO.BORRADOR,
       contacto_id: b.contacto_id ? Number(b.contacto_id) : null,
       plantilla_id: plantillaId,
       receta_id: b.receta_id ? Number(b.receta_id) : null,
@@ -314,7 +323,7 @@ export class PedidoService {
       const res = createPedido({
         fecha: f,
         fecha_est: fEst,
-        estado: 'Borrador',
+        estado: ESTADOS_PEDIDO.BORRADOR,
         plantilla_id: grp.plantilla_id,
         lineas: grp.lineas,
         observaciones: observaciones || 'Generado desde Curva',
@@ -329,12 +338,16 @@ export class PedidoService {
   updatePedido(id, b) {
   const existing = pedidoRepo.findById(id);
   if (!existing) return false;
+  const nextEstado = b.estado ?? existing.estado;
+  if (nextEstado !== existing.estado) {
+    PEDIDO_SM.assertTransition(existing.estado, nextEstado, { allowSame: true });
+  }
   return pedidoRepo.transaction(() => {
     pedidoRepo.update(id, {
       pedido: b.pedido !== undefined ? Number(b.pedido) : existing.pedido,
       fecha: b.fecha !== undefined ? b.fecha : existing.fecha,
       fecha_est: b.fecha_est !== undefined ? b.fecha_est : existing.fecha_est,
-      estado: b.estado ?? existing.estado,
+      estado: nextEstado,
       contacto_id: b.contacto_id !== undefined ? (b.contacto_id ? Number(b.contacto_id) : null) : existing.contacto_id,
       plantilla_id: b.plantilla_id !== undefined ? (b.plantilla_id ? Number(b.plantilla_id) : null) : existing.plantilla_id,
       compl: b.compl !== undefined ? b.compl : existing.compl,
@@ -368,12 +381,13 @@ export class PedidoService {
   }
   const ordenesActivas = ordenRepo.query()
     .where('pedido_id', Number(id))
-    .whereIn('estado', ['Planificada', 'En Proceso'])
+    .whereIn('estado', [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO])
     .count();
   if (ordenesActivas > 0) {
     throw new Error('No se puede cancelar un pedido con órdenes de producción activas; cancelá las órdenes primero');
   }
-  pedidoRepo.update(id, { estado: 'Cancelado' });
+  PEDIDO_SM.assertTransition(existing.estado, ESTADOS_PEDIDO.CANCELADO);
+  pedidoRepo.update(id, { estado: ESTADOS_PEDIDO.CANCELADO });
   return true;
 }
 

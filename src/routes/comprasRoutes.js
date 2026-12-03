@@ -7,7 +7,11 @@ import { json, parseBody } from './http.js';
 export async function handleComprasRoutes(req, res, pathname, user) {
   if (pathname === '/api/compras' && req.method === 'GET') {
     const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, compraSvc.listCompras({ contacto_id: qs.get('contacto_id') || qs.get('proveedor_id') || undefined }));
+    json(res, 200, compraSvc.listCompras({
+      contacto_id: qs.get('contacto_id') || qs.get('proveedor_id') || undefined,
+      estado: qs.get('estado') || undefined,
+      clase: qs.get('clase') || undefined,
+    }));
     return true;
   }
   if (pathname === '/api/compras' && req.method === 'POST') {

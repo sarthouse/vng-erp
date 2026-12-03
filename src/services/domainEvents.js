@@ -1,4 +1,5 @@
 import { domainBus } from '../core/eventBus.js';
+import { CLASES_DOCUMENTO, MOTIVOS_AJUSTE } from '../core/stateMachine.js';
 import { BaseRepository } from '../core/BaseRepository.js';
 import { MODELS } from '../db/models.js';
 import { defaultAsientoService } from './finanzas/asientoService.js';
@@ -36,7 +37,12 @@ export function registerDomainSubscribers() {
 
   // ── Ventas ──────────────────────────────────────────────────────────────────
   domainBus.on('venta.confirmada', ({ venta, lineas, impuestos, diarioId, user }) => {
-    const isNC = venta.clase_documento === 'nota_credito';
+    if (venta.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO) return;
+    const isNC = venta.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO;
+    const revierteStock = venta.revierte_stock !== undefined
+      ? (Number(venta.revierte_stock) === 1 || venta.revierte_stock === true)
+      : (!venta.motivo_ajuste || venta.motivo_ajuste === MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA);
+    if (isNC && !revierteStock) return;
     createVentaOperacion({
       id: venta.id,
       numero: venta.numero,
@@ -114,12 +120,19 @@ export function registerDomainSubscribers() {
 
   // ── Compras ─────────────────────────────────────────────────────────────────
   domainBus.on('compra.confirmada', ({ compra, lineas, syncCosto = true, user }) => {
+    if (compra.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO || compra.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO) return;
     if (syncCosto) {
       syncUltimoCostoProductos(lineas, { compraId: Number(compra.id), numero: compra.numero, user });
     }
   }, { id: 'compra.confirmada:historial_costo', priority: 30 });
 
   domainBus.on('compra.confirmada', ({ compra, lineas, recibirInmediato = false, user }) => {
+    if (compra.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO) return;
+    const isNC = compra.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO;
+    const revierteStock = compra.revierte_stock !== undefined
+      ? (Number(compra.revierte_stock) === 1 || compra.revierte_stock === true)
+      : (!compra.motivo_ajuste || compra.motivo_ajuste === MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA);
+    if (isNC && !revierteStock) return;
     createCompraOperacion({
       id: Number(compra.id),
       numero: compra.numero,

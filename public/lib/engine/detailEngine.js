@@ -124,7 +124,7 @@ export function mountDetailView(container, {
       <div class="ve-detail-tab-panels">
         ${resolvedTabs.map(t => `
           <div class="ve-detail-tab-panel ${t.id === activeTabId ? 'active' : ''}" data-tab-panel="${esc(t.id)}">
-            ${t.html || ''}
+            ${t.html || t.content || ''}
           </div>
         `).join('')}
       </div>
@@ -188,12 +188,13 @@ export function mountDetailView(container, {
         tabPanels.forEach(p => p.classList.toggle('active', p.dataset.tabPanel === id));
         const tabObj = resolvedTabs.find(t => t.id === id);
         const panelEl = container.querySelector(`[data-tab-panel="${id}"]`);
-        tabObj?.onMount?.(panelEl);
+        (tabObj?.onMount || tabObj?.render)?.(panelEl);
       });
     });
     const firstTab = resolvedTabs.find(t => t.id === activeTabId);
-    if (firstTab?.onMount) {
-      firstTab.onMount(container.querySelector(`[data-tab-panel="${activeTabId}"]`));
+    const firstHook = firstTab?.onMount || firstTab?.render;
+    if (firstHook) {
+      firstHook(container.querySelector(`[data-tab-panel="${activeTabId}"]`));
     }
   }
 

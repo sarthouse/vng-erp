@@ -72,7 +72,7 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 - **Impuestos y Libros Digitales:** Cálculo de retenciones y percepciones (IIBB / Ganancias / IVA), certificados de retención en PDF y exportación para **Libro IVA Digital**, **SICORE** y **SIFERE**.
 
 ### 6. 📄 Motor PDF Nativo e Intercambio de Datos
-- **Generación PDF sin librerías externas:** Motor propio (`PdfDocument`) con soporte `A4`/`A5`/`ticket80`/`ticket58`, paginación multipágina, códigos QR y encabezados institucionales unificados.
+- **Generación PDF sin librerías externas:** Motor propio (`PdfDocument` + arquitectura POO sobre `BasePrintDocument` y `PdfTheme`) con soporte `A4`/`A5`/`ticket80`/`ticket58`, paginación multipágina, códigos QR y encabezados institucionales unificados.
 - **Importación y Exportación:** Carga masiva atómica desde CSV, intercambio JSON round-trip entre bases (`jsonExchangeService`) y exportación CSV desde grillas.
 
 ---
@@ -117,7 +117,7 @@ node scripts/auditRules.mjs
 | `PORT` | Puerto HTTP del servidor | `3000` |
 | `ALLOWED_HOSTS` | Hosts permitidos separados por coma (`*` en dev) | `localhost,127.0.0.1` |
 | `SECRET_TOKEN` | Secreto HMAC para firma de cookies (`calc_sid`, `calc_db`) | *(obligatorio cambiar)* |
-| `DB_MASTER_KEY` | Clave maestra para gestión de bases de datos (`/databases`) | *(obligatorio cambiar)* |
+| `DB_MASTER_KEY` | Clave maestra para gestión de bases de datos (`/bases-datos`) | *(obligatorio cambiar)* |
 | `DEFAULT_DB` | Base SQLite por defecto en `./db/<nombre>.sqlite` | `database` |
 | `COOKIE_SECURE` | Activar `true` detrás de HTTPS | `false` |
 | `LOG_LEVEL` | Nivel de log (`info`, `warn`, `error`, `debug`) | `info` |

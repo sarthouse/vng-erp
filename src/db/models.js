@@ -59,6 +59,8 @@ export const MODELS = {
       es_proveedor: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
       es_cliente: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
       es_taller: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+      parent_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'SET NULL' },
+      tipo_contacto: { type: 'TEXT', notNull: true, default: 'principal', enum: ['principal', 'contacto', 'entrega', 'facturacion'] },
       termino_pago_id: { type: 'INTEGER', references: 'terminos_pago(id)', onDelete: 'SET NULL' },
       termino_pago_compra_id: { type: 'INTEGER', references: 'terminos_pago(id)', onDelete: 'SET NULL' },
       metodo_pago_id: { type: 'INTEGER', references: 'metodos_pago(id)', onDelete: 'SET NULL' },
@@ -368,7 +370,7 @@ export const MODELS = {
     fields: {
       titulo: { type: 'TEXT', notNull: true },
       fecha: { type: 'TEXT', notNull: true },
-      estado: { type: 'TEXT', notNull: true, default: "'Borrador'", enum: ['Borrador', 'Confirmado', 'Cancelado'] },
+      estado: { type: 'TEXT', notNull: true, default: 'Borrador', enum: ['Borrador', 'Confirmado', 'Cancelado'] },
       usuario_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
       contacto_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'SET NULL' },
       termino_pago_id: { type: 'INTEGER', references: 'terminos_pago(id)', onDelete: 'SET NULL' },
@@ -538,7 +540,7 @@ export const MODELS = {
     fields: {
       numero: { type: 'TEXT', notNull: true },
       fecha: { type: 'TEXT', notNull: true },
-      tipo: { type: 'TEXT', notNull: true, default: "'traslado'", enum: ['recepcion', 'entrega', 'traslado', 'remito_taller', 'ajuste'] },
+      tipo: { type: 'TEXT', notNull: true, default: 'traslado', enum: ['recepcion', 'entrega', 'traslado', 'remito_taller', 'ajuste'] },
       ubicacion_origen_id: { type: 'INTEGER', references: 'ubicaciones(id)', onDelete: 'SET NULL' },
       ubicacion_destino_id: { type: 'INTEGER', references: 'ubicaciones(id)', onDelete: 'SET NULL' },
       contacto_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'RESTRICT' },
@@ -693,8 +695,11 @@ export const MODELS = {
     audit: true,
     fields: {
       numero: { type: 'TEXT', default: '' },
-      clase_documento: { type: 'TEXT', notNull: true, default: "'factura'", enum: ['factura', 'nota_credito', 'nota_debito'] },
+      clase_documento: { type: 'TEXT', notNull: true, default: 'factura', enum: ['factura', 'nota_credito', 'nota_debito'] },
       comprobante_origen_id: { type: 'INTEGER', references: 'compras(id)', onDelete: 'SET NULL' },
+      motivo_ajuste: { type: 'TEXT', default: '' },
+      revierte_stock: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+      cbte_asoc: { type: 'TEXT', default: '' },
       diario_id: { type: 'INTEGER', references: 'diarios(id)', onDelete: 'SET NULL' },
       asiento_id: { type: 'INTEGER', references: 'asientos(id)', onDelete: 'SET NULL' },
       cmv_asiento_id: { type: 'INTEGER', references: 'asientos(id)', onDelete: 'SET NULL' },
@@ -728,9 +733,15 @@ export const MODELS = {
       external_source: { type: 'TEXT', default: '' },
       external_id: { type: 'TEXT', default: '' },
       observaciones: { type: 'TEXT', default: '' },
+      motivo_anulacion: { type: 'TEXT', default: '' },
+      fecha_confirmacion: { type: 'TEXT', default: '' },
       archivado: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
     },
-    indexes: [{ name: 'idx_compras_contacto', columns: ['contacto_id', 'fecha'] }],
+    indexes: [
+      { name: 'idx_compras_contacto', columns: ['contacto_id', 'fecha'] },
+      { name: 'idx_compras_clase_estado', columns: ['clase_documento', 'estado', 'fecha'] },
+      { name: 'idx_compras_origen', columns: ['comprobante_origen_id'] },
+    ],
   },
 
   compra_lineas: {
@@ -739,6 +750,7 @@ export const MODELS = {
     fields: {
       compra_id: { type: 'INTEGER', notNull: true, references: 'compras(id)', onDelete: 'CASCADE' },
       producto_id: { type: 'INTEGER', references: 'productos(id)', onDelete: 'SET NULL' },
+      lote_id: { type: 'INTEGER', references: 'lotes(id)', onDelete: 'SET NULL' },
       plan_cuenta_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
       descripcion: { type: 'TEXT', notNull: true, default: '' },
       cantidad: { type: 'REAL', notNull: true, default: 0 },
@@ -772,8 +784,11 @@ export const MODELS = {
     audit: true,
     fields: {
       numero: { type: 'TEXT', default: '' },
-      clase_documento: { type: 'TEXT', notNull: true, default: "'factura'", enum: ['factura', 'nota_credito', 'nota_debito'] },
+      clase_documento: { type: 'TEXT', notNull: true, default: 'factura', enum: ['factura', 'nota_credito', 'nota_debito'] },
       comprobante_origen_id: { type: 'INTEGER', references: 'ventas(id)', onDelete: 'SET NULL' },
+      motivo_ajuste: { type: 'TEXT', default: '' },
+      revierte_stock: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+      cbte_asoc: { type: 'TEXT', default: '' },
       diario_id: { type: 'INTEGER', references: 'diarios(id)', onDelete: 'SET NULL' },
       asiento_id: { type: 'INTEGER', references: 'asientos(id)', onDelete: 'SET NULL' },
       cmv_asiento_id: { type: 'INTEGER', references: 'asientos(id)', onDelete: 'SET NULL' },
@@ -809,9 +824,15 @@ export const MODELS = {
       woo_id: { type: 'INTEGER' },
       meli_order_id: { type: 'INTEGER' },
       observaciones: { type: 'TEXT', default: '' },
+      motivo_anulacion: { type: 'TEXT', default: '' },
+      fecha_confirmacion: { type: 'TEXT', default: '' },
       archivado: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
     },
-    indexes: [{ name: 'idx_ventas_contacto', columns: ['contacto_id', 'fecha'] }],
+    indexes: [
+      { name: 'idx_ventas_contacto', columns: ['contacto_id', 'fecha'] },
+      { name: 'idx_ventas_clase_estado', columns: ['clase_documento', 'estado', 'fecha'] },
+      { name: 'idx_ventas_origen', columns: ['comprobante_origen_id'] },
+    ],
   },
 
   venta_lineas: {
@@ -821,6 +842,7 @@ export const MODELS = {
       venta_id: { type: 'INTEGER', notNull: true, references: 'ventas(id)', onDelete: 'CASCADE' },
       producto_id: { type: 'INTEGER', references: 'productos(id)', onDelete: 'SET NULL' },
       plantilla_id: { type: 'INTEGER', references: 'producto_plantillas(id)', onDelete: 'SET NULL' },
+      lote_id: { type: 'INTEGER', references: 'lotes(id)', onDelete: 'SET NULL' },
       tipo_linea: { type: 'TEXT', notNull: true, default: 'producto', enum: ['producto', 'envio', 'descuento', 'recargo'] },
       descripcion: { type: 'TEXT', notNull: true, default: '' },
       cantidad: { type: 'REAL', notNull: true, default: 0 },
@@ -1020,7 +1042,7 @@ export const MODELS = {
       diario_id: { type: 'INTEGER', references: 'diarios(id)', onDelete: 'SET NULL' },
       numero: { type: 'TEXT', default: '' },
       fecha: { type: 'TEXT', notNull: true },
-      estado: { type: 'TEXT', notNull: true, default: "'Confirmado'", enum: ['Borrador', 'Confirmado', 'Revertido'] },
+      estado: { type: 'TEXT', notNull: true, default: 'Confirmado', enum: ['Borrador', 'Confirmado', 'Revertido'] },
       asiento_reversion_id: { type: 'INTEGER', references: 'asientos(id)', onDelete: 'SET NULL' },
       tipo_origen: { type: 'TEXT', notNull: true },
       origen_id: { type: 'INTEGER' },
@@ -1078,8 +1100,27 @@ export const MODELS = {
       es_electronica: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
       cai: { type: 'TEXT', default: '' },
       cai_vto: { type: 'TEXT', default: '' },
+      ubicacion_id: { type: 'INTEGER', references: 'ubicaciones(id)', onDelete: 'SET NULL' },
       activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
     },
+  },
+
+  punto_venta_cais: {
+    table: 'punto_venta_cais',
+    defaultOrder: 'punto_venta_id ASC, tipo_comprobante_code ASC, fecha_vencimiento DESC, id DESC',
+    fields: {
+      punto_venta_id: { type: 'INTEGER', notNull: true, required: true, references: 'puntos_venta(id)', onDelete: 'CASCADE' },
+      tipo_comprobante_code: { type: 'TEXT', notNull: true, required: true, default: 'REM-R' },
+      cai: { type: 'TEXT', notNull: true, required: true, label: 'CAI (14 dígitos)' },
+      fecha_vencimiento: { type: 'TEXT', notNull: true, required: true, label: 'Vencimiento CAI' },
+      numero_desde: { type: 'INTEGER', notNull: true, default: 1, min: 1 },
+      numero_hasta: { type: 'INTEGER', notNull: true, default: 99999999, min: 1 },
+      activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+      observaciones: { type: 'TEXT', default: '' },
+    },
+    indexes: [
+      { name: 'idx_pv_cais_pv_tipo', columns: ['punto_venta_id', 'tipo_comprobante_code', 'activo'] },
+    ],
   },
 
   flujo_proyecciones: {
@@ -1113,9 +1154,32 @@ export const MODELS = {
       padding: { type: 'INTEGER', notNull: true, default: 8, min: 1 },
       siguiente_numero: { type: 'INTEGER', notNull: true, default: 1, min: 1 },
       usa_punto_venta: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+      tipo_comprobante_code: { type: 'TEXT', default: '' },
       activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
     },
     indexes: [{ name: 'idx_secuencias_dominio', columns: ['dominio'] }],
+  },
+
+  tipos_comprobante: {
+    table: 'tipos_comprobante',
+    defaultOrder: 'orden ASC, id ASC',
+    updatedAt: true,
+    fields: {
+      code: { type: 'TEXT', unique: true, notNull: true, required: true, label: 'Código' },
+      codigo_afip: { type: 'TEXT', default: '' },
+      nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
+      label: { type: 'TEXT', notNull: true, required: true, label: 'Etiqueta' },
+      clase: { type: 'TEXT', notNull: true, default: 'factura', enum: ['factura', 'nota_credito', 'nota_debito'] },
+      caracter: { type: 'TEXT', notNull: true, default: 'fiscal', enum: ['fiscal', 'interno'] },
+      letra: { type: 'TEXT', notNull: true, default: 'A', enum: ['A', 'B', 'C', 'M', 'E', 'X'] },
+      grupo: { type: 'TEXT', default: 'Facturas Fiscales' },
+      prefijo: { type: 'TEXT', notNull: true, default: 'FA' },
+      usa_ventas: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+      usa_compras: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+      activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+      orden: { type: 'INTEGER', notNull: true, default: 10 },
+    },
+    indexes: [{ name: 'idx_tipos_comprobante_clase', columns: ['clase', 'caracter', 'activo'] }],
   },
 
   grupos: {
@@ -1255,6 +1319,24 @@ export const MODELS = {
       plan_cuenta_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
     },
     indexes: [{ name: 'idx_pago_ret_pago', columns: ['pago_id'] }],
+  },
+
+  cobro_retenciones: {
+    table: 'cobro_retenciones',
+    timestamps: false,
+    fields: {
+      cobro_id: { type: 'INTEGER', notNull: true, references: 'cobros(id)', onDelete: 'CASCADE' },
+      impuesto_id: { type: 'INTEGER', references: 'impuestos_config(id)', onDelete: 'SET NULL' },
+      nombre: { type: 'TEXT', notNull: true },
+      codigo_regimen: { type: 'TEXT', default: '' },
+      jurisdiccion_codigo: { type: 'TEXT', default: '' },
+      numero_certificado: { type: 'TEXT', default: '' },
+      base_imponible: { type: 'REAL', notNull: true, default: 0 },
+      alicuota: { type: 'REAL', notNull: true, default: 0 },
+      monto: { type: 'REAL', notNull: true, default: 0 },
+      plan_cuenta_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+    },
+    indexes: [{ name: 'idx_cobro_ret_cobro', columns: ['cobro_id'] }],
   },
 
   cotizaciones_moneda: {

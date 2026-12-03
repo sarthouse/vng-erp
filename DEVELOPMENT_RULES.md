@@ -28,7 +28,7 @@
 - **SRP (Single Responsibility)**:
   - `src/routes/*.js`: solo parseo HTTP, autorización y respuesta JSON/PDF; sin lógica de negocio ni queries.
   - `src/services/<dominio>/*Service.js`: reglas de negocio puras del dominio.
-  - `src/services/print/*.js`: únicamente maquetación PDF sobre `PdfDocument` (`pdfBuilder.js`).
+  - `src/services/print/*.js`: únicamente maquetación PDF nativa sobre `BasePrintDocument` (`basePrintDocument.js`), `PdfTheme` (`pdfTheme.js`) y `PdfDocument` (`pdfBuilder.js`), sin acceso a `BaseRepository` ni `MODELS`.
 - **OCP / LSP / DIP y Patrón POO de Servicios**:
   - Todo servicio de dominio principal (`*Service.js`) debe implementarse como `export class <Nombre>Service` recibiendo repositorios, `domainBus`, `registerSubscribers` y sub-servicios inyectables en su `constructor(deps = {})` con defaults de producción (como `ContactoService`, `AsientoService`, `InventarioBaseService`, `VentaService`, `CompraService`, `OrdenCompraService`).
   - Exportar una instancia singleton (`export const default<Nombre>Service = new <Nombre>Service()`) y wrappers de funciones compatibles hacia atrás para no acoplar rutas ni romper consumidores existentes.
@@ -116,3 +116,13 @@
 - **Idempotencia por ID externo**: Toda importación de catálogo, cliente, pedido o pago debe resolver y deduplicar por su identificador externo (`woo_id` / `meli_id`) antes de crear registros locales.
 - **Normalización territorial AR**: El mapeo de provincias recibidas desde plataformas externas debe resolverse contra `JURISDICCIONES_AR` (`src/core/fiscalRules.js`).
 - **Enmascaramiento obligatorio de credenciales**: Todo endpoint `GET` de configuración de integraciones debe enmascarar secretos, tokens y claves privadas (`****` / últimos 4 caracteres), preservando el valor almacenado si el cliente reenvía el valor enmascarado en `PUT`/`POST`.
+
+## 11. Motor de Impresión y Generadores PDF (`src/services/print/`)
+- **SSOT de diseño y tema (`PdfTheme`)**: Toda paleta de colores, especificación de página (`getPageSpec`: `A4`, `A5`, `ticket80`, `ticket58`) y escala tipográfica (`getTypography`) reside exclusivamente en `src/services/print/pdfTheme.js` (`PdfTheme.resolve(emp)`). Prohibido duplicar bloques `<style>`, constantes de color o reglas tipográficas locales en generadores.
+- **Patrón Template Method + 4 Familias (`BasePrintDocument`)**: Todo generador `*PdfService.js` debe implementarse como `export class <Nombre>PdfService` extendiendo `BasePrintDocument` (`src/services/print/basePrintDocument.js`) o una de sus 4 subclases especializadas:
+  - `ComprobanteFiscalPdf` (facturas, NC, ND, presupuestos fiscales)
+  - `DocumentoLogisticoPdf` (remitos, órdenes de producción, presupuestos, fichas técnicas/recetas)
+  - `ReciboTesoreriaPdf` (recibos de cobro/pago, certificados de retención, extractos de cuenta corriente, listados de existencias)
+  - `ReciboNominaPdf` (recibos de sueldo LCT, listados de liquidación de nómina)
+- **DI, Singleton y Formateo Unificado**: Cada `*PdfService` debe recibir dependencias en `constructor(deps = {})`, exportar su instancia `default<Nombre>PdfService` y mantener wrappers funcionales retrocompatibles para rutas y tests. Todo formateo debe usar `this.fmtMoney()`, `this.fmtDate()` y `this.fmtNum()` (prohibido declarar `fmtMoney` locales).
+- **Primitives compartidas y SRP**: Reutilizar `createPageContext()`, `createReportSession()` (`drawRows()`), `drawTopBand()`, `drawFiscalHeader()`, `drawTicketHeader()`, `drawEmpresa()`, `drawSignatureLine()` y `stampFooter()`. Prohibido importar `BaseRepository`, `MODELS` o ejecutar queries dentro de `src/services/print/` (validado por **Regla 12** en `scripts/auditRules.mjs`).

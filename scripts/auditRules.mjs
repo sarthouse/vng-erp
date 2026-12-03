@@ -160,15 +160,28 @@ async function main() {
     }
   }
 
-  // 7. Literales de estado en src/services/
-  let stateLiteralHits = 0;
-  for (const file of srcServiceFiles) {
+  // 7. Literales de estado en src/services/ y public/views/ (SSOT: stateMachine.js)
+  const STATE_NAMES_RE = '(?:Borrador|Presupuesto|Confirmad[oa]|Anulad[oa]|Entregad[oa]|Cancelad[oa]|Planificada|En Proceso|Completada|Pendiente|Enviada|Facturada|Recibida Parcial|En Producción|Entrega Parcial|Aprobado|Rechazado|En Progreso)';
+  const stateChecks = [
+    new RegExp(`\\.estado\\s*[!=]==?\\s*['"]${STATE_NAMES_RE}['"]`, 'g'),
+    new RegExp(`\\bestado\\s*:\\s*['"]${STATE_NAMES_RE}['"]`, 'g'),
+    new RegExp(`\\.where(?:In)?\\s*\\(\\s*['"]estado['"]\\s*,\\s*(?:\\[[^\\]]*['"]${STATE_NAMES_RE}['"]|['"]${STATE_NAMES_RE}['"])`, 'g'),
+    new RegExp(`\\[[^\\]]*['"]${STATE_NAMES_RE}['"][^\\]]*\\]\\.includes\\([^)]*\\.estado\\)`, 'g'),
+  ];
+  for (const file of [...srcServiceFiles, ...publicViewFiles]) {
+    const r = rel(file);
     const content = fileContents.get(file) || '';
-    const matches = content.match(/\.estado\s*[!=]==?\s*['"][A-Za-zÁÉÍÓÚáéíóú ]+['"]/g);
-    if (matches) stateLiteralHits += matches.length;
-  }
-  if (stateLiteralHits > 0) {
-    warnings.push(`[Regla 7 - Literales de estado] ${stateLiteralHits} comparaciones con string literal de .estado en src/services/`);
+    let hits = 0;
+    for (const rx of stateChecks) {
+      const m = content.match(rx);
+      if (m) hits += m.length;
+    }
+    if (r.startsWith('src/services/') && /createStateMachine\s*\(\s*\{[^}]*\n\s*[A-Za-z'"]+\s*:/.test(content)) {
+      hits += 1;
+    }
+    if (hits > 0) {
+      warnings.push(`[Regla 7 - Literales de estado] ${hits} uso(s) de estado literal en ${r} (usar ESTADOS_* de stateMachine.js)`);
+    }
   }
 
   // 8. Frontend, Motores UI y Higiene (views + engines)
@@ -255,6 +268,33 @@ async function main() {
   }
   infos.push(`[Regla 8 - CSS] Módulos CSS: ${cssFiles.length} | Total líneas: ${cssTotalLines}`);
 
+  // 8c. Consistencia Visual y FormData seguro en public/views/**
+  for (const file of publicViewFiles) {
+    const r = rel(file);
+    const raw = fileContents.get(file) || '';
+    if (/grid-template-columns\s*:[^;'"`]+(?:1fr|auto|px)[^;'"`]+(?:1fr|auto|px)[^;'"`]+(?:1fr|auto|px)/.test(raw)) {
+      errors.push(`[Regla 8 - Grilla Artesanal] Grilla inline de 3+ columnas en ${r} (usar .ve-doc-sheet o clase CSS modular)`);
+    }
+    const fdMatches = raw.matchAll(/new\s+FormData\s*\(\s*[^)]*querySelector\s*\(\s*['"]#([^'"]+)['"]\s*\)\s*\)/g);
+    for (const fm of fdMatches) {
+      const targetId = fm[1];
+      const hasFormTag = new RegExp(`<form\\b[^>]*\\bid\\s*=\\s*['"]${targetId}['"]`, 'i').test(raw);
+      if (!hasFormTag) {
+        errors.push(`[Regla 8 - FormData Seguro] new FormData(#${targetId}) sin <form id="${targetId}"> en ${r}`);
+      }
+    }
+    const tabsBlockMatch = raw.match(/\btabs\s*:\s*\[([\s\S]{10,4000}?)\n\s*\]/);
+    if (tabsBlockMatch && /\bid\s*:/.test(tabsBlockMatch[1])) {
+      const tabBlocks = tabsBlockMatch[1].split(/\{\s*\n?\s*id\s*:/).slice(1);
+      for (const tb of tabBlocks) {
+        if (!/\b(onMount|render|customRender|html|content)\b/.test(tb)) {
+          errors.push(`[Regla 8 - Tabs Motor] Pestaña sin onMount/render/html/content en ${r}`);
+          break;
+        }
+      }
+    }
+  }
+
   // 9. Motores de Importación y Exchange (*Import*.js / *Exchange*.js en src/)
   for (const file of srcAllFiles) {
     const r = rel(file);
@@ -325,6 +365,31 @@ async function main() {
       warnings.push(`[Regla 6 - Terminología] Mención a ERP externo en ${r}`);
     }
   }
+
+  // 12. POO & SSOT en generadores PDF (src/services/print/*PdfService.js)
+  let pdfOopCount = 0;
+  for (const file of srcPrintFiles) {
+    const r = rel(file);
+    const raw = fileContents.get(file) || '';
+    if (r.endsWith('PdfService.js')) {
+      const extendsBase = /export\s+class\s+\w+\s+extends\s+(BasePrintDocument|ComprobanteFiscalPdf|DocumentoLogisticoPdf|ReciboTesoreriaPdf|ReciboNominaPdf)\b/.test(raw);
+      if (!extendsBase) {
+        errors.push(`[Regla 3 - POO Print] El generador ${r} debe extender de BasePrintDocument o una de sus familias documentales`);
+      } else {
+        pdfOopCount++;
+      }
+      if (!/constructor\s*\(/.test(raw)) {
+        warnings.push(`[Regla 3 - DI Print] Clase sin constructor(deps) explícito en ${r}`);
+      }
+      if (/function\s+fmtMoney/.test(raw)) {
+        warnings.push(`[Regla 1 - SSOT Print] Helper local fmtMoney() en ${r} (usar this.fmtMoney / PdfTheme)`);
+      }
+    }
+    if (!r.endsWith('pdfTheme.js') && /<style[\s\S]{80,}<\/style>/i.test(raw)) {
+      warnings.push(`[Regla 1 - SSOT Print] Bloque <style> largo hardcodeado fuera de pdfTheme.js en ${r}`);
+    }
+  }
+  infos.push(`[Regla 3 - POO Print] Generadores PDF sobre BasePrintDocument: ${pdfOopCount}`);
 
   console.log(`=== Auditoría de Reglas (vng-prod) [${Date.now() - t0} ms] ===`);
   for (const info of infos) console.log(`INFO: ${info}`);

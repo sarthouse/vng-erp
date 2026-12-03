@@ -2,6 +2,8 @@ import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
 
 export const secuenciaRepo = new BaseRepository({ model: MODELS.secuencias });
+export const tipoComprobanteRepo = new BaseRepository({ model: MODELS.tipos_comprobante });
+export const puntoVentaCaiRepo = new BaseRepository({ model: MODELS.punto_venta_cais });
 export const etapaConfigRepo = new BaseRepository({ model: MODELS.etapas_config });
 export const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
 
@@ -280,17 +282,69 @@ export function listPuntosVenta() {
   return puntoVentaRepo.query().orderBy('numero', 'ASC').all();
 }
 
+function parseComprobanteNumeroParts(numero) {
+  const raw = String(numero || '').trim();
+  const m = raw.match(/^(?:[A-Za-z]+\s+)?(\d{4,5})-(\d{6,8})$/);
+  if (!m) return { pvNum: 0, cbteNro: null };
+  return { pvNum: parseInt(m[1], 10) || 0, cbteNro: parseInt(m[2], 10) || null };
+}
+
 export function resolveRemitoCaiPayload(data = {}) {
   if (!data || data.cai) return data;
-  const raw = String(data.numero || '').trim();
-  const m = raw.match(/^(?:[A-Za-z]+\s+)?(\d{4,5})-(\d{6,8})$/);
-  const pvNum = m ? parseInt(m[1], 10) : 0;
-  const pv = (pvNum ? puntoVentaRepo.where('numero', pvNum).first() : null)
-    || puntoVentaRepo.where('es_default', 1).first();
-  if (pv?.cai) {
-    return { ...data, cai: pv.cai, caiVto: data.caiVto || pv.cai_vto || '' };
+  const { pvNum, cbteNro } = parseComprobanteNumeroParts(data.numero);
+  const resolved = defaultConfigService.resolverCaiVigente({
+    puntoVentaId: data.punto_venta_id || null,
+    puntoVentaNumero: pvNum || (data.punto_venta ? parseInt(data.punto_venta, 10) : null),
+    tipoComprobanteCode: data.tipo_comprobante_code || 'REM-R',
+    fecha: data.fecha || null,
+    numeroComprobante: cbteNro,
+  });
+  if (resolved?.cai) {
+    return { ...data, cai: resolved.cai, caiVto: data.caiVto || resolved.fecha_vencimiento || '' };
   }
   return data;
+}
+
+export function resolveVentaCaiPayload(payload = {}) {
+  const venta = payload?.venta;
+  if (!venta || venta.cae || venta.cai) return payload;
+  const isPresupuesto = venta.estado === 'Borrador' || venta.estado === 'Presupuesto';
+  if (isPresupuesto || venta.caracter === 'interno') return payload;
+  const { pvNum, cbteNro } = parseComprobanteNumeroParts(venta.numero);
+  const code = String(venta.tipo_comprobante || '').trim().toUpperCase();
+  if (!code) return payload;
+  const resolved = defaultConfigService.resolverCaiVigente({
+    puntoVentaId: venta.punto_venta_id || null,
+    puntoVentaNumero: pvNum || (venta.punto_venta ? parseInt(venta.punto_venta, 10) : null),
+    tipoComprobanteCode: code,
+    fecha: venta.fecha || null,
+    numeroComprobante: cbteNro,
+  });
+  if (!resolved?.cai) return payload;
+  return {
+    ...payload,
+    venta: {
+      ...venta,
+      cai: resolved.cai,
+      cai_vencimiento: venta.cai_vencimiento || resolved.fecha_vencimiento || '',
+    },
+  };
+}
+
+export function listPuntoVentaCais(puntoVentaId = null) {
+  return defaultConfigService.listPuntoVentaCais(puntoVentaId);
+}
+
+export function savePuntoVentaCai(data = {}) {
+  return defaultConfigService.savePuntoVentaCai(data);
+}
+
+export function deletePuntoVentaCai(id) {
+  return defaultConfigService.deletePuntoVentaCai(id);
+}
+
+export function resolverCaiVigente(opts = {}) {
+  return defaultConfigService.resolverCaiVigente(opts);
 }
 
 export function createPuntoVenta(b) {
@@ -299,6 +353,7 @@ export function createPuntoVenta(b) {
   const nombre = (b.nombre || `Punto de Venta ${String(numero).padStart(4, '0')}`).trim();
   const esDefault = b.es_default ? 1 : 0;
   const esElectronica = b.es_electronica ? 1 : 0;
+  const ubicacionId = b.ubicacion_id ? Number(b.ubicacion_id) : null;
   if (esDefault) puntoVentaRepo.query().update({ es_default: 0 });
   return puntoVentaRepo.create({
     numero,
@@ -307,6 +362,7 @@ export function createPuntoVenta(b) {
     es_electronica: esElectronica,
     cai: String(b.cai || '').trim(),
     cai_vto: String(b.cai_vto || '').trim(),
+    ubicacion_id: ubicacionId,
     activo: 1,
   });
 }
@@ -320,6 +376,7 @@ export function updatePuntoVenta(id, b) {
   const esElectronica = b.es_electronica !== undefined ? (b.es_electronica ? 1 : 0) : (ex.es_electronica ? 1 : 0);
   const cai = b.cai !== undefined ? String(b.cai || '').trim() : (ex.cai || '');
   const caiVto = b.cai_vto !== undefined ? String(b.cai_vto || '').trim() : (ex.cai_vto || '');
+  const ubicacionId = b.ubicacion_id !== undefined ? (b.ubicacion_id ? Number(b.ubicacion_id) : null) : (ex.ubicacion_id || null);
   const activo = b.activo !== undefined ? (b.activo ? 1 : 0) : ex.activo;
   if (esDefault) puntoVentaRepo.query().update({ es_default: 0 });
   puntoVentaRepo.update(id, {
@@ -329,6 +386,7 @@ export function updatePuntoVenta(id, b) {
     es_electronica: esElectronica,
     cai,
     cai_vto: caiVto,
+    ubicacion_id: ubicacionId,
     activo,
   });
   return true;
@@ -376,8 +434,128 @@ export function deleteSecuencia(id) {
   return secuenciaRepo.delete(id);
 }
 
-export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false } = {}) {
-  const seq = secuenciaRepo.query().where('codigo', tipo).where('activo', 1).get();
+export function ensureSecuenciaForTipoComprobante(tc, { siguienteNumero = null } = {}) {
+  const seqCodigo = `cbte:${tc.code}`;
+  let seq = secuenciaRepo.query().where('codigo', seqCodigo).get()
+    || secuenciaRepo.query().where('tipo_comprobante_code', tc.code).get();
+  if (!seq) {
+    const id = createSecuencia({
+      codigo: seqCodigo,
+      nombre: `Comprobante ${tc.label || tc.nombre || tc.code}`,
+      dominio: Number(tc.usa_ventas ?? 1) ? 'ventas' : 'compras',
+      prefijo: tc.prefijo || String(tc.code).replace(/-/g, ''),
+      sufijo: '',
+      padding: 8,
+      siguiente_numero: Math.max(1, Number(siguienteNumero || 1)),
+      usa_punto_venta: 1,
+      tipo_comprobante_code: tc.code,
+      activo: tc.activo ?? 1,
+    });
+    seq = secuenciaRepo.findById(id);
+  }
+  return seq;
+}
+
+export function listTiposComprobante({ activo, clase, ambito } = {}) {
+  const qb = tipoComprobanteRepo.query().orderBy('orden', 'ASC').orderBy('id', 'ASC');
+  if (activo === 1 || activo === '1' || activo === true || activo === 'true') qb.where('activo', 1);
+  if (clase) qb.where('clase', clase);
+  if (ambito === 'ventas') qb.where('usa_ventas', 1);
+  if (ambito === 'compras') qb.where('usa_compras', 1);
+  const rows = qb.all();
+  const seqs = secuenciaRepo.findAll();
+  const seqByCode = new Map();
+  for (const s of seqs) {
+    if (s.tipo_comprobante_code) seqByCode.set(s.tipo_comprobante_code, s);
+    else if (String(s.codigo || '').startsWith('cbte:')) seqByCode.set(String(s.codigo).slice(5), s);
+  }
+  return rows.map(tc => {
+    const seq = seqByCode.get(tc.code) || null;
+    return {
+      ...tc,
+      group: tc.grupo,
+      seqBase: tc.clase === 'nota_credito' ? 'nc_venta' : tc.clase === 'nota_debito' ? 'nd_venta' : 'venta',
+      secuencia_id: seq?.id || null,
+      secuencia_codigo: seq?.codigo || `cbte:${tc.code}`,
+      siguiente_numero: Number(seq?.siguiente_numero || 1),
+    };
+  });
+}
+
+export function createTipoComprobante(b = {}) {
+  const code = String(b.code || '').trim().toUpperCase();
+  if (!code) throw new Error('El código de comprobante es obligatorio');
+  const nombre = String(b.nombre || '').trim();
+  if (!nombre) throw new Error('El nombre del comprobante es obligatorio');
+  const codigoAfip = String(b.codigo_afip || '').trim();
+  const label = String(b.label || (codigoAfip ? `${codigoAfip} · ${nombre}` : `${code} · ${nombre}`)).trim();
+  const valid = tipoComprobanteRepo.validate({
+    code,
+    codigo_afip: codigoAfip,
+    nombre,
+    label,
+    clase: b.clase || 'factura',
+    caracter: b.caracter || 'interno',
+    letra: b.letra || 'X',
+    grupo: b.grupo || 'Comprobantes Internos',
+    prefijo: String(b.prefijo || code.replace(/-/g, '')).trim(),
+    usa_ventas: b.usa_ventas ?? 1,
+    usa_compras: b.usa_compras ?? 1,
+    activo: b.activo ?? 1,
+    orden: Number(b.orden ?? 500),
+  });
+  return tipoComprobanteRepo.transaction(() => {
+    const id = tipoComprobanteRepo.create(valid);
+    const created = tipoComprobanteRepo.findById(id);
+    ensureSecuenciaForTipoComprobante(created, { siguienteNumero: b.siguiente_numero });
+    return id;
+  });
+}
+
+export function updateTipoComprobante(id, b = {}) {
+  const existing = tipoComprobanteRepo.findById(id);
+  if (!existing) return false;
+  const patch = { ...b };
+  const nextSeqNum = patch.siguiente_numero !== undefined ? Number(patch.siguiente_numero) : undefined;
+  delete patch.siguiente_numero;
+  delete patch.secuencia_id;
+  delete patch.secuencia_codigo;
+  delete patch.group;
+  delete patch.seqBase;
+  if (patch.grupo === undefined && b.group !== undefined) patch.grupo = b.group;
+
+  const valid = tipoComprobanteRepo.validate(patch, { partial: true });
+  return tipoComprobanteRepo.transaction(() => {
+    if (Object.keys(valid).length > 0) {
+      tipoComprobanteRepo.update(id, valid);
+    }
+    const updated = tipoComprobanteRepo.findById(id);
+    const seq = ensureSecuenciaForTipoComprobante(updated);
+    const seqPatch = {};
+    if (valid.prefijo !== undefined) seqPatch.prefijo = updated.prefijo;
+    if (valid.activo !== undefined) seqPatch.activo = updated.activo;
+    if (valid.usa_ventas !== undefined || valid.usa_compras !== undefined) {
+      seqPatch.dominio = Number(updated.usa_ventas ?? 1) ? 'ventas' : 'compras';
+    }
+    if (nextSeqNum !== undefined && Number.isFinite(nextSeqNum) && nextSeqNum >= 1) {
+      seqPatch.siguiente_numero = Math.floor(nextSeqNum);
+    }
+    if (Object.keys(seqPatch).length > 0 && seq) {
+      secuenciaRepo.update(seq.id, seqPatch);
+    }
+    return true;
+  });
+}
+
+export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false, code = null } = {}) {
+  const rawCode = code || (String(tipo || '').startsWith('cbte:') ? String(tipo).slice(5) : null);
+  const tc = rawCode
+    ? tipoComprobanteRepo.query().where('code', String(rawCode).trim().toUpperCase()).get()
+    : (tipo ? tipoComprobanteRepo.query().where('code', String(tipo).trim().toUpperCase()).get() : null);
+  const effectiveCode = tc ? tc.code : (rawCode ? String(rawCode).trim().toUpperCase() : null);
+  const seq = effectiveCode
+    ? (tc ? ensureSecuenciaForTipoComprobante(tc) : secuenciaRepo.query().where('codigo', `cbte:${effectiveCode}`).where('activo', 1).get())
+    : secuenciaRepo.query().where('codigo', tipo).where('activo', 1).get();
   const emp = getEmpresaConfig();
   const tableMap = {
     compra: 'compras',
@@ -419,7 +597,9 @@ export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false } 
   }
 
   let max = 0;
-  const targetTable = tableMap[tipo];
+  const targetTable = effectiveCode
+    ? ((tc && !Number(tc.usa_ventas) && Number(tc.usa_compras)) ? 'compras' : 'ventas')
+    : tableMap[tipo];
   if (targetTable) {
     const col = tipo === 'orden' ? 'codigo' : tipo === 'legajo' ? 'legajo' : 'numero';
     const pvPad = usaPv ? String(pvNum).padStart(4, '0') : '';
@@ -458,13 +638,15 @@ export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false } 
   };
 }
 
-export function resolveNumeroDocumento(tipo, rawNumero, puntoVentaNum = null, { advance = true } = {}) {
+export function resolveNumeroDocumento(tipo, rawNumero, puntoVentaNum = null, { advance = true, code = null } = {}) {
   const raw = String(rawNumero || '').trim();
   if (!raw || raw.endsWith('-')) {
-    return getNextNumeroDocumento(tipo, puntoVentaNum, { advance }).numero;
+    return getNextNumeroDocumento(tipo, puntoVentaNum, { advance, code }).numero;
   }
   if (advance) {
-    const seq = secuenciaRepo.query().where('codigo', tipo).where('activo', 1).get();
+    const seqCode = code ? `cbte:${String(code).trim().toUpperCase()}` : tipo;
+    const seq = secuenciaRepo.query().where('codigo', seqCode).where('activo', 1).get()
+      || (code ? secuenciaRepo.query().where('codigo', tipo).where('activo', 1).get() : null);
     if (seq) {
       const m = raw.match(/(\d+)$/);
       const n = m ? parseInt(m[1], 10) : 0;
@@ -538,6 +720,7 @@ export class ConfigService {
     this.varianteRepo = deps.varianteRepo || varianteRepo;
     this.impuestoConfigRepo = deps.impuestoConfigRepo || impuestoConfigRepo;
     this.puntoVentaRepo = deps.puntoVentaRepo || puntoVentaRepo;
+    this.puntoVentaCaiRepo = deps.puntoVentaCaiRepo || puntoVentaCaiRepo;
   }
 
   getEmpresaConfig() {
@@ -550,6 +733,207 @@ export class ConfigService {
 
   deleteImpuesto(id) {
     this.impuestoConfigRepo.delete(id);
+  }
+
+  migrateLegacyPuntoVentaCais() {
+    if (typeof this.puntoVentaRepo?.findAll !== 'function' || typeof this.puntoVentaCaiRepo?.findAll !== 'function') return;
+    const pvs = this.puntoVentaRepo.findAll();
+    const existentes = this.puntoVentaCaiRepo.findAll();
+    const pvIdsConCai = new Set(existentes.map(c => Number(c.punto_venta_id)));
+    for (const pv of pvs) {
+      const legacyCai = String(pv.cai || '').trim();
+      if (!legacyCai || pvIdsConCai.has(Number(pv.id))) continue;
+      this.puntoVentaCaiRepo.create({
+        punto_venta_id: pv.id,
+        tipo_comprobante_code: 'REM-R',
+        cai: legacyCai,
+        fecha_vencimiento: String(pv.cai_vto || '').trim() || '2099-12-31',
+        numero_desde: 1,
+        numero_hasta: 99999999,
+        activo: 1,
+        observaciones: 'Migrado desde Punto de Venta',
+      });
+      pvIdsConCai.add(Number(pv.id));
+    }
+  }
+
+  listPuntoVentaCais(puntoVentaId = null) {
+    this.migrateLegacyPuntoVentaCais();
+    const rows = this.puntoVentaCaiRepo.findAll();
+    const pvs = typeof this.puntoVentaRepo?.findAll === 'function' ? this.puntoVentaRepo.findAll() : [];
+    const pvById = new Map(pvs.map(p => [Number(p.id), p]));
+    const filtered = puntoVentaId
+      ? rows.filter(r => Number(r.punto_venta_id) === Number(puntoVentaId))
+      : rows;
+    return filtered
+      .map((r) => {
+        const pv = pvById.get(Number(r.punto_venta_id));
+        return {
+          ...r,
+          punto_venta_numero: pv?.numero ?? null,
+          punto_venta_nombre: pv?.nombre ?? '',
+        };
+      })
+      .sort((a, b) => {
+        if (Number(a.punto_venta_id) !== Number(b.punto_venta_id)) {
+          return Number(a.punto_venta_id) - Number(b.punto_venta_id);
+        }
+        const cmpTipo = String(a.tipo_comprobante_code || '').localeCompare(String(b.tipo_comprobante_code || ''));
+        if (cmpTipo !== 0) return cmpTipo;
+        const cmpVto = String(b.fecha_vencimiento || '').localeCompare(String(a.fecha_vencimiento || ''));
+        if (cmpVto !== 0) return cmpVto;
+        return Number(b.id || 0) - Number(a.id || 0);
+      });
+  }
+
+  savePuntoVentaCai(data = {}) {
+    const id = data.id ? Number(data.id) : null;
+    const existing = id ? this.puntoVentaCaiRepo.findById(id) : null;
+    if (id && !existing) return null;
+
+    const puntoVentaId = data.punto_venta_id !== undefined
+      ? Number(data.punto_venta_id)
+      : Number(existing?.punto_venta_id);
+    if (!puntoVentaId) throw new Error('Debe seleccionar un punto de venta válido.');
+    const pv = this.puntoVentaRepo.findById(puntoVentaId);
+    if (!pv) throw new Error('Punto de venta no encontrado.');
+
+    const tipoCode = String(
+      data.tipo_comprobante_code !== undefined
+        ? data.tipo_comprobante_code
+        : (existing?.tipo_comprobante_code || 'REM-R'),
+    ).trim().toUpperCase();
+    if (!tipoCode) throw new Error('El tipo de comprobante es obligatorio.');
+
+    const cai = String(data.cai !== undefined ? data.cai : (existing?.cai || '')).trim();
+    if (!/^\d{14}$/.test(cai)) {
+      throw new Error('El CAI debe tener exactamente 14 dígitos numéricos.');
+    }
+
+    const fechaVto = String(
+      data.fecha_vencimiento !== undefined
+        ? data.fecha_vencimiento
+        : (existing?.fecha_vencimiento || ''),
+    ).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaVto) || Number.isNaN(Date.parse(`${fechaVto}T00:00:00Z`))) {
+      throw new Error('La fecha de vencimiento del CAI es inválida (formato YYYY-MM-DD).');
+    }
+
+    const numeroDesde = Math.max(
+      1,
+      parseInt(data.numero_desde !== undefined ? data.numero_desde : (existing?.numero_desde ?? 1), 10) || 1,
+    );
+    const numeroHasta = Math.max(
+      1,
+      parseInt(data.numero_hasta !== undefined ? data.numero_hasta : (existing?.numero_hasta ?? 99999999), 10) || 99999999,
+    );
+    if (numeroDesde > numeroHasta) {
+      throw new Error('El número "Desde" no puede ser mayor al número "Hasta".');
+    }
+
+    const activo = data.activo !== undefined
+      ? (data.activo ? 1 : 0)
+      : (existing ? Number(existing.activo) : 1);
+    const observaciones = String(
+      data.observaciones !== undefined ? data.observaciones : (existing?.observaciones || ''),
+    ).trim();
+
+    const payload = {
+      punto_venta_id: puntoVentaId,
+      tipo_comprobante_code: tipoCode,
+      cai,
+      fecha_vencimiento: fechaVto,
+      numero_desde: numeroDesde,
+      numero_hasta: numeroHasta,
+      activo,
+      observaciones,
+    };
+
+    if (id) {
+      this.puntoVentaCaiRepo.update(id, payload);
+      return id;
+    }
+    return this.puntoVentaCaiRepo.create(payload);
+  }
+
+  deletePuntoVentaCai(id) {
+    this.puntoVentaCaiRepo.delete(Number(id));
+  }
+
+  resolverCaiVigente({
+    puntoVentaId = null,
+    puntoVentaNumero = null,
+    tipoComprobanteCode = 'REM-R',
+    fecha = null,
+    numeroComprobante = null,
+  } = {}) {
+    this.migrateLegacyPuntoVentaCais();
+    const targetDate = String(fecha || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const code = String(tipoComprobanteCode || 'REM-R').trim().toUpperCase();
+
+    let pv = null;
+    if (puntoVentaId) pv = this.puntoVentaRepo.findById(Number(puntoVentaId));
+    else if (puntoVentaNumero) pv = this.puntoVentaRepo.where('numero', Number(puntoVentaNumero)).first();
+    else pv = this.puntoVentaRepo.where('es_default', 1).first();
+    if (!pv) return null;
+
+    let nroComp = null;
+    if (numeroComprobante !== null && numeroComprobante !== undefined && numeroComprobante !== '') {
+      const parsed = parseComprobanteNumeroParts(numeroComprobante);
+      nroComp = parsed.cbteNro ?? (parseInt(numeroComprobante, 10) || null);
+    }
+
+    const allCais = this.puntoVentaCaiRepo.findAll();
+    const candidates = allCais
+      .filter((c) => {
+        if (Number(c.punto_venta_id) !== Number(pv.id)) return false;
+        if (String(c.tipo_comprobante_code || '').trim().toUpperCase() !== code) return false;
+        if (Number(c.activo) !== 1) return false;
+        if (String(c.fecha_vencimiento || '') < targetDate) return false;
+        if (nroComp !== null) {
+          const desde = Number(c.numero_desde || 1);
+          const hasta = Number(c.numero_hasta || 99999999);
+          if (nroComp < desde || nroComp > hasta) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const cmpVto = String(b.fecha_vencimiento || '').localeCompare(String(a.fecha_vencimiento || ''));
+        if (cmpVto !== 0) return cmpVto;
+        return Number(b.id || 0) - Number(a.id || 0);
+      });
+
+    if (candidates.length > 0) {
+      const best = candidates[0];
+      return {
+        id: best.id,
+        cai: best.cai,
+        fecha_vencimiento: best.fecha_vencimiento,
+        numero_desde: best.numero_desde,
+        numero_hasta: best.numero_hasta,
+        punto_venta_id: pv.id,
+        punto_venta_numero: pv.numero,
+        tipo_comprobante_code: code,
+      };
+    }
+
+    if (code === 'REM-R' && String(pv.cai || '').trim()) {
+      const legacyVto = String(pv.cai_vto || '').trim();
+      if (!legacyVto || legacyVto >= targetDate) {
+        return {
+          cai: String(pv.cai).trim(),
+          fecha_vencimiento: legacyVto,
+          numero_desde: 1,
+          numero_hasta: 99999999,
+          punto_venta_id: pv.id,
+          punto_venta_numero: pv.numero,
+          tipo_comprobante_code: code,
+          legacy: true,
+        };
+      }
+    }
+
+    return null;
   }
 }
 

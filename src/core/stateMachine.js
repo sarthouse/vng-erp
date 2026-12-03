@@ -74,6 +74,7 @@ export const ESTADOS_PEDIDO = Object.freeze({
 export const ESTADOS_PRESUPUESTO = Object.freeze({
   BORRADOR: 'Borrador',
   CONFIRMADO: 'Confirmado',
+  CANCELADO: 'Cancelado',
   APROBADO: 'Aprobado',
   RECHAZADO: 'Rechazado',
 });
@@ -121,7 +122,33 @@ export const ESTADOS_CHEQUE = Object.freeze({
 
 export const ESTADOS_TAREA = Object.freeze({
   PENDIENTE: 'Pendiente',
+  EN_PROCESO: 'En Proceso',
+  EN_REVISION: 'En Revisión',
   EN_PROGRESO: 'En Progreso',
   COMPLETADA: 'Completada',
   CANCELADA: 'Cancelada',
+});
+
+export const ESTADOS_OC = Object.freeze({
+  BORRADOR: 'Borrador',
+  ENVIADA: 'Enviada',
+  RECIBIDA_PARCIAL: 'Recibida Parcial',
+  FACTURADA: 'Facturada',
+  CANCELADA: 'Cancelada',
+});
+
+export const CLASES_DOCUMENTO = Object.freeze({
+  FACTURA: 'factura',
+  NOTA_CREDITO: 'nota_credito',
+  NOTA_DEBITO: 'nota_debito',
+});
+
+export const MOTIVOS_AJUSTE = Object.freeze({
+  DEVOLUCION_MERCADERIA: 'devolucion_mercaderia',
+  BONIFICACION_DESCUENTO: 'bonificacion_descuento',
+  ERROR_FACTURACION: 'error_facturacion',
+  INTERESES_MORA: 'intereses_mora',
+  DIFERENCIA_PRECIO: 'diferencia_precio',
+  GASTOS_CARGO: 'gastos_cargo',
+  CHEQUE_RECHAZADO: 'cheque_rechazado',
 });

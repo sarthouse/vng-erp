@@ -1,5 +1,6 @@
-import { PdfDocument, PAGE_SIZES_MM, fmtDateAr } from './pdfBuilder.js';
-import { getPrintTheme, stampUnifiedFooter, fmtMoneyAr } from './printLayout.js';
+import { PAGE_SIZES_MM, fmtDateAr } from './pdfBuilder.js';
+import { ReciboNominaPdf } from './basePrintDocument.js';
+import { PdfTheme, fmtMoneyAr } from './pdfTheme.js';
 
 function numeroALetrasEntero(n) {
   const num = Math.floor(Math.abs(Number(n) || 0));
@@ -56,7 +57,7 @@ function calcAntiguedadAnios(fechaIngreso, fechaRef) {
 
 function drawReciboHojaA4(doc, { ejemplar, liq, rec, emp, params }) {
   doc.addPage(PAGE_SIZES_MM.A4.w, PAGE_SIZES_MM.A4.h);
-  const theme = getPrintTheme(emp);
+  const theme = PdfTheme.resolve(emp);
   const m = 10;
   const w = 190;
   const yTop = 10;
@@ -335,28 +336,34 @@ function drawReciboHojaA4(doc, { ejemplar, liq, rec, emp, params }) {
   doc.text(ejemplar.startsWith('ORIGINAL') ? 'FIRMA DEL EMPLEADO' : 'FIRMA DEL EMPLEADOR', m + 156, sigY + 4.5, { size: 6.2, bold: true, align: 'center' });
 }
 
-/**
- * Genera el PDF legal de Recibos de Sueldo LCT Art. 140 / Ley 27.802:
- * Hoja 1: ORIGINAL (Empleador) / Hoja 2: DUPLICADO (Trabajador) por cada recibo.
- */
+export class ReciboSueldoPdfService extends ReciboNominaPdf {
+  constructor(deps = {}) {
+    super(deps);
+  }
+
+  buildDocument(doc, det = {}, emp = {}, { reciboId = null, params = {} } = {}) {
+    const liq = det.liquidacion || {};
+    const recibos = reciboId
+      ? (det.recibos || []).filter(r => Number(r.id) === Number(reciboId))
+      : (det.recibos || []);
+
+    if (!recibos.length) {
+      doc.addPage();
+      doc.text('No hay recibos para imprimir en esta liquidación.', 15, 20, { size: 10 });
+      return;
+    }
+
+    for (const rec of recibos) {
+      drawReciboHojaA4(doc, { ejemplar: 'ORIGINAL', liq, rec, emp, params });
+      drawReciboHojaA4(doc, { ejemplar: 'DUPLICADO', liq, rec, emp, params });
+    }
+
+    this.stampFooter(doc, emp, { margin: 10 });
+  }
+}
+
+export const defaultReciboSueldoPdfService = new ReciboSueldoPdfService();
+
 export function generateRecibosSueldoPdf(det = {}, emp = {}, { reciboId = null, params = {} } = {}) {
-  const doc = new PdfDocument({ size: 'A4' });
-  const liq = det.liquidacion || {};
-  const recibos = reciboId
-    ? (det.recibos || []).filter(r => Number(r.id) === Number(reciboId))
-    : (det.recibos || []);
-
-  if (!recibos.length) {
-    doc.addPage();
-    doc.text('No hay recibos para imprimir en esta liquidación.', 15, 20, { size: 10 });
-    return doc.toBuffer();
-  }
-
-  for (const rec of recibos) {
-    drawReciboHojaA4(doc, { ejemplar: 'ORIGINAL', liq, rec, emp, params });
-    drawReciboHojaA4(doc, { ejemplar: 'DUPLICADO', liq, rec, emp, params });
-  }
-
-  stampUnifiedFooter(doc, emp, { margin: 10 });
-  return doc.toBuffer();
+  return defaultReciboSueldoPdfService.render(det, emp, { reciboId, params });
 }

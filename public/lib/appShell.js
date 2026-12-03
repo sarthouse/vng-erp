@@ -30,9 +30,27 @@ export const NAV_GROUPS = [
     key: 'comercial',
     title: 'Comercial',
     items: [
-      { href: '/ventas', label: 'Ventas', perm: 'comercial.ver' },
-      { href: '/ordenes-compra', label: 'Órdenes de Compra', perm: 'comercial.ver' },
-      { href: '/compras', label: 'Compras', perm: 'comercial.ver' },
+      {
+        label: 'Ventas',
+        key: 'comercial-ventas',
+        perm: 'comercial.ver',
+        children: [
+          { href: '/ventas', label: 'Facturas', perm: 'comercial.ver' },
+          { href: '/ventas/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
+          { href: '/ventas/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
+        ],
+      },
+      {
+        label: 'Compras',
+        key: 'comercial-compras',
+        perm: 'comercial.ver',
+        children: [
+          { href: '/ordenes-compra', label: 'Órdenes de Compra', perm: 'comercial.ver' },
+          { href: '/compras', label: 'Facturas', perm: 'comercial.ver' },
+          { href: '/compras/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
+          { href: '/compras/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
+        ],
+      },
       { href: '/cronograma', label: 'Abastecimiento', perm: 'comercial.ver' },
       { href: '/contactos', label: 'Contactos', perm: 'comercial.ver' },
       { href: '/condiciones-comerciales', label: 'Condiciones', perm: 'comercial.ver' },
@@ -79,8 +97,12 @@ export const NAV_GROUPS = [
     key: 'sistema',
     title: 'Sistema',
     items: [
-      { href: '/configuracion', label: 'Configuración' },
-      { href: '/databases', label: 'Bases de Datos' },
+      { href: '/configuracion', label: 'Ajustes de Empresa' },
+      { href: '/config/afip', label: 'Facturación Electrónica (ARCA)', perm: 'sistema.config' },
+      { href: '/config/comprobantes', label: 'Comprobantes y Secuencias', perm: 'sistema.config' },
+      { href: '/sistema/usuarios', label: 'Usuarios y Permisos', perm: 'sistema.config' },
+      { href: '/sistema/importacion', label: 'Importación y Exportación', perm: 'sistema.config' },
+      { href: '/bases-datos', label: 'Bases de Datos' },
     ],
   },
 ];
@@ -88,11 +110,24 @@ export const NAV_GROUPS = [
 const SEARCH_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
 
 export function mountAppShell(targetEl = document.body) {
+  const renderNavItem = (it) => {
+    if (Array.isArray(it.children) && it.children.length > 0) {
+      return `
+        <details class="nav-subgroup" data-subgroup="${it.key || ''}"${it.perm ? ` data-perm="${it.perm}"` : ''}>
+          <summary class="nav-subgroup-title">${it.label}</summary>
+          <div class="nav-subgroup-items">
+            ${it.children.map(ch => `<a class="tab" href="${ch.href}" data-link${ch.perm ? ` data-perm="${ch.perm}"` : ''}>${ch.label}</a>`).join('')}
+          </div>
+        </details>
+      `;
+    }
+    return `<a class="tab" href="${it.href}" data-link${it.perm ? ` data-perm="${it.perm}"` : ''}>${it.label}</a>`;
+  };
   const navHtml = NAV_GROUPS.map(g => `
     <details class="nav-group" data-group="${g.key}">
       <summary class="nav-group-title">${g.title}</summary>
       <div class="nav-group-items">
-        ${g.items.map(it => `<a class="tab" href="${it.href}" data-link${it.perm ? ` data-perm="${it.perm}"` : ''}>${it.label}</a>`).join('')}
+        ${g.items.map(renderNavItem).join('')}
       </div>
     </details>
   `).join('');

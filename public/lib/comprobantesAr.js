@@ -20,18 +20,27 @@ export const COMPROBANTES_AR = [
 ];
 
 let _catalogPromise = null;
-export async function loadComprobantesCatalog(fetcher) {
-  if (_catalogPromise) return _catalogPromise;
+export async function loadComprobantesCatalog(fetcher, { force = false } = {}) {
+  if (_catalogPromise && !force) return _catalogPromise;
   _catalogPromise = (async () => {
     try {
-      const data = await (fetcher || api)('/api/fiscal/catalogo');
-      if (Array.isArray(data?.comprobantes) && data.comprobantes.length > 0) {
-        COMPROBANTES_AR.splice(0, COMPROBANTES_AR.length, ...data.comprobantes);
+      const f = fetcher || api;
+      let list = await f('/api/config/tipos-comprobante?activo=1').catch(() => null);
+      if (!Array.isArray(list) || list.length === 0) {
+        const data = await f('/api/fiscal/catalogo');
+        list = data?.comprobantes;
+      }
+      if (Array.isArray(list) && list.length > 0) {
+        COMPROBANTES_AR.splice(0, COMPROBANTES_AR.length, ...list);
       }
     } catch { /* fallback local */ }
     return COMPROBANTES_AR;
   })();
   return _catalogPromise;
+}
+
+export function reloadComprobantesCatalog(fetcher) {
+  return loadComprobantesCatalog(fetcher, { force: true });
 }
 
 export function resolveComprobanteMeta(code, fallbackClase = 'factura') {
@@ -47,7 +56,25 @@ export function resolveComprobanteMeta(code, fallbackClase = 'factura') {
   } else if (found.letra === 'B' || found.letra === 'C') {
     seqCode = `${found.seqBase}_${found.letra.toLowerCase()}`;
   }
-  return { ...found, seqCode };
+  return { ...found, seqCode, cbteCode: `cbte:${found.code}` };
+}
+
+export function extractLetraComprobante(tipoComprobante) {
+  const norm = String(tipoComprobante || '').trim().toUpperCase();
+  if (norm === 'FX' || norm === 'NCX' || norm === 'NDX' || norm === 'INT') return 'X';
+  const m = norm.match(/-(A|B|C|M|E)$/);
+  return m ? m[1] : null;
+}
+
+export function resolveNotaTipoFromOrigen(origTipoComprobante, claseDocumento = 'nota_credito') {
+  const norm = String(origTipoComprobante || '').trim().toUpperCase();
+  const isND = claseDocumento === 'nota_debito';
+  if (norm === 'FX' || norm === 'INT' || norm === 'NCX' || norm === 'NDX') {
+    return isND ? 'NDX' : 'NCX';
+  }
+  const letra = extractLetraComprobante(norm) || 'B';
+  if (norm.startsWith('FCE-')) return `${isND ? 'NDE' : 'NCE'}-${letra}`;
+  return `${isND ? 'ND' : 'NC'}-${letra}`;
 }
 
 export function normalizeCondicionIvaClient(raw) {

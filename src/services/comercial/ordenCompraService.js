@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_OC } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { getNextNumeroDocumento } from '../config/configService.js';
 import { defaultCompraService } from './compraService.js';
@@ -9,11 +9,11 @@ export const ocLineaRepo = new BaseRepository({ model: MODELS.orden_compra_linea
 const impuestoRepo = new BaseRepository({ model: MODELS.impuestos_config });
 
 export const OC_SM = createStateMachine({
-  Borrador: ['Enviada', 'Facturada', 'Cancelada'],
-  Enviada: ['Recibida Parcial', 'Facturada', 'Cancelada'],
-  'Recibida Parcial': ['Facturada', 'Cancelada'],
-  Facturada: [],
-  Cancelada: [],
+  [ESTADOS_OC.BORRADOR]: [ESTADOS_OC.ENVIADA, ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA],
+  [ESTADOS_OC.ENVIADA]: [ESTADOS_OC.RECIBIDA_PARCIAL, ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA],
+  [ESTADOS_OC.RECIBIDA_PARCIAL]: [ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA],
+  [ESTADOS_OC.FACTURADA]: [],
+  [ESTADOS_OC.CANCELADA]: [],
 }, { label: 'Orden de Compra' });
 
 function resolveOcNumero(manualNumero) {

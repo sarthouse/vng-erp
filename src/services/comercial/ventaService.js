@@ -1,13 +1,13 @@
 import { db } from '../../db.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_VENTA } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_VENTA, CLASES_DOCUMENTO, MOTIVOS_AJUSTE } from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { resolveNumeroDocumento } from '../config/configService.js';
 import { operacionStockRepo } from '../inventario/operacionStockService.js';
 import { defaultAsientoService } from '../finanzas/asientoService.js';
 import { getFacturaImputado } from '../finanzas/imputacionService.js';
-import { validateComprobanteFiscal } from '../afip/fiscalRules.js';
+import { validateComprobanteFiscal, resolveNotaTipoFromOrigen, extractLetraComprobante } from '../afip/fiscalRules.js';
 import { incrementarUsoCupon } from './comercialReglasService.js';
 import { calcularFechaVencimiento, getContactoCondiciones, resolverPrecioLista } from './condicionesComercialesService.js';
 import { sanitizeDocumentoLineas, computeDocumentoTotales } from './documentoComercialHelper.js';
@@ -84,7 +84,7 @@ export class VentaService {
     this.registerSubscribers = registerSubscribers;
   }
 
-  listVentas({ contacto_id, cliente_id, estado } = {}) {
+  listVentas({ contacto_id, cliente_id, estado, clase } = {}) {
     const qb = this.ventaRepo.query('v')
     .select(
       'v.*',
@@ -98,6 +98,7 @@ export class VentaService {
   const filterId = contacto_id || cliente_id;
   if (filterId) qb.where('v.contacto_id', Number(filterId));
   if (estado) qb.where('v.estado', estado);
+  if (clase) qb.where('v.clase_documento', clase);
 
   return qb.all().map(v => {
     const cobrado = getFacturaImputado('ventas', v.id);
@@ -170,9 +171,61 @@ export class VentaService {
     : 'factura';
   const defaultTipo = claseDocumento === 'nota_credito' ? 'NC-B' : claseDocumento === 'nota_debito' ? 'ND-B' : 'FA-B';
   const defaultInterno = claseDocumento === 'nota_credito' ? 'NCX' : claseDocumento === 'nota_debito' ? 'NDX' : 'FX';
-  const tipoComprobante = caracter === 'interno'
+  let tipoComprobante = caracter === 'interno'
     ? ((b.tipo_comprobante && b.tipo_comprobante !== 'INT' ? b.tipo_comprobante : defaultInterno).trim())
     : ((b.tipo_comprobante || defaultTipo).trim() || defaultTipo);
+  const motivoAjuste = (b.motivo_ajuste || (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO ? MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA : claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO ? MOTIVOS_AJUSTE.DIFERENCIA_PRECIO : '')).trim();
+  const revierteStock = claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO
+    ? (b.revierte_stock !== undefined
+      ? (Number(b.revierte_stock) === 1 || b.revierte_stock === true)
+      : motivoAjuste === MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA)
+    : false;
+  let cbteAsoc = (b.cbte_asoc || '').trim();
+
+  if (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO || claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO) {
+    const origId = b.comprobante_origen_id ? Number(b.comprobante_origen_id) : 0;
+    if (caracter === 'fiscal' && estado !== ESTADOS_VENTA.BORRADOR && estado !== ESTADOS_VENTA.PRESUPUESTO && !origId) {
+      throw new Error('Las Notas de Crédito y Débito fiscales requieren vincular una factura confirmada asociada.');
+    }
+    if (origId) {
+      const orig = this.ventaRepo.findById(origId);
+      if (!orig) throw new Error('Comprobante origen asociado no encontrado.');
+      if (![ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(orig.estado)) {
+        throw new Error('El comprobante asociado debe estar Confirmado o Entregado.');
+      }
+      if (Number(orig.contacto_id) !== contactoId) {
+        throw new Error('El comprobante asociado pertenece a otro cliente.');
+      }
+      const expectedTipo = resolveNotaTipoFromOrigen(orig.tipo_comprobante, claseDocumento);
+      if (!b.tipo_comprobante) {
+        tipoComprobante = expectedTipo;
+      } else {
+        const expLetra = extractLetraComprobante(expectedTipo);
+        const gotLetra = extractLetraComprobante(tipoComprobante);
+        if (expLetra && gotLetra && expLetra !== gotLetra) {
+          throw new Error(`La nota debe heredar la letra ${expLetra} de la factura asociada (${orig.tipo_comprobante}).`);
+        }
+      }
+      if (!cbteAsoc) cbteAsoc = orig.numero || `Cbte #${orig.id}`;
+      if (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO && revierteStock && Array.isArray(b.lineas)) {
+        const origLineas = ventaLineaRepo.findWhere({ venta_id: orig.id });
+        const hasProd = b.lineas.some(l => Number(l.cantidad || 0) > 0 && Number(l.producto_id || 0) > 0);
+        if (!hasProd && estado !== ESTADOS_VENTA.BORRADOR && estado !== ESTADOS_VENTA.PRESUPUESTO) {
+          throw new Error('Para revertir stock debés incluir al menos un producto válido.');
+        }
+        for (const reqL of b.lineas) {
+          const cant = Number(reqL.cantidad || 0);
+          if (!(cant > 0) || !reqL.producto_id) continue;
+          const totalOrig = origLineas
+            .filter(ol => Number(ol.producto_id) === Number(reqL.producto_id))
+            .reduce((s, ol) => s + Number(ol.cantidad || 0), 0);
+          if (totalOrig > 0 && cant > totalOrig + 0.0001) {
+            throw new Error(`La cantidad a devolver (${cant}) supera la facturada (${totalOrig}).`);
+          }
+        }
+      }
+    }
+  }
 
   const empIva = empresaRepo.findById(1)?.condicion_iva || '';
   const cliRow = contactoRepo.findById(contactoId);
@@ -243,13 +296,16 @@ export class VentaService {
     const letra = String(tipoComprobante || '').split('-').pop()?.toUpperCase();
     if (letra === 'B' || letra === 'C') seqCode = `${seqBase}_${letra.toLowerCase()}`;
   }
-  const numero = resolveNumeroDocumento(seqCode, b.numero, puntoVentaFinal);
+  const numero = resolveNumeroDocumento(seqCode, b.numero, puntoVentaFinal, { code: tipoComprobante });
 
   return ventaRepo.transaction(() => {
     const id = ventaRepo.create({
       numero,
       clase_documento: claseDocumento,
       comprobante_origen_id: b.comprobante_origen_id ? Number(b.comprobante_origen_id) : null,
+      motivo_ajuste: motivoAjuste,
+      revierte_stock: revierteStock ? 1 : 0,
+      cbte_asoc: cbteAsoc,
       diario_id: diarioId,
       caracter,
       tipo_comprobante: tipoComprobante,
@@ -323,6 +379,8 @@ export class VentaService {
           numero,
           fecha,
           clase_documento: claseDocumento,
+          motivo_ajuste: motivoAjuste,
+          revierte_stock: revierteStock ? 1 : 0,
           caracter,
           tipo_comprobante: tipoComprobante,
           contacto_id: contactoId,
@@ -397,6 +455,10 @@ export class VentaService {
       metodo_pago_id: b.metodo_pago_id !== undefined ? (b.metodo_pago_id ? Number(b.metodo_pago_id) : null) : (prev.metodo_pago_id || null),
       lista_precio_id: b.lista_precio_id !== undefined ? (b.lista_precio_id ? Number(b.lista_precio_id) : null) : (prev.lista_precio_id || null),
       estado,
+      motivo_ajuste: b.motivo_ajuste !== undefined ? String(b.motivo_ajuste).trim() : (prev.motivo_ajuste || ''),
+      revierte_stock: b.revierte_stock !== undefined ? ((Number(b.revierte_stock) === 1 || b.revierte_stock === true) ? 1 : 0) : Number(prev.revierte_stock || 0),
+      cbte_asoc: b.cbte_asoc !== undefined ? String(b.cbte_asoc).trim() : (prev.cbte_asoc || ''),
+      comprobante_origen_id: b.comprobante_origen_id !== undefined ? (b.comprobante_origen_id ? Number(b.comprobante_origen_id) : null) : (prev.comprobante_origen_id || null),
       neto,
       alicuota_iva: alicuotaIva,
       iva_monto: ivaMonto,
@@ -444,8 +506,11 @@ export class VentaService {
       syncUltimoPrecioProductos(lineas);
       const nextNum = b.numero !== undefined ? b.numero.trim() : prev.numero;
       const nextFecha = b.fecha || prev.fecha;
-      if (claseDocumento === 'nota_credito' && b.comprobante_origen_id) {
-        aplicarImputacionNotaCreditoVenta({ id, fecha: nextFecha, total, comprobanteOrigenId: b.comprobante_origen_id });
+      const nextOrigenId = b.comprobante_origen_id !== undefined ? b.comprobante_origen_id : prev.comprobante_origen_id;
+      const nextMotivo = b.motivo_ajuste !== undefined ? String(b.motivo_ajuste).trim() : (prev.motivo_ajuste || '');
+      const nextRevierte = b.revierte_stock !== undefined ? ((Number(b.revierte_stock) === 1 || b.revierte_stock === true) ? 1 : 0) : Number(prev.revierte_stock || 0);
+      if (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO && nextOrigenId) {
+        aplicarImputacionNotaCreditoVenta({ id, fecha: nextFecha, total, comprobanteOrigenId: nextOrigenId });
       }
       const existingOps = operacionStockRepo.query()
         .where('referencia_tipo', 'venta')
@@ -459,6 +524,8 @@ export class VentaService {
         numero: nextNum,
         fecha: nextFecha,
         clase_documento: claseDocumento,
+        motivo_ajuste: nextMotivo,
+        revierte_stock: nextRevierte,
         caracter,
         tipo_comprobante: tipoComprobante,
         contacto_id: nextContactoId,

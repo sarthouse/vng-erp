@@ -32,7 +32,7 @@ flowchart TD
 | `src/core/` | `BaseRepository.js` (CRUD tipado, auditoría, `SAVEPOINT`), `QueryBuilder.js` (SQL parametrizado con whitelisting), `schemaBuilder.js` (DDL desde `MODELS`), `stateMachine.js`, `eventBus.js`, `logger.js` |
 | `src/db/` | `models.js` (SSOT de tablas/vistas), `schema.js` (migración idempotente al abrir base), `seed.js` (`seedBase` vs `seedDemo`), `connection.js` (pool por archivo + `AsyncLocalStorage`) |
 | `src/routes/` | `api.js` (despachador, gate RBAC, `handlePdfPrint`) y 15 módulos `*Routes.js` |
-| `src/services/` | Reglas de negocio por dominio + `domainEvents.js` (suscriptores cross-domain) + `print/` (maquetación PDF nativa) |
+| `src/services/` | Reglas de negocio por dominio + `domainEvents.js` (suscriptores cross-domain) + `print/` (maquetación PDF nativa POO sobre `BasePrintDocument` y `PdfTheme`) |
 
 ---
 

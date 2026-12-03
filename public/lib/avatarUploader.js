@@ -128,3 +128,114 @@ export function mountAvatarUploader(container, opts = {}) {
     },
   };
 }
+
+/**
+ * Monta un dropzone unificado para subir archivos (.crt, .csv, .json, imágenes, etc.).
+ * @param {HTMLElement} container
+ * @param {Object} opts
+ * @param {string} [opts.label]
+ * @param {string} [opts.hint]
+ * @param {string} [opts.accept]
+ * @param {string} [opts.currentFileName]
+ * @param {boolean} [opts.readAsText]
+ * @param {boolean} [opts.readAsDataUrl]
+ * @param {(payload: { file: File, text?: string, dataUrl?: string }) => void|Promise<void>} [opts.onFileSelected]
+ * @param {() => void} [opts.onClear]
+ */
+export function mountFileDropzone(container, opts = {}) {
+  if (!container) return null;
+
+  let fileName = String(opts.currentFileName || '').trim();
+  let dragging = false;
+  let busy = false;
+
+  const processFile = async (file) => {
+    if (!file || busy) return;
+    busy = true;
+    fileName = file.name;
+    render();
+    try {
+      const payload = { file };
+      if (opts.readAsText) payload.text = await file.text();
+      if (opts.readAsDataUrl) payload.dataUrl = await readFileAsDataUrl(file);
+      await opts.onFileSelected?.(payload);
+    } catch (err) {
+      toast(err.message || 'Error al procesar el archivo', true);
+    } finally {
+      busy = false;
+      render();
+    }
+  };
+
+  const render = () => {
+    container.innerHTML = `
+      <div class="ve-dropzone ${dragging ? 'is-dragging' : ''} ${busy ? 'is-busy' : ''}">
+        <input type="file" class="ve-dropzone-input hidden" ${opts.accept ? `accept="${esc(opts.accept)}"` : ''} />
+        <div class="ve-dropzone-body">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <div class="ve-dropzone-text">
+            <strong>${busy ? 'Procesando...' : esc(fileName || opts.label || 'Arrastrá un archivo o hacé click para seleccionar')}</strong>
+            ${opts.hint ? `<span class="muted text-xs">${esc(opts.hint)}</span>` : ''}
+          </div>
+          <div class="ve-dropzone-actions">
+            <button type="button" class="btn btn-sm ve-dropzone-pick">${fileName ? 'Cambiar' : 'Elegir archivo'}</button>
+            ${fileName && opts.onClear ? '<button type="button" class="btn btn-sm secondary ve-dropzone-clear">Quitar</button>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const box = container.querySelector('.ve-dropzone');
+    const input = container.querySelector('.ve-dropzone-input');
+    const pickBtn = container.querySelector('.ve-dropzone-pick');
+    const clearBtn = container.querySelector('.ve-dropzone-clear');
+
+    pickBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!busy) input?.click();
+    });
+    box?.addEventListener('click', (e) => {
+      if (e.target === clearBtn) return;
+      if (!busy) input?.click();
+    });
+    clearBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (busy) return;
+      fileName = '';
+      if (input) input.value = '';
+      opts.onClear?.();
+      render();
+    });
+    input?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (f) processFile(f);
+    });
+    box?.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (!dragging) { dragging = true; box.classList.add('is-dragging'); }
+    });
+    box?.addEventListener('dragleave', () => {
+      dragging = false;
+      box.classList.remove('is-dragging');
+    });
+    box?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragging = false;
+      box.classList.remove('is-dragging');
+      const f = e.dataTransfer?.files?.[0];
+      if (f) processFile(f);
+    });
+  };
+
+  render();
+
+  return {
+    getFileName: () => fileName,
+    setFileName: (name) => { fileName = String(name || ''); render(); },
+    clear: () => { fileName = ''; render(); },
+  };
+}

@@ -1,7 +1,7 @@
 import { hasActiveDatabase } from '../db.js';
 import * as authSvc from '../services/auth/authService.js';
 import { json, parseBody } from './http.js';
-import { getConfig, resolveRemitoCaiPayload } from '../services/config/configService.js';
+import { getConfig, resolveRemitoCaiPayload, resolveVentaCaiPayload } from '../services/config/configService.js';
 import { generateRemitoPdf } from '../services/print/remitoPdfService.js';
 import { generateVentaPdf } from '../services/print/ventaPdfService.js';
 import { generatePresupuestoPdf } from '../services/print/presupuestoPdfService.js';
@@ -57,7 +57,7 @@ export async function handleApi(req, res, pathname) {
   const hasAny = (perms) => perms.some(p => authSvc.hasPermission(user, p));
   const isWrite = req.method !== 'GET';
   if ((pathname.startsWith('/api/permisos') || pathname.startsWith('/api/grupos') || pathname.startsWith('/api/usuarios')) && deny('sistema.usuarios')) return;
-  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
+  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/config/puntos-venta') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/config/tipos-comprobante') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
   if (pathname === '/api/afip/csr/download' && deny('sistema.config')) return;
   if (pathname.startsWith('/api/contactos')) {
     if (isWrite) {
@@ -181,7 +181,7 @@ export async function handleApi(req, res, pathname) {
     return;
   }
   if (pathname === '/api/print/venta-pdf' && req.method === 'POST') {
-    await handlePdfPrint(generateVentaPdf, b => `Comprobante_${b.venta?.numero || b.venta?.id || 'comprobante'}.pdf`);
+    await handlePdfPrint((b, emp) => generateVentaPdf(resolveVentaCaiPayload(b), emp), b => `Comprobante_${b.venta?.numero || b.venta?.id || 'comprobante'}.pdf`);
     return;
   }
   if (pathname === '/api/print/presupuesto-pdf' && req.method === 'POST') {

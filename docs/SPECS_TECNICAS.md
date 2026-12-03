@@ -41,13 +41,13 @@ erDiagram
 
 | Dominio | Tablas |
 |---|---|
-| **Sistema / Auth / Meta** | `usuarios`, `grupos`, `sesiones`, `password_resets`, `notas_internas`, `adjuntos`, `empresa_config`, `puntos_venta`, `secuencias`, `jurisdicciones`, `afip_xml_logs`, `custom_field_defs` |
+| **Sistema / Auth / Meta** | `usuarios`, `grupos`, `sesiones`, `password_resets`, `notas_internas`, `adjuntos`, `empresa_config`, `puntos_venta`, `secuencias`, `tipos_comprobante`, `jurisdicciones`, `afip_xml_logs`, `custom_field_defs` |
 | **Catálogo y Precios** | `categorias`, `unidades_medida`, `variantes`, `producto_plantillas`, `productos`, `producto_variantes`, `plantilla_impuestos`, `producto_historial_precios`, `producto_proveedores`, `terminos_pago`, `metodos_pago`, `listas_precios`, `lista_precio_items` |
 | **Contactos y Reglas** | `contactos`, `metodos_envio`, `cupones`, `recargos_pago`, `impuestos_config`, `padron_alicuotas` |
 | **Inventario** | `ubicaciones`, `lotes`, `stock_quants`, `movimientos_stock`, `operaciones_stock`, `operacion_stock_lineas` |
 | **Producción** | `etapas_config`, `recetas`, `receta_etapas`, `receta_lineas`, `receta_linea_variantes`, `pedidos`, `pedido_lineas`, `pedido_insumos`, `entregas`, `entrega_lineas`, `presupuestos`, `presupuesto_lineas`, `presupuesto_items`, `ordenes_produccion`, `orden_lineas`, `orden_etapas` |
 | **Comercial** | `compras`, `compra_lineas`, `compra_impuestos`, `ventas`, `venta_lineas`, `venta_impuestos`, `ordenes_compra`, `orden_compra_lineas` |
-| **Tesorería, Contabilidad y Activos** | `cuentas`, `diarios`, `plan_cuentas`, `cobros`, `cobro_lineas`, `pagos`, `pago_lineas`, `pago_retenciones`, `cheques`, `imputaciones`, `flujo_proyecciones`, `asientos`, `asiento_lineas`, `cotizaciones_moneda`, `extracto_movimientos`, `cierres_ejercicio`, `activos_fijos`, `activo_amortizaciones` |
+| **Tesorería, Contabilidad y Activos** | `cuentas`, `diarios`, `plan_cuentas`, `cobros`, `cobro_lineas`, `cobro_retenciones`, `pagos`, `pago_lineas`, `pago_retenciones`, `cheques`, `imputaciones`, `flujo_proyecciones`, `asientos`, `asiento_lineas`, `cotizaciones_moneda`, `extracto_movimientos`, `cierres_ejercicio`, `activos_fijos`, `activo_amortizaciones` |
 | **RRHH y Tareas** | `empleados`, `empleado_licencias`, `nomina_conceptos`, `liquidaciones_sueldos`, `liquidacion_recibos`, `liquidacion_recibo_lineas`, `tareas` |
 | **E-Commerce (Woo & MeLi)** | `woo_config`, `woo_clientes`, `woo_productos`, `woo_pedidos`, `woo_cupones`, `woo_descuentos`, `woo_metodos_envio`, `woo_metodos_pago`, `woo_sync_logs`, `meli_config`, `meli_publicaciones`, `meli_ordenes`, `meli_sync_logs` |
 
@@ -75,7 +75,7 @@ La autorización RBAC por prefijo se resuelve en `src/routes/api.js` (donde `GET
 
 | Método | Ruta | Permiso | Servicio / Descripción |
 |---|---|---|---|
-| `GET/PUT/POST/DELETE` | `/api/config`, `/api/empresa`, `/api/categorias`, `/api/unidades`, `/api/variantes`, `/api/puntos-venta`, `/api/secuencias`, `/api/impuestos`, `/api/etapas`, `/api/custom-fields` | Lectura sesión / Escritura `sistema.config` | `configService`, `customFieldService` |
+| `GET/PUT/POST/DELETE` | `/api/config`, `/api/empresa`, `/api/categorias`, `/api/unidades`, `/api/variantes`, `/api/puntos-venta`, `/api/secuencias`, `/api/secuencias/siguiente?code=`, `/api/config/tipos-comprobante`, `/api/impuestos`, `/api/etapas`, `/api/custom-fields` | Lectura sesión / Escritura `sistema.config` | `configService`, `customFieldService` — Incluye `tipos_comprobante` y secuencias independientes por `code` |
 | `POST` | `/api/importar/{contactos,proveedores,productos,clientes}` | `sistema.config` | `importService` — Importación CSV atómica |
 | `GET/POST` | `/api/json/entidades`, `/api/json/plantilla/:entidad`, `/api/json/exportar/:entidad`, `/api/json/importar/:entidad` | `sistema.config` | `jsonExchangeService` — Intercambio JSON round-trip |
 | `GET/POST/PUT` | `/api/afip/{config,generar-keys,csr/download,subir-crt,entorno,estado,padron/:cuit,xml,xml/:id/download}` | `sistema.config` | `afipService` — Certificados, Padrón A5 y logs XML |
@@ -95,9 +95,9 @@ La autorización RBAC por prefijo se resuelve en `src/routes/api.js` (donde `GET
 | Método | Ruta | Permiso | Servicio / Descripción |
 |---|---|---|---|
 | `GET/POST/PUT/DELETE` | `/api/contactos/*` | `comercial.ver` / `comercial.editar` | `ContactoService` |
-| `GET/POST/PUT/DELETE` | `/api/ventas/*`, `/api/ventas/:id/{cae,archivar,nota-credito}`, `/api/ventas/{envios,cupones,recargos}` | `comercial.ver` / `comercial.editar` | `VentaService`, `comercialReglasService` |
+| `GET/POST/PUT/DELETE` | `/api/ventas/*` (`?clase=`), `/api/ventas/:id/{cae,archivar,nota-credito}`, `/api/ventas/{envios,cupones,recargos}` | `comercial.ver` / `comercial.editar` | `VentaService`, `comercialReglasService` |
 | `GET/POST/PUT/DELETE` | `/api/terminos-pago/*`, `/api/metodos-pago/*`, `/api/listas-precios/*`, `/api/producto-proveedores/*` | `comercial.ver` / `comercial.editar` | `condicionesComercialesService` |
-| `GET/POST/PUT/DELETE` | `/api/compras/*`, `/api/compras/constatar`, `/api/compras/:id/{confirmar,anular,archivar,nota-credito,constatar}` | `comercial.ver` / `comercial.editar` | `CompraService` |
+| `GET/POST/PUT/DELETE` | `/api/compras/*` (`?clase=`), `/api/compras/constatar`, `/api/compras/:id/{confirmar,anular,archivar,nota-credito,constatar}` | `comercial.ver` / `comercial.editar` | `CompraService` |
 | `GET/POST/PUT/DELETE` | `/api/ordenes-compra/*`, `/api/ordenes-compra/:id/{lineas,enviar,cancelar,convertir-compra}` | `comercial.ver` / `comercial.editar` | `OrdenCompraService` |
 | `GET/POST/PUT/DELETE` | `/api/tesoreria/{cuentas,cobros,pagos,cheques,imputaciones,transferencias,proyecciones}/*` | `tesoreria.ver` / `tesoreria.editar` | `CuentasService`, `CobrosService`, `PagosService`, `ChequeService`, `ImputacionService` |
 | `GET/POST/PUT/DELETE` | `/api/tesoreria/{asientos,balance,libro-mayor,estado-resultados,plan-cuentas,diarios}/*` | `contabilidad.ver` / `contabilidad.editar` | `AsientoService`, `CuentasService` |
@@ -105,17 +105,21 @@ La autorización RBAC por prefijo se resuelve en `src/routes/api.js` (donde `GET
 | `GET/POST/PUT/DELETE` | `/api/nomina/{parametros,conceptos,empleados,licencias,liquidaciones,recibos,recibo-lineas}/*` | `rrhh.ver` / `rrhh.editar` | `NominaService`, `libroSueldosDigitalService` |
 | `GET/POST/PUT` | `/api/woo/*`, `/api/meli/*` | `sistema.config` (`/config`, `/oauth`) / `comercial.*` | `wooService`, `meliService` |
 
-### Impresión PDF (`POST`, respuesta `application/pdf` inline)
+### Impresión PDF (respuesta `application/pdf` inline sobre `BasePrintDocument` + `PdfTheme`)
 
-| Ruta | Servicio | Documento |
-|---|---|---|
-| `/api/print/remito-pdf` | `remitoPdfService` | Remito X / R (CAI automático desde `puntos_venta`) |
-| `/api/print/venta-pdf` | `ventaPdfService` | Factura / NC / ND (A4/ticket80/ticket58, QR AFIP, RG 5003) |
-| `/api/print/presupuesto-pdf` | `presupuestoPdfService` | Presupuesto de producción |
-| `/api/print/orden-pdf` | `ordenPdfService` | Orden de producción |
-| `/api/print/cuenta-corriente-pdf` | `cuentaCorrientePdfService` | Extracto de cuenta corriente |
-| `/api/print/existencias-pdf` | `existenciasPdfService` | Existencias valorizadas multipágina |
-| `/api/print/tesoreria-pdf` | `tesoreriaPdfService` | Recibo de cobro / Orden de pago |
+| Método | Ruta | Servicio / Clase POO | Documento |
+|---|---|---|---|
+| `POST` | `/api/print/remito-pdf` | `remitoPdfService` (`DocumentoLogisticoPdf`) | Remito X / R (CAI automático desde `puntos_venta`) |
+| `POST` | `/api/print/venta-pdf` | `ventaPdfService` (`ComprobanteFiscalPdf`) | Factura / NC / ND (A4/A5/ticket80/ticket58, QR AFIP, RG 5003) |
+| `POST` | `/api/print/presupuesto-pdf` | `presupuestoPdfService` (`DocumentoLogisticoPdf`) | Presupuesto de producción |
+| `POST` | `/api/print/orden-pdf` | `ordenPdfService` (`DocumentoLogisticoPdf`) | Orden de producción |
+| `POST` | `/api/print/cuenta-corriente-pdf` | `cuentaCorrientePdfService` (`ReciboTesoreriaPdf`) | Extracto de cuenta corriente |
+| `POST` | `/api/print/existencias-pdf` | `existenciasPdfService` (`ReciboTesoreriaPdf`) | Existencias valorizadas multipágina |
+| `POST` | `/api/print/tesoreria-pdf` | `tesoreriaPdfService` (`ReciboTesoreriaPdf`) | Recibo de cobro / Orden de pago |
+| `GET` | `/api/tesoreria/pagos/:pagoId/retencion/:retId/pdf` | `retencionPdfService` (`ReciboTesoreriaPdf`) | Certificado de retención fiscal |
+| `GET/POST` | `/api/recetas/:id/pdf` | `recetaPdfService` (`DocumentoLogisticoPdf`) | Ficha técnica de receta / producto |
+| `GET/POST` | `/api/nomina/liquidaciones/:id/pdf` | `nominaPdfService` (`ReciboNominaPdf`) | Planilla / resumen de liquidación de nómina |
+| `GET/POST` | `/api/nomina/liquidaciones/:id/recibos-pdf` | `reciboSueldoPdfService` (`ReciboNominaPdf`) | Recibos de sueldo LCT Art. 140 |
 
 ---
 
@@ -187,7 +191,20 @@ Motor declarativo basado en esquema (`ViewSchema`) sobre `detailEngine.js` y `ta
 - Todos los controles dentro de `.ve-doc-sheet` y `.form-grid` (`<input>`, `<select>`, `<textarea>`, `.combo-input`, `.ve-ms-control`) usan estilo **subrayado limpio** (`background: transparent; border: none; border-bottom: 1px solid var(--color-border); border-radius: 0; height: var(--control-height)`), reservando las cajas con borde para `renderFilterBar`.
 - En `sheetEngine.js`, las celdas en edición (`td.is-editing`) eliminan el borde de sus inputs internos y marcan el foco únicamente con `box-shadow: inset 0 0 0 2px var(--color-primary)`.
 - Las grillas `.ve-doc-fields-grid` usan `repeat(2, minmax(0, 1fr))` con `min-width: 0` en hijos y colapsan automáticamente a 1 columna en `@media (max-width: 1100px)`.
-- **Vistas migradas a `mountViewSchema`**: `plantillaFormView.js`, `contactosView.js`, `ventasView.js`, `comprasView.js`, `operacionesStockView.js`, `recetaDetalleView.js`, `ordenDetalleView.js`, `pedidoDetalleView.js`, `empleadoDetalleView.js` y `liquidacionDetalleView.js`.
+- **Vistas migradas a `mountViewSchema`**: `plantillaFormView.js`, `contactosView.js`, `ventasView.js`, `comprasView.js`, `notaAjusteView.js`, `operacionesStockView.js`, `recetaDetalleView.js`, `ordenDetalleView.js`, `pedidoDetalleView.js`, `empleadoDetalleView.js`, `liquidacionDetalleView.js` y las vistas modulares de `public/views/config/`.
+
+### Rutas SPA Modulares (Comercial NC/ND y Sistema)
+
+| Sección | Ruta | Vista / Propósito |
+|---|---|---|
+| **Comercial — Ventas** | `/ventas/notas-credito`, `/ventas/notas-debito` | `notaAjusteView.js` (Notas de Crédito y Débito de Ventas con `comprobante_origen_id` y `revierte_stock`) |
+| **Comercial — Compras** | `/compras/notas-credito`, `/compras/notas-debito` | `notaAjusteView.js` (Notas de Crédito y Débito de Compras) |
+| **Sistema** | `/configuracion` | `configView.js` (Ajustes de Empresa: Empresa e Impresión, Cuentas Contables, Campos Personalizados) |
+| **Sistema** | `/config/afip` | `afipConfigView.js` (Facturación Electrónica ARCA: Puntos de Venta con depósito default `ubicacion_id`, Certificados X.509 / CSR / WSFEv1) |
+| **Sistema** | `/config/comprobantes` | `tiposComprobanteView.js` (Tipos de Comprobante y Secuencias Generales) |
+| **Sistema** | `/sistema/usuarios` | `usuariosPermisosView.js` (Usuarios y Grupos RBAC) |
+| **Sistema** | `/sistema/importacion` | `importacionView.js` (Importación y Exportación CSV / Motor JSON) |
+| **Sistema** | `/bases-datos` | `databasesView.js` (Gestión multi-tenant de bases de datos) |
 
 ### `renderSpreadsheetTable(container, opts)` (`sheetEngine.js`)
 

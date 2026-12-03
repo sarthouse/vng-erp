@@ -5,44 +5,44 @@
 
 export const COMPROBANTES_AR = [
   // Facturas Fiscales
-  { code: 'FA-A', label: '001 · Factura A', clase: 'factura', caracter: 'fiscal', letra: 'A', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'FA-B', label: '006 · Factura B', clase: 'factura', caracter: 'fiscal', letra: 'B', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'FA-C', label: '011 · Factura C', clase: 'factura', caracter: 'fiscal', letra: 'C', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'FA-M', label: '051 · Factura M', clase: 'factura', caracter: 'fiscal', letra: 'M', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'FA-E', label: '019 · Factura de Exportación E', clase: 'factura', caracter: 'fiscal', letra: 'E', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'FCE-A', label: '201 · Factura de Crédito MiPyME A', clase: 'factura', caracter: 'fiscal', letra: 'A', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'FCE-B', label: '206 · Factura de Crédito MiPyME B', clase: 'factura', caracter: 'fiscal', letra: 'B', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'FCE-C', label: '211 · Factura de Crédito MiPyME C', clase: 'factura', caracter: 'fiscal', letra: 'C', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'TKT-A', label: '081 · Tique Factura A', clase: 'factura', caracter: 'fiscal', letra: 'A', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'TKT-B', label: '082 · Tique Factura B', clase: 'factura', caracter: 'fiscal', letra: 'B', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'REC-A', label: '004 · Recibo A', clase: 'factura', caracter: 'fiscal', letra: 'A', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'REC-B', label: '009 · Recibo B', clase: 'factura', caracter: 'fiscal', letra: 'B', seqBase: 'venta', group: 'Facturas Fiscales' },
-  { code: 'REC-C', label: '015 · Recibo C', clase: 'factura', caracter: 'fiscal', letra: 'C', seqBase: 'venta', group: 'Facturas Fiscales' },
+  { code: 'FA-A', codigo_afip: '001', nombre: 'Factura A', label: '001 · Factura A', clase: 'factura', caracter: 'fiscal', letra: 'A', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'FA', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 10 },
+  { code: 'FA-B', codigo_afip: '006', nombre: 'Factura B', label: '006 · Factura B', clase: 'factura', caracter: 'fiscal', letra: 'B', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'FB', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 20 },
+  { code: 'FA-C', codigo_afip: '011', nombre: 'Factura C', label: '011 · Factura C', clase: 'factura', caracter: 'fiscal', letra: 'C', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'FC', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 30 },
+  { code: 'FA-M', codigo_afip: '051', nombre: 'Factura M', label: '051 · Factura M', clase: 'factura', caracter: 'fiscal', letra: 'M', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'FM', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 40 },
+  { code: 'FA-E', codigo_afip: '019', nombre: 'Factura de Exportación E', label: '019 · Factura de Exportación E', clase: 'factura', caracter: 'fiscal', letra: 'E', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'FE', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 50 },
+  { code: 'FCE-A', codigo_afip: '201', nombre: 'Factura de Crédito MiPyME A', label: '201 · Factura de Crédito MiPyME A', clase: 'factura', caracter: 'fiscal', letra: 'A', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'FCEA', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 60 },
+  { code: 'FCE-B', codigo_afip: '206', nombre: 'Factura de Crédito MiPyME B', label: '206 · Factura de Crédito MiPyME B', clase: 'factura', caracter: 'fiscal', letra: 'B', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'FCEB', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 70 },
+  { code: 'FCE-C', codigo_afip: '211', nombre: 'Factura de Crédito MiPyME C', label: '211 · Factura de Crédito MiPyME C', clase: 'factura', caracter: 'fiscal', letra: 'C', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'FCEC', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 80 },
+  { code: 'TKT-A', codigo_afip: '081', nombre: 'Tique Factura A', label: '081 · Tique Factura A', clase: 'factura', caracter: 'fiscal', letra: 'A', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'TKTA', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 90 },
+  { code: 'TKT-B', codigo_afip: '082', nombre: 'Tique Factura B', label: '082 · Tique Factura B', clase: 'factura', caracter: 'fiscal', letra: 'B', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'TKTB', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 100 },
+  { code: 'REC-A', codigo_afip: '004', nombre: 'Recibo A', label: '004 · Recibo A', clase: 'factura', caracter: 'fiscal', letra: 'A', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'RECA', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 110 },
+  { code: 'REC-B', codigo_afip: '009', nombre: 'Recibo B', label: '009 · Recibo B', clase: 'factura', caracter: 'fiscal', letra: 'B', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'RECB', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 120 },
+  { code: 'REC-C', codigo_afip: '015', nombre: 'Recibo C', label: '015 · Recibo C', clase: 'factura', caracter: 'fiscal', letra: 'C', seqBase: 'venta', group: 'Facturas Fiscales', prefijo: 'RECC', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 130 },
 
   // Notas de Crédito Fiscales
-  { code: 'NC-A', label: '003 · Nota de Crédito A', clase: 'nota_credito', caracter: 'fiscal', letra: 'A', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales' },
-  { code: 'NC-B', label: '008 · Nota de Crédito B', clase: 'nota_credito', caracter: 'fiscal', letra: 'B', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales' },
-  { code: 'NC-C', label: '013 · Nota de Crédito C', clase: 'nota_credito', caracter: 'fiscal', letra: 'C', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales' },
-  { code: 'NC-M', label: '053 · Nota de Crédito M', clase: 'nota_credito', caracter: 'fiscal', letra: 'M', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales' },
-  { code: 'NC-E', label: '021 · Nota de Crédito Exportación E', clase: 'nota_credito', caracter: 'fiscal', letra: 'E', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales' },
-  { code: 'NCE-A', label: '203 · Nota de Crédito MiPyME A', clase: 'nota_credito', caracter: 'fiscal', letra: 'A', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales' },
-  { code: 'NCE-B', label: '208 · Nota de Crédito MiPyME B', clase: 'nota_credito', caracter: 'fiscal', letra: 'B', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales' },
-  { code: 'NCE-C', label: '213 · Nota de Crédito MiPyME C', clase: 'nota_credito', caracter: 'fiscal', letra: 'C', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales' },
+  { code: 'NC-A', codigo_afip: '003', nombre: 'Nota de Crédito A', label: '003 · Nota de Crédito A', clase: 'nota_credito', caracter: 'fiscal', letra: 'A', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales', prefijo: 'NCA', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 210 },
+  { code: 'NC-B', codigo_afip: '008', nombre: 'Nota de Crédito B', label: '008 · Nota de Crédito B', clase: 'nota_credito', caracter: 'fiscal', letra: 'B', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales', prefijo: 'NCB', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 220 },
+  { code: 'NC-C', codigo_afip: '013', nombre: 'Nota de Crédito C', label: '013 · Nota de Crédito C', clase: 'nota_credito', caracter: 'fiscal', letra: 'C', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales', prefijo: 'NCC', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 230 },
+  { code: 'NC-M', codigo_afip: '053', nombre: 'Nota de Crédito M', label: '053 · Nota de Crédito M', clase: 'nota_credito', caracter: 'fiscal', letra: 'M', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales', prefijo: 'NCM', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 240 },
+  { code: 'NC-E', codigo_afip: '021', nombre: 'Nota de Crédito Exportación E', label: '021 · Nota de Crédito Exportación E', clase: 'nota_credito', caracter: 'fiscal', letra: 'E', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales', prefijo: 'NCE', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 250 },
+  { code: 'NCE-A', codigo_afip: '203', nombre: 'Nota de Crédito MiPyME A', label: '203 · Nota de Crédito MiPyME A', clase: 'nota_credito', caracter: 'fiscal', letra: 'A', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales', prefijo: 'NCEA', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 260 },
+  { code: 'NCE-B', codigo_afip: '208', nombre: 'Nota de Crédito MiPyME B', label: '208 · Nota de Crédito MiPyME B', clase: 'nota_credito', caracter: 'fiscal', letra: 'B', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales', prefijo: 'NCEB', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 270 },
+  { code: 'NCE-C', codigo_afip: '213', nombre: 'Nota de Crédito MiPyME C', label: '213 · Nota de Crédito MiPyME C', clase: 'nota_credito', caracter: 'fiscal', letra: 'C', seqBase: 'nc_venta', group: 'Notas de Crédito Fiscales', prefijo: 'NCEC', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 280 },
 
   // Notas de Débito Fiscales
-  { code: 'ND-A', label: '002 · Nota de Débito A', clase: 'nota_debito', caracter: 'fiscal', letra: 'A', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales' },
-  { code: 'ND-B', label: '007 · Nota de Débito B', clase: 'nota_debito', caracter: 'fiscal', letra: 'B', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales' },
-  { code: 'ND-C', label: '012 · Nota de Débito C', clase: 'nota_debito', caracter: 'fiscal', letra: 'C', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales' },
-  { code: 'ND-M', label: '052 · Nota de Débito M', clase: 'nota_debito', caracter: 'fiscal', letra: 'M', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales' },
-  { code: 'ND-E', label: '020 · Nota de Débito Exportación E', clase: 'nota_debito', caracter: 'fiscal', letra: 'E', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales' },
-  { code: 'NDE-A', label: '202 · Nota de Débito MiPyME A', clase: 'nota_debito', caracter: 'fiscal', letra: 'A', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales' },
-  { code: 'NDE-B', label: '207 · Nota de Débito MiPyME B', clase: 'nota_debito', caracter: 'fiscal', letra: 'B', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales' },
-  { code: 'NDE-C', label: '212 · Nota de Débito MiPyME C', clase: 'nota_debito', caracter: 'fiscal', letra: 'C', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales' },
+  { code: 'ND-A', codigo_afip: '002', nombre: 'Nota de Débito A', label: '002 · Nota de Débito A', clase: 'nota_debito', caracter: 'fiscal', letra: 'A', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales', prefijo: 'NDA', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 310 },
+  { code: 'ND-B', codigo_afip: '007', nombre: 'Nota de Débito B', label: '007 · Nota de Débito B', clase: 'nota_debito', caracter: 'fiscal', letra: 'B', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales', prefijo: 'NDB', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 320 },
+  { code: 'ND-C', codigo_afip: '012', nombre: 'Nota de Débito C', label: '012 · Nota de Débito C', clase: 'nota_debito', caracter: 'fiscal', letra: 'C', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales', prefijo: 'NDC', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 330 },
+  { code: 'ND-M', codigo_afip: '052', nombre: 'Nota de Débito M', label: '052 · Nota de Débito M', clase: 'nota_debito', caracter: 'fiscal', letra: 'M', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales', prefijo: 'NDM', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 340 },
+  { code: 'ND-E', codigo_afip: '020', nombre: 'Nota de Débito Exportación E', label: '020 · Nota de Débito Exportación E', clase: 'nota_debito', caracter: 'fiscal', letra: 'E', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales', prefijo: 'NDE', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 350 },
+  { code: 'NDE-A', codigo_afip: '202', nombre: 'Nota de Débito MiPyME A', label: '202 · Nota de Débito MiPyME A', clase: 'nota_debito', caracter: 'fiscal', letra: 'A', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales', prefijo: 'NDEA', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 360 },
+  { code: 'NDE-B', codigo_afip: '207', nombre: 'Nota de Débito MiPyME B', label: '207 · Nota de Débito MiPyME B', clase: 'nota_debito', caracter: 'fiscal', letra: 'B', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales', prefijo: 'NDEB', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 370 },
+  { code: 'NDE-C', codigo_afip: '212', nombre: 'Nota de Débito MiPyME C', label: '212 · Nota de Débito MiPyME C', clase: 'nota_debito', caracter: 'fiscal', letra: 'C', seqBase: 'nd_venta', group: 'Notas de Débito Fiscales', prefijo: 'NDEC', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 380 },
 
   // Comprobantes Internos X
-  { code: 'FX', label: 'FX · Factura X (Interna)', clase: 'factura', caracter: 'interno', letra: 'X', seqBase: 'venta', group: 'Comprobantes Internos' },
-  { code: 'NCX', label: 'NCX · Nota de Crédito X (Interna)', clase: 'nota_credito', caracter: 'interno', letra: 'X', seqBase: 'nc_venta', group: 'Comprobantes Internos' },
-  { code: 'NDX', label: 'NDX · Nota de Débito X (Interna)', clase: 'nota_debito', caracter: 'interno', letra: 'X', seqBase: 'nd_venta', group: 'Comprobantes Internos' },
+  { code: 'FX', codigo_afip: '099', nombre: 'Factura X (Interna)', label: 'FX · Factura X (Interna)', clase: 'factura', caracter: 'interno', letra: 'X', seqBase: 'venta', group: 'Comprobantes Internos', prefijo: 'FX', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 410 },
+  { code: 'NCX', codigo_afip: '099', nombre: 'Nota de Crédito X (Interna)', label: 'NCX · Nota de Crédito X (Interna)', clase: 'nota_credito', caracter: 'interno', letra: 'X', seqBase: 'nc_venta', group: 'Comprobantes Internos', prefijo: 'NCX', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 420 },
+  { code: 'NDX', codigo_afip: '099', nombre: 'Nota de Débito X (Interna)', label: 'NDX · Nota de Débito X (Interna)', clase: 'nota_debito', caracter: 'interno', letra: 'X', seqBase: 'nd_venta', group: 'Comprobantes Internos', prefijo: 'NDX', usa_ventas: 1, usa_compras: 1, activo: 1, orden: 430 },
 ];
 
 export function resolveComprobanteMeta(code, fallbackClase = 'factura') {
@@ -89,8 +89,21 @@ export function resolveLetraFiscal(emisorCondIva, receptorCondIva) {
 }
 
 export function extractLetraComprobante(tipoComprobante) {
-  const m = String(tipoComprobante || '').trim().toUpperCase().match(/-(A|B|C|M|E)$/);
+  const norm = String(tipoComprobante || '').trim().toUpperCase();
+  if (norm === 'FX' || norm === 'NCX' || norm === 'NDX' || norm === 'INT') return 'X';
+  const m = norm.match(/-(A|B|C|M|E)$/);
   return m ? m[1] : null;
+}
+
+export function resolveNotaTipoFromOrigen(origTipoComprobante, claseDocumento = 'nota_credito') {
+  const norm = String(origTipoComprobante || '').trim().toUpperCase();
+  const isND = claseDocumento === 'nota_debito';
+  if (norm === 'FX' || norm === 'INT' || norm === 'NCX' || norm === 'NDX') {
+    return isND ? 'NDX' : 'NCX';
+  }
+  const letra = extractLetraComprobante(norm) || 'B';
+  if (norm.startsWith('FCE-')) return `${isND ? 'NDE' : 'NCE'}-${letra}`;
+  return `${isND ? 'ND' : 'NC'}-${letra}`;
 }
 
 /**

@@ -6,6 +6,9 @@ import { quickCreateCliente } from '../../lib/autocomplete.js';
 import { calcDocumentTotals, parseImpuestosIds, calcLineNet } from '../../lib/taxHelper.js';
 import { renderKpiStrip, renderFilterBar, renderDataTable, mountViewSchema, showConfirmModal, showFormModal, showPromptModal } from '../../lib/engine/index.js';
 import { COMPROBANTES_AR, resolveComprobanteMeta, resolveLetraFiscalClient } from '../../lib/comprobantesAr.js';
+import { ESTADOS_VENTA } from '../../lib/stateMachine.js';
+
+const DRAFT_VENTA_STATES = [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO];
 import {
   withButtonLock,
   buildComprobanteCatalogMeta,
@@ -73,15 +76,15 @@ export async function renderVentasView() {
           id: 'anular',
           label: 'Anular seleccionadas',
           confirm: (sel) => {
-            const n = sel.filter(v => v.estado !== 'Anulada' && !v.cae).length;
+            const n = sel.filter(v => v.estado !== ESTADOS_VENTA.ANULADA && !v.cae).length;
             return n ? `¿Anular ${n} venta(s) sin CAE seleccionada(s)?` : null;
           },
           onClick: async (sel) => {
-            const targets = sel.filter(v => v.estado !== 'Anulada' && !v.cae);
+            const targets = sel.filter(v => v.estado !== ESTADOS_VENTA.ANULADA && !v.cae);
             if (!targets.length) { toast('No hay ventas anulables sin CAE en la selección', true); return; }
             let ok = 0; let errs = 0;
             for (const v of targets) {
-              try { await api(`/api/ventas/${v.id}`, { method: 'PUT', body: JSON.stringify({ estado: 'Anulada' }) }); ok++; }
+              try { await api(`/api/ventas/${v.id}`, { method: 'PUT', body: JSON.stringify({ estado: ESTADOS_VENTA.ANULADA }) }); ok++; }
               catch { errs++; }
             }
             toast(`${ok} anulada(s)${errs ? `, ${errs} con error` : ''}`, errs > 0 && ok === 0);
@@ -100,11 +103,11 @@ export async function renderVentasView() {
           label: 'Eliminar Borradores',
           variant: 'danger',
           confirm: (sel) => {
-            const n = sel.filter(v => ['Borrador', 'Presupuesto'].includes(v.estado)).length;
+            const n = sel.filter(v => DRAFT_VENTA_STATES.includes(v.estado)).length;
             return n ? `¿Eliminar ${n} borrador(es) / presupuesto(s)?` : null;
           },
           onClick: async (sel) => {
-            const targets = sel.filter(v => ['Borrador', 'Presupuesto'].includes(v.estado));
+            const targets = sel.filter(v => DRAFT_VENTA_STATES.includes(v.estado));
             if (!targets.length) { toast('Solo se pueden eliminar ventas en Borrador o Presupuesto', true); return; }
             let ok = 0; let errs = 0;
             for (const v of targets) {
@@ -144,11 +147,11 @@ export async function renderVentasView() {
           label: 'Acciones',
           render: v => `
             <div class="actions">
-              ${!['Anulada'].includes(v.estado) && !v.cae && ['Confirmada', 'Entregada'].includes(v.estado) ? renderActionBtn({ icon: 'cancel', title: 'Anular venta', attrs: { 'data-anul-vta': v.id } }) : ''}
-              ${renderActionBtn({ icon: 'pdf', title: 'Imprimir comprobante PDF', attrs: { 'data-print-pdf-vta': v.id } })}
+              ${v.estado !== ESTADOS_VENTA.ANULADA && !v.cae && [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(v.estado) ? renderActionBtn({ icon: 'cancel', title: 'Anular venta', attrs: { 'data-anul-vta': v.id } }) : ''}
+              ${renderActionBtn({ icon: 'pdf', title: DRAFT_VENTA_STATES.includes(v.estado) ? 'Imprimir presupuesto PDF' : 'Imprimir comprobante PDF', attrs: { 'data-print-pdf-vta': v.id } })}
               ${renderActionBtn({ icon: 'print', title: 'Imprimir remito', attrs: { 'data-print-vta': v.id } })}
               ${renderActionBtn({ icon: 'view', title: 'Abrir venta', href: `/ventas/${v.id}` })}
-              ${['Borrador', 'Presupuesto'].includes(v.estado) ? renderActionBtn({ icon: 'delete', title: 'Eliminar venta', variant: 'danger', attrs: { 'data-del-vta': v.id } }) : ''}
+              ${DRAFT_VENTA_STATES.includes(v.estado) ? renderActionBtn({ icon: 'delete', title: 'Eliminar venta', variant: 'danger', attrs: { 'data-del-vta': v.id } }) : ''}
             </div>
           `,
         },
@@ -203,7 +206,7 @@ export async function renderVentasView() {
         try {
           await api(`/api/ventas/${btn.dataset.anulVta}`, {
             method: 'PUT',
-            body: JSON.stringify({ estado: 'Anulada' }),
+            body: JSON.stringify({ estado: ESTADOS_VENTA.ANULADA }),
           });
           toast('Venta anulada');
           await renderVentasView();
@@ -254,8 +257,8 @@ export async function renderVentasView() {
       vtaShowHidden = !vtaShowHidden;
       draw();
     });
-    const vtaConf = ventas.filter(v => v.estado !== 'Presupuesto' && v.estado !== 'Borrador' && v.estado !== 'Anulada');
-    const vtaPres = ventas.filter(v => v.estado === 'Presupuesto' || v.estado === 'Borrador').length;
+    const vtaConf = ventas.filter(v => !DRAFT_VENTA_STATES.includes(v.estado) && v.estado !== ESTADOS_VENTA.ANULADA);
+    const vtaPres = ventas.filter(v => DRAFT_VENTA_STATES.includes(v.estado)).length;
     const vtaTotal = vtaConf.reduce((s, v) => s + (v.clase_documento === 'nota_credito' ? -Number(v.total || 0) : Number(v.total || 0)), 0);
     const vtaCobrado = ventas.reduce((s, v) => s + Number(v.cobrado || 0), 0);
     const vtaSaldo = ventas.reduce((s, v) => s + Math.max(0, Number(v.total || 0) - Number(v.cobrado || 0)), 0);
@@ -274,7 +277,7 @@ export async function renderVentasView() {
           value: filterEstado,
           options: [
             { value: '', label: 'Todos los estados' },
-            ...['Presupuesto', 'Confirmada', 'Entregada', 'Anulada'].map(st => ({ value: st, label: st })),
+            ...[ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA, ESTADOS_VENTA.ANULADA].map(st => ({ value: st, label: st })),
           ],
         },
         {
@@ -304,8 +307,9 @@ export async function renderVentaFormView({ id } = {}) {
   const root = document.getElementById('app-view');
   const isEdit = Boolean(id);
   const params = new URLSearchParams(window.location.search);
+  const pedidoIdParam = !isEdit ? params.get('pedido_id') : null;
 
-  const [clientes, productos, empresa, puntosVenta, nextSeq, existing, impuestosConfig, ubicaciones, diarios, enviosConfig, recargosConfig, cuentas, nextCobroSeq, terminosPago, metodosPago, listasPrecios, operacionesStock, unidades] = await Promise.all([
+  const [clientes, productos, empresa, puntosVenta, nextSeq, existing, impuestosConfig, ubicaciones, diarios, enviosConfig, recargosConfig, cuentas, nextCobroSeq, terminosPago, metodosPago, listasPrecios, operacionesStock, unidades, pedidoSource, tiposComprobanteDb] = await Promise.all([
     api('/api/contactos?es_cliente=1'),
     api('/api/productos?se_vende=1'),
     api('/api/empresa'),
@@ -324,9 +328,11 @@ export async function renderVentaFormView({ id } = {}) {
     api('/api/listas-precios?solo_activos=1').catch(() => []),
     isEdit ? api('/api/operaciones-stock').catch(() => []) : Promise.resolve([]),
     api('/api/unidades').catch(() => []),
+    pedidoIdParam ? api(`/api/pedidos/${pedidoIdParam}`).catch(() => null) : Promise.resolve(null),
+    api('/api/config/tipos-comprobante?activo=1&ambito=ventas').catch(() => []),
   ]);
   const opsVenta = (operacionesStock || []).filter(o => o.referencia_tipo === 'venta' && Number(o.referencia_id) === Number(id));
-  const prevEstado = existing?.venta?.estado || 'Confirmada';
+  const prevEstado = existing?.venta?.estado || ESTADOS_VENTA.CONFIRMADA;
   const cobroBundle = existing;
   const enviosActivos = (enviosConfig || []).filter(e => e.activo !== 0);
   const recargosActivos = (recargosConfig || []).filter(r => r.activo !== 0);
@@ -340,21 +346,24 @@ export async function renderVentaFormView({ id } = {}) {
   };
 
   const defaultIva = Number(empresa?.alicuota_iva_ventas_defecto ?? empresa?.alicuota_iva_defecto ?? 21);
-  const v = existing?.venta || {
+  const v = existing?.venta ? {
+    ...existing.venta,
+    cliente_id: String(existing.venta.contacto_id || existing.venta.cliente_id || ''),
+  } : {
     numero: nextSeq?.numero || 'FA 0001-00000001',
     clase_documento: 'factura',
     fecha: new Date().toISOString().slice(0, 10),
     fecha_vencimiento: '',
-    fecha_entrega_est: '',
-    cliente_id: params.get('cliente_id') || (clientes[0]?.id ?? ''),
-    estado: 'Borrador',
+    fecha_entrega_est: pedidoSource?.pedido?.fecha_est || '',
+    cliente_id: params.get('cliente_id') || (pedidoSource?.pedido?.contacto_id ? String(pedidoSource.pedido.contacto_id) : '') || (clientes[0]?.id ?? ''),
+    estado: ESTADOS_VENTA.BORRADOR,
     caracter: 'fiscal',
     tipo_comprobante: 'FA-A',
     punto_venta: nextSeq?.punto_venta || null,
     cae: '',
     cae_vto: '',
     alicuota_iva: defaultIva,
-    observaciones: '',
+    observaciones: pedidoSource?.pedido ? `Pedido #${pedidoSource.pedido.pedido}` : '',
   };
   const initCliente = clientes.find(c => String(c.id) === String(v.cliente_id));
   if (!isEdit && initCliente) {
@@ -371,6 +380,13 @@ export async function renderVentaFormView({ id } = {}) {
   v.tipo_comprobante = initMeta.code;
   v.clase_documento = initMeta.clase;
   v.caracter = initMeta.caracter;
+  if (!isEdit && v.tipo_comprobante !== 'FA-A') {
+    try {
+      const pvInit = v.punto_venta || nextSeq?.punto_venta || '';
+      const seqInit = await api(`/api/secuencias/siguiente?code=${encodeURIComponent(v.tipo_comprobante)}${pvInit ? `&punto_venta=${pvInit}` : ''}`);
+      if (seqInit?.numero) v.numero = seqInit.numero;
+    } catch { /* fallback nextSeq */ }
+  }
   if (!v.diario_id) {
     v.diario_id = defaultDiarioFor(v.caracter)?.id || null;
   }
@@ -400,6 +416,43 @@ export async function renderVentaFormView({ id } = {}) {
   const prodMap = new Map(productos.map(p => [String(p.id), p]));
   const { impCatalogMap, impCatalogOptions, otrosImpuestosConfig, defaultIvaImp } = buildComprobanteCatalogMeta(impuestosConfig, defaultIva, { aplicaA: 'ventas' });
 
+  if (!isEdit && Array.isArray(pedidoSource?.lineas) && lineas.length === 0) {
+    const srcLineas = pedidoSource.lineas.filter(pl => Number(pl.cantidad) > 0);
+    lineas = await Promise.all(srcLineas.map(async (pl) => {
+      const p = prodMap.get(String(pl.producto_id));
+      const cantidad = Number(pl.cantidad) || 0;
+      let precioUnit = Number(p?.precio || 0);
+      if (p && (v.lista_precio_id || v.cliente_id)) {
+        try {
+          const lpQ = v.lista_precio_id ? `&lista_precio_id=${v.lista_precio_id}` : '';
+          const cliQ = v.cliente_id ? `&contacto_id=${v.cliente_id}` : '';
+          const pr = await api(`/api/listas-precios/resolver?producto_id=${p.id}&cantidad=${cantidad || 1}${lpQ}${cliQ}`);
+          if (pr && typeof pr.precio_unitario === 'number') precioUnit = pr.precio_unitario;
+        } catch { /* fallback a precio base */ }
+      }
+      const prodImpIds = p ? parseImpuestosIds(p.impuestos_venta_ids ?? p.impuestos_venta_json) : [];
+      const impIds = prodImpIds.length > 0
+        ? prodImpIds.map(String)
+        : (defaultIvaImp ? [String(defaultIvaImp.id)] : []);
+      const alic = Number(p?.alicuota_iva ?? v.alicuota_iva ?? defaultIva);
+      const row = {
+        producto_id: String(pl.producto_id),
+        tipo_linea: 'producto',
+        descripcion: p?.nombre || pl.producto_nombre || pl.sku || `Producto #${pl.producto_id}`,
+        cantidad,
+        udm: p?.udm || 'pares',
+        precio_unitario: precioUnit,
+        descuento_pct: 0,
+        impuestos_ids: impIds,
+        alicuota_iva: alic,
+        subtotal: 0,
+      };
+      row.subtotal = Number(calcLineNet(row).toFixed(2));
+      return row;
+    }));
+  }
+
+  let captureForm = null;
   const render = () => {
     document.querySelectorAll('.combo-menu').forEach(m => m.remove());
     const noIvaNow = v.caracter === 'interno' || /-C$/i.test(String(v.tipo_comprobante || ''));
@@ -407,17 +460,33 @@ export async function renderVentaFormView({ id } = {}) {
     const diarioEsFiscal = selectedDiario
       ? (Number(selectedDiario.es_fiscal) === 1 || selectedDiario.caracter === 'fiscal')
       : (v.caracter === 'fiscal');
-    const allowedComprobantes = COMPROBANTES_AR.filter(c =>
-      diarioEsFiscal ? c.caracter === 'fiscal' : c.caracter === 'interno'
-    );
+    const currentCliente = clientes.find(c => String(c.id) === String(v.cliente_id));
+    const letraFiscalPermitida = diarioEsFiscal
+      ? resolveLetraFiscalClient(empresa?.condicion_iva, currentCliente?.condicion_iva)
+      : null;
+    const targetClase = isEdit ? (v.clase_documento || 'factura') : 'factura';
+    const catalogBase = (Array.isArray(tiposComprobanteDb) && tiposComprobanteDb.length > 0) ? tiposComprobanteDb : COMPROBANTES_AR;
+    const allowedComprobantes = catalogBase.filter(c => {
+      if (diarioEsFiscal ? c.caracter !== 'fiscal' : c.caracter !== 'interno') return false;
+      if (c.clase !== targetClase) return false;
+      if (!diarioEsFiscal || !letraFiscalPermitida) return true;
+      if (isEdit && c.code === v.tipo_comprobante) return true;
+      if (letraFiscalPermitida === 'A') return c.letra === 'A' || c.letra === 'M';
+      return c.letra === letraFiscalPermitida;
+    });
+    if (!isEdit && allowedComprobantes.length > 0 && !allowedComprobantes.some(c => c.code === v.tipo_comprobante)) {
+      v.tipo_comprobante = allowedComprobantes[0].code;
+      v.clase_documento = allowedComprobantes[0].clase;
+      v.caracter = allowedComprobantes[0].caracter;
+    }
     const pvObj = puntosVenta.find(p => Number(p.numero) === Number(v.punto_venta || nextSeq?.punto_venta));
     const isPvElectronico = Boolean(pvObj?.es_electronica);
-    const curStep = v.estado || 'Borrador';
-    const vtaSteps = curStep === 'Anulada'
-      ? [{ key: 'Borrador', label: 'Borrador' }, { key: 'Anulada', label: 'Anulada' }]
-      : (curStep === 'Presupuesto'
-          ? [{ key: 'Presupuesto', label: 'Presupuesto' }, { key: 'Confirmada', label: 'Confirmada' }, { key: 'Entregada', label: 'Entregada' }]
-          : [{ key: 'Borrador', label: 'Borrador' }, { key: 'Confirmada', label: 'Confirmada' }, { key: 'Entregada', label: 'Entregada' }]);
+    const curStep = v.estado || ESTADOS_VENTA.BORRADOR;
+    const vtaSteps = curStep === ESTADOS_VENTA.ANULADA
+      ? [{ key: ESTADOS_VENTA.BORRADOR, label: ESTADOS_VENTA.BORRADOR }, { key: ESTADOS_VENTA.ANULADA, label: ESTADOS_VENTA.ANULADA }]
+      : (curStep === ESTADOS_VENTA.PRESUPUESTO
+          ? [{ key: ESTADOS_VENTA.PRESUPUESTO, label: ESTADOS_VENTA.PRESUPUESTO }, { key: ESTADOS_VENTA.CONFIRMADA, label: ESTADOS_VENTA.CONFIRMADA }, { key: ESTADOS_VENTA.ENTREGADA, label: ESTADOS_VENTA.ENTREGADA }]
+          : [{ key: ESTADOS_VENTA.BORRADOR, label: ESTADOS_VENTA.BORRADOR }, { key: ESTADOS_VENTA.CONFIRMADA, label: ESTADOS_VENTA.CONFIRMADA }, { key: ESTADOS_VENTA.ENTREGADA, label: ESTADOS_VENTA.ENTREGADA }]);
 
     const mainHtml = `
       <form id="form-venta">
@@ -499,9 +568,7 @@ export async function renderVentaFormView({ id } = {}) {
             <div class="ve-doc-field">
               <span class="ve-doc-field-label">Estado *</span>
               <div class="ve-doc-field-ctrl">
-                <select name="estado">
-                  ${['Borrador', 'Presupuesto', 'Confirmada', 'Entregada', 'Anulada'].map(st => `<option value="${st}" ${v.estado === st ? 'selected' : ''}>${st}</option>`).join('')}
-                </select>
+                <input type="text" value="${esc(v.estado || ESTADOS_VENTA.BORRADOR)}" readonly />
               </div>
             </div>
             <div class="ve-doc-field">
@@ -552,17 +619,67 @@ export async function renderVentaFormView({ id } = {}) {
       id: 'trazabilidad',
       label: 'Trazabilidad y Cobros',
       html: `
-        ${renderComprobanteTrazabilidadCard({ doc: v, ops: opsVenta, pendingStates: ['Presupuesto', 'Borrador'] })}
+        ${renderComprobanteTrazabilidadCard({ doc: v, ops: opsVenta, pendingStates: DRAFT_VENTA_STATES })}
         <div id="vta-cobros-card" class="card sx-a005fc"></div>
       `,
     }] : [];
 
+    const saveVentaWithEstado = async (targetEstado, btnEl, lockLabel = 'Guardando...') => {
+      captureForm?.();
+      if (!Number(v.cliente_id)) {
+        toast('Seleccioná o creá un cliente', true);
+        return;
+      }
+      const nextEstado = targetEstado || v.estado || ESTADOS_VENTA.BORRADOR;
+      const payload = {
+        ...v,
+        contacto_id: Number(v.cliente_id),
+        cliente_id: Number(v.cliente_id),
+        estado: nextEstado,
+        lineas,
+        impuestos,
+      };
+      await withButtonLock(btnEl || root.querySelector('.ve-detail-actions .btn-primary'), lockLabel, async () => {
+        try {
+          if (isEdit) {
+            await api(`/api/ventas/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+            const pasoAConfirmada = DRAFT_VENTA_STATES.includes(prevEstado) && [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(nextEstado);
+            if (nextEstado === ESTADOS_VENTA.ENTREGADA && prevEstado === ESTADOS_VENTA.CONFIRMADA) {
+              toast('Entrega confirmada');
+            } else if (nextEstado === ESTADOS_VENTA.PRESUPUESTO && prevEstado === ESTADOS_VENTA.BORRADOR) {
+              toast('Venta marcada como Presupuesto');
+            } else {
+              toast(pasoAConfirmada ? 'Venta confirmada: se generó el asiento contable y la operación de stock' : 'Venta actualizada');
+            }
+            await renderVentaFormView({ id });
+          } else {
+            const res = await api('/api/ventas', { method: 'POST', body: JSON.stringify(payload) });
+            toast(nextEstado === ESTADOS_VENTA.CONFIRMADA ? 'Venta confirmada y registrada' : 'Venta registrada');
+            navigate(`/ventas/${res.id}`);
+          }
+        } catch (err) { toast(err.message, true); }
+      });
+    };
+
     const actions = [
-      {
-        label: isEdit ? 'Guardar Venta' : 'Registrar Venta',
-        primary: true,
+      ...(v.estado !== ESTADOS_VENTA.ANULADA ? [{
+        label: isEdit ? (DRAFT_VENTA_STATES.includes(v.estado) ? 'Guardar Borrador' : 'Guardar Cambios') : 'Guardar Borrador',
         onClick: () => root.querySelector('#form-venta')?.requestSubmit(),
-      },
+      }] : []),
+      ...(v.estado === ESTADOS_VENTA.BORRADOR ? [{
+        label: 'Presupuesto',
+        onClick: (ev) => saveVentaWithEstado(ESTADOS_VENTA.PRESUPUESTO, ev?.currentTarget, 'Actualizando...'),
+      }] : []),
+      ...(DRAFT_VENTA_STATES.includes(v.estado) ? [{
+        label: 'Confirmar Venta',
+        primary: true,
+        onClick: (ev) => saveVentaWithEstado(ESTADOS_VENTA.CONFIRMADA, ev?.currentTarget, 'Confirmando...'),
+      }] : []),
+      ...(isEdit && v.estado === ESTADOS_VENTA.CONFIRMADA ? [{
+        label: 'Confirmar Entrega',
+        primary: true,
+        onClick: (ev) => saveVentaWithEstado(ESTADOS_VENTA.ENTREGADA, ev?.currentTarget, 'Confirmando entrega...'),
+      }] : []),
       ...(isEdit && v.caracter === 'fiscal' && !v.cae && puntosVenta.find(p => Number(p.numero) === Number(v.punto_venta))?.es_electronica ? [{
         label: 'Solicitar CAE (AFIP)',
         className: 'btn btn-secondary',
@@ -588,29 +705,60 @@ export async function renderVentaFormView({ id } = {}) {
           } catch (err) { toast(err.message, true); }
         },
       }] : []),
-      ...(isEdit && v.estado !== 'Anulada' && !v.cae ? [{
+      ...(isEdit && v.clase_documento === 'factura' && [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(v.estado) ? [
+        { label: 'Emitir Nota de Crédito', href: `/ventas/notas-credito/nueva?origen_id=${id}` },
+        { label: 'Emitir Nota de Débito', href: `/ventas/notas-debito/nueva?origen_id=${id}` },
+      ] : []),
+      ...(isEdit && v.estado !== ESTADOS_VENTA.ANULADA && !v.cae ? [{
         label: 'Anular Venta',
         className: 'btn btn-danger',
         onClick: async (ev) => {
           if (!(await showConfirmModal('¿Anular esta venta? Se revertirán el asiento contable y las operaciones de stock asociadas.'))) return;
           await withButtonLock(ev?.currentTarget, 'Anulando...', async () => {
             try {
-              await api(`/api/ventas/${id}`, { method: 'PUT', body: JSON.stringify({ estado: 'Anulada' }) });
+              await api(`/api/ventas/${id}`, { method: 'PUT', body: JSON.stringify({ estado: ESTADOS_VENTA.ANULADA }) });
               toast('Venta anulada');
               await renderVentaFormView({ id });
             } catch (err) { toast(err.message, true); }
           });
         },
       }] : []),
-      ...(isEdit ? [{
-        label: 'Imprimir / PDF',
+      {
+        label: DRAFT_VENTA_STATES.includes(v.estado) ? 'Imprimir Presupuesto PDF' : 'Imprimir / PDF',
         onClick: async () => {
           try {
-            const data = await api(`/api/ventas/${id}`);
-            await printVentaComprobante({ venta: data.venta || {}, lineas: data.lineas || [], impuestos: data.impuestos || [] });
+            const isDraft = DRAFT_VENTA_STATES.includes(v.estado);
+            if (isEdit && !isDraft) {
+              const data = await api(`/api/ventas/${id}`);
+              await printVentaComprobante({ venta: data.venta || {}, lineas: data.lineas || [], impuestos: data.impuestos || [] });
+              return;
+            }
+            captureForm?.();
+            const cli = clientes.find(c => String(c.id) === String(v.cliente_id)) || {};
+            const t = calcDocumentTotals(lineas, impuestos, v.caracter, v.tipo_comprobante);
+            const ventaPayload = {
+              ...(existing?.venta || {}),
+              ...v,
+              neto: t.neto,
+              iva_monto: t.ivaTotal,
+              otros_impuestos_monto: t.otrosImpuestos,
+              total: t.total,
+              cliente_nombre: cli.nombre || existing?.venta?.cliente_nombre || '',
+              cliente_razon_social: cli.razon_social || cli.nombre || existing?.venta?.cliente_razon_social || '',
+              cliente_cuit: cli.cuit || existing?.venta?.cliente_cuit || '',
+              cliente_tipo_documento: cli.tipo_documento || existing?.venta?.cliente_tipo_documento || 'CUIT',
+              cliente_condicion_iva: cli.condicion_iva || existing?.venta?.cliente_condicion_iva || '',
+              cliente_direccion: cli.direccion || existing?.venta?.cliente_direccion || '',
+              cliente_localidad: cli.localidad || existing?.venta?.cliente_localidad || '',
+              cliente_provincia: cli.provincia || existing?.venta?.cliente_provincia || '',
+              cliente_codigo_postal: cli.codigo_postal || existing?.venta?.cliente_codigo_postal || '',
+              cliente_telefono: cli.telefono || existing?.venta?.cliente_telefono || '',
+              cliente_email: cli.email || existing?.venta?.cliente_email || '',
+            };
+            await printVentaComprobante({ venta: ventaPayload, lineas, impuestos, empresa });
           } catch (err) { toast(err.message, true); }
         },
-      }] : []),
+      },
       { label: 'Cancelar', href: '/ventas' },
     ];
 
@@ -620,7 +768,7 @@ export async function renderVentaFormView({ id } = {}) {
       title: isEdit ? `Venta ${v.numero || '#' + id}` : 'Nueva Venta',
       subtitle: isEdit ? renderDocEstadoBadges(v) : '',
       badge: isEdit
-        ? { text: v.estado, className: (v.estado === 'Confirmada' || v.estado === 'Entregada') ? 'badge-ok' : v.estado === 'Anulada' ? 'badge-danger' : 'badge-muted' }
+        ? { text: v.estado, className: (v.estado === ESTADOS_VENTA.CONFIRMADA || v.estado === ESTADOS_VENTA.ENTREGADA) ? 'badge-ok' : v.estado === ESTADOS_VENTA.ANULADA ? 'badge-danger' : 'badge-muted' }
         : { text: 'Nuevo', className: 'badge-muted' },
       statusbar: {
         actions,
@@ -650,7 +798,8 @@ export async function renderVentaFormView({ id } = {}) {
 
         const capture = () => {
           const fd = new FormData(root.querySelector('#form-venta'));
-          v.cliente_id = fd.get('cliente_id');
+          const fdCli = fd.get('cliente_id');
+          if (fdCli) v.cliente_id = fdCli;
           if (fd.get('tipo_comprobante')) {
             const meta = resolveComprobanteMeta(fd.get('tipo_comprobante'), v.clase_documento);
             v.tipo_comprobante = meta.code;
@@ -666,12 +815,12 @@ export async function renderVentaFormView({ id } = {}) {
           v.metodo_pago_id = fd.get('metodo_pago_id') ? Number(fd.get('metodo_pago_id')) : null;
           v.lista_precio_id = fd.get('lista_precio_id') ? Number(fd.get('lista_precio_id')) : null;
           v.fecha_entrega_est = fd.get('fecha_entrega_est');
-          v.estado = fd.get('estado');
           v.ubicacion_id = fd.get('ubicacion_id') ? Number(fd.get('ubicacion_id')) : null;
           if (fd.has('cae')) v.cae = fd.get('cae');
           if (fd.has('cae_vto')) v.cae_vto = fd.get('cae_vto');
           v.observaciones = fd.get('observaciones');
         };
+        captureForm = capture;
 
         mountGlobalImpuestosSection(root.querySelector('#vta-global-imp-card'), {
           impuestos,
@@ -724,9 +873,8 @@ export async function renderVentaFormView({ id } = {}) {
         const refreshNumeroFromSeq = async () => {
           if (isEdit) return;
           try {
-            const meta = resolveComprobanteMeta(v.tipo_comprobante, v.clase_documento);
             const pv = v.punto_venta || '';
-            const s = await api(`/api/secuencias/siguiente?tipo=${meta.seqCode}${pv ? `&punto_venta=${pv}` : ''}`);
+            const s = await api(`/api/secuencias/siguiente?code=${encodeURIComponent(v.tipo_comprobante)}${pv ? `&punto_venta=${pv}` : ''}`);
             if (s?.numero) v.numero = s.numero;
           } catch { /* ignore */ }
         };
@@ -1027,22 +1175,7 @@ export async function renderVentaFormView({ id } = {}) {
 
         root.querySelector('#form-venta')?.addEventListener('submit', async (e) => {
           e.preventDefault();
-          capture();
-          const payload = { ...v, cliente_id: Number(v.cliente_id), lineas, impuestos };
-          await withButtonLock(root.querySelector('.ve-detail-actions .btn-primary'), 'Guardando...', async () => {
-            try {
-              if (isEdit) {
-                await api(`/api/ventas/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
-                const pasoAConfirmada = ['Presupuesto', 'Borrador'].includes(prevEstado) && ['Confirmada', 'Entregada'].includes(payload.estado);
-                toast(pasoAConfirmada ? 'Venta confirmada: se generó el asiento contable y la operación de stock' : 'Venta actualizada');
-                await renderVentaFormView({ id });
-              } else {
-                const res = await api('/api/ventas', { method: 'POST', body: JSON.stringify(payload) });
-                toast('Venta registrada');
-                navigate(`/ventas/${res.id}`);
-              }
-            } catch (err) { toast(err.message, true); }
-          });
+          await saveVentaWithEstado(v.estado || ESTADOS_VENTA.BORRADOR, root.querySelector('.ve-detail-actions .btn-primary'));
         });
       },
     });

@@ -219,11 +219,10 @@ export function mountViewSchema(container, schema = {}) {
     typeof a?.visible === 'function' ? Boolean(a.visible(state, schema.record)) : true
   ));
 
-  const resolvedTabs = (schema.sheet?.tabs || []).map(t => (
-    typeof t?.customRender === 'function' && !t.render
-      ? { ...t, render: (el) => t.customRender(el, state) }
-      : t
-  ));
+  const resolvedTabs = (schema.sheet?.tabs || []).map(t => ({
+    ...t,
+    onMount: t?.onMount || t?.render || (typeof t?.customRender === 'function' ? (el) => t.customRender(el, state) : undefined),
+  }));
 
   let avatarCtrl = null;
 

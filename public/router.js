@@ -78,7 +78,13 @@ export async function resolveRoute() {
     a.classList.toggle('active', a === bestMatch);
   });
   document.querySelectorAll('#sidebar .nav-group').forEach(group => {
-    group.classList.toggle('has-active', Boolean(group.querySelector('a.tab.active')));
+    const hasAct = Boolean(group.querySelector('a.tab.active'));
+    group.classList.toggle('has-active', hasAct);
+  });
+  document.querySelectorAll('#sidebar .nav-subgroup').forEach(sub => {
+    const hasAct = Boolean(sub.querySelector('a.tab.active'));
+    sub.classList.toggle('has-active', hasAct);
+    if (hasAct) sub.open = true;
   });
 
   const container = document.getElementById('app-view');

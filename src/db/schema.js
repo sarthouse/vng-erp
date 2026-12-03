@@ -22,6 +22,11 @@ export function applySchema(db) {
       db.exec('DROP VIEW IF EXISTS v_productos');
       db.exec(buildSchemaSql([], VIEWS.filter(v => v.name === 'v_productos')));
     }
+    const vPltCols = db.prepare('PRAGMA table_info(v_plantillas)').all();
+    if (!vPltCols.some(c => c.name === 'imagen_url')) {
+      db.exec('DROP VIEW IF EXISTS v_plantillas');
+      db.exec(buildSchemaSql([], VIEWS.filter(v => v.name === 'v_plantillas')));
+    }
 
     // Normalizar permisos legacy de grupos (compras.*/ventas.* -> comercial.*)
     const grupos = db.prepare('SELECT id, permisos_json FROM grupos').all();

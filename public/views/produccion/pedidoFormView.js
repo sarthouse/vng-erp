@@ -3,6 +3,7 @@ import { esc } from '../../lib/format.js';
 import { navigate } from '../../router.js';
 import { mountCombobox, quickCreateCliente } from '../../lib/autocomplete.js';
 import { mountDetailView, renderSpreadsheetTable } from '../../lib/engine/index.js';
+import { ESTADOS_PEDIDO } from '../../lib/stateMachine.js';
 
 export async function renderPedidoFormView({ id } = {}) {
   const root = document.getElementById('app-view');
@@ -21,7 +22,7 @@ export async function renderPedidoFormView({ id } = {}) {
     contacto_id: '',
     fecha: new Date().toISOString().slice(0, 10),
     fecha_est: '',
-    estado: 'Confirmado',
+    estado: ESTADOS_PEDIDO.BORRADOR,
     observaciones: '',
   };
 
@@ -39,15 +40,15 @@ export async function renderPedidoFormView({ id } = {}) {
       breadcrumb: { label: isEdit ? 'Volver al Pedido' : 'Volver a Pedidos', href: isEdit ? `/pedidos/${id}` : '/pedidos' },
       title: isEdit ? `Editar Pedido #${pedido.pedido}` : 'Nuevo Pedido de Producción',
       subtitle: isEdit ? 'Editá cantidades, fechas o estado.' : 'Al registrar el pedido se guarda un snapshot de los insumos de la receta.',
-      badge: { text: pedido.estado || 'Borrador', className: 'badge-muted' },
+      badge: { text: pedido.estado || ESTADOS_PEDIDO.BORRADOR, className: 'badge-muted' },
       steps: [
-        { key: 'Borrador', label: 'Borrador' },
-        { key: 'Confirmado', label: 'Confirmado' },
-        { key: 'En Producción', label: 'En Producción' },
-        { key: 'Entrega Parcial', label: 'Parcial' },
-        { key: 'Entregado', label: 'Entregado' },
+        { key: ESTADOS_PEDIDO.BORRADOR, label: ESTADOS_PEDIDO.BORRADOR },
+        { key: ESTADOS_PEDIDO.CONFIRMADO, label: ESTADOS_PEDIDO.CONFIRMADO },
+        { key: ESTADOS_PEDIDO.EN_PRODUCCION, label: ESTADOS_PEDIDO.EN_PRODUCCION },
+        { key: ESTADOS_PEDIDO.ENTREGA_PARCIAL, label: 'Parcial' },
+        { key: ESTADOS_PEDIDO.ENTREGADO, label: ESTADOS_PEDIDO.ENTREGADO },
       ],
-      currentStep: pedido.estado || 'Borrador',
+      currentStep: pedido.estado || ESTADOS_PEDIDO.BORRADOR,
       kpis: [],
       mainHtml: `
         <form id="form-pedido" class="ve-doc-sheet">
@@ -82,11 +83,7 @@ export async function renderPedidoFormView({ id } = {}) {
               <div class="ve-doc-field">
                 <label class="ve-doc-field-label">Estado</label>
                 <div class="ve-doc-field-ctrl">
-                  <select name="estado">
-                    ${['Borrador', 'Confirmado', 'En Producción', 'Entrega Parcial', 'Entregado', 'Cancelado'].map(st =>
-                      `<option value="${st}" ${pedido.estado === st ? 'selected' : ''}>${st}</option>`
-                    ).join('')}
-                  </select>
+                  <input type="text" value="${esc(pedido.estado || ESTADOS_PEDIDO.BORRADOR)}" readonly />
                 </div>
               </div>
             `}
@@ -188,7 +185,7 @@ export async function renderPedidoFormView({ id } = {}) {
         contacto_id: fd.get('contacto_id') ? Number(fd.get('contacto_id')) : null,
         fecha: fd.get('fecha'),
         fecha_est: fd.get('fecha_est') || null,
-        estado: fd.get('estado') || 'Confirmado',
+        estado: pedido.estado || ESTADOS_PEDIDO.BORRADOR,
         observaciones: fd.get('observaciones') || '',
         lineas,
       };

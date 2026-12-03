@@ -2,6 +2,7 @@ import { BaseRepository } from '../core/BaseRepository.js';
 import { MODELS } from './models.js';
 import { JURISDICCIONES_AR } from '../../public/lib/jurisdicciones.js';
 import { PLAN_CUENTAS_TEMPLATES } from '../services/finanzas/planCuentasTemplates.js';
+import { COMPROBANTES_AR } from '../services/afip/fiscalRules.js';
 
 const DEFAULT_UNITS = [
   { nombre: 'g', grupo: 'Masa', factor: 1 },
@@ -177,7 +178,35 @@ export function seedBase(db) {
 
     seedIfEmpty(repoFor(MODELS.cuentas), DEFAULT_CUENTAS);
     seedIfEmpty(repoFor(MODELS.puntos_venta), DEFAULT_PUNTOS_VENTA);
-    seedMissingByKey(repoFor(MODELS.secuencias), 'codigo', DEFAULT_SECUENCIAS);
+    const tiposComprobanteRows = COMPROBANTES_AR.map((c, idx) => ({
+      code: c.code,
+      codigo_afip: c.codigo_afip || '',
+      nombre: c.nombre || c.label,
+      label: c.label,
+      clase: c.clase,
+      caracter: c.caracter,
+      letra: c.letra,
+      grupo: c.group || 'Facturas Fiscales',
+      prefijo: c.prefijo || c.code.replace(/-/g, ''),
+      usa_ventas: c.usa_ventas ?? 1,
+      usa_compras: c.usa_compras ?? 1,
+      activo: c.activo ?? 1,
+      orden: c.orden ?? ((idx + 1) * 10),
+    }));
+    seedMissingByKey(repoFor(MODELS.tipos_comprobante), 'code', tiposComprobanteRows);
+    const cbteSecuencias = tiposComprobanteRows.map(tc => ({
+      codigo: `cbte:${tc.code}`,
+      nombre: `Comprobante ${tc.label}`,
+      dominio: tc.usa_ventas ? 'ventas' : 'compras',
+      prefijo: tc.prefijo,
+      sufijo: '',
+      padding: 8,
+      siguiente_numero: 1,
+      usa_punto_venta: 1,
+      tipo_comprobante_code: tc.code,
+      activo: tc.activo ?? 1,
+    }));
+    seedMissingByKey(repoFor(MODELS.secuencias), 'codigo', [...DEFAULT_SECUENCIAS, ...cbteSecuencias]);
 
     const planCuentasBase = (PLAN_CUENTAS_TEMPLATES.ri_pyme?.cuentas || []).map(c => ({ ...c, activo: 1 }));
     const planRepo = repoFor(MODELS.plan_cuentas);

@@ -17,6 +17,7 @@ import {
   mountComprobantePagosCobrosSection,
 } from '../../lib/comprobanteFormHelper.js';
 import { navigate } from '../../router.js';
+import { COMPROBANTES_AR, resolveLetraFiscalClient } from '../../lib/comprobantesAr.js';
 
 async function imprimirRemitoCompra(compraId, empresa) {
   const data = await api(`/api/compras/${compraId}`);
@@ -290,7 +291,7 @@ export async function renderCompraFormView({ id } = {}) {
   const isEdit = Boolean(id);
   const params = new URLSearchParams(window.location.search);
 
-  const [proveedores, productos, empresa, cuentas, puntosVenta, nextCompraSeq, nextPagoSeq, existing, comprasList, impuestosConfig, planCuentas, ubicaciones, terminosPago, metodosPago, operacionesStock, unidades] = await Promise.all([
+  const [proveedores, productos, empresa, cuentas, puntosVenta, nextCompraSeq, nextPagoSeq, existing, comprasList, impuestosConfig, planCuentas, ubicaciones, terminosPago, metodosPago, operacionesStock, unidades, tiposComprobanteDb] = await Promise.all([
     api('/api/contactos?es_proveedor=1'),
     api('/api/productos?se_compra=1'),
     api('/api/empresa'),
@@ -307,6 +308,7 @@ export async function renderCompraFormView({ id } = {}) {
     api('/api/metodos-pago?solo_activos=1').catch(() => []),
     isEdit ? api('/api/operaciones-stock').catch(() => []) : Promise.resolve([]),
     api('/api/unidades').catch(() => []),
+    api('/api/config/tipos-comprobante?activo=1&ambito=compras').catch(() => []),
   ]);
   const opsCompra = (operacionesStock || []).filter(o => o.referencia_tipo === 'compra' && Number(o.referencia_id) === Number(id));
 
@@ -386,16 +388,14 @@ export async function renderCompraFormView({ id } = {}) {
               <span class="ve-doc-field-label">Fecha *</span>
               <div class="ve-doc-field-ctrl"><input type="date" name="fecha" id="cmp-fecha" required value="${esc(fecha)}" ${editable ? '' : 'disabled'} /></div>
             </div>
-            <div class="ve-doc-field">
-              <span class="ve-doc-field-label">Clase</span>
-              <div class="ve-doc-field-ctrl">
-                <select name="clase_documento" id="cmp-clase" ${editable ? '' : 'disabled'}>
-                  <option value="factura" ${claseDocumento === 'factura' ? 'selected' : ''}>Factura</option>
-                  <option value="nota_credito" ${claseDocumento === 'nota_credito' ? 'selected' : ''}>Nota de Crédito</option>
-                  <option value="nota_debito" ${claseDocumento === 'nota_debito' ? 'selected' : ''}>Nota de Débito</option>
-                </select>
+            ${isEdit && claseDocumento !== 'factura' ? `
+              <div class="ve-doc-field">
+                <span class="ve-doc-field-label">Clase</span>
+                <div class="ve-doc-field-ctrl">
+                  <input type="text" value="${esc(claseDocumento === 'nota_credito' ? 'Nota de Crédito' : 'Nota de Débito')}" readonly />
+                </div>
               </div>
-            </div>
+            ` : ''}
             <div class="ve-doc-field">
               <span class="ve-doc-field-label">Carácter</span>
               <div class="ve-doc-field-ctrl">
@@ -416,15 +416,31 @@ export async function renderCompraFormView({ id } = {}) {
                 </div>
               </div>
             ` : ''}
-            ${caracter === 'fiscal' ? `
+            ${caracter === 'fiscal' ? (() => {
+              const currentProv = proveedores.find(p => String(p.id) === String(proveedorId));
+              const letraPermitida = resolveLetraFiscalClient(currentProv?.condicion_iva, empresa?.condicion_iva);
+              const targetClase = isEdit ? claseDocumento : 'factura';
+              const catalogBase = (Array.isArray(tiposComprobanteDb) && tiposComprobanteDb.length > 0) ? tiposComprobanteDb : COMPROBANTES_AR;
+              const allowedCompraComps = catalogBase.filter(c => {
+                if (c.caracter !== 'fiscal' || c.clase !== targetClase) return false;
+                if (!letraPermitida) return true;
+                if (isEdit && c.code === tipoComprobante) return true;
+                if (letraPermitida === 'A') return c.letra === 'A' || c.letra === 'M';
+                return c.letra === letraPermitida;
+              });
+              if (!isEdit && allowedCompraComps.length > 0 && !allowedCompraComps.some(c => c.code === tipoComprobante)) {
+                tipoComprobante = allowedCompraComps[0].code;
+              }
+              return `
               <div class="ve-doc-field">
                 <span class="ve-doc-field-label">Tipo Comprobante</span>
                 <div class="ve-doc-field-ctrl">
                   <select name="tipo_comprobante" id="cmp-tipo" ${editable ? '' : 'disabled'}>
-                    ${['FA-A', 'FA-B', 'FA-C', 'FA-M', 'NC-A', 'NC-B', 'ND-A', 'ND-B'].map(t => `<option value="${t}" ${tipoComprobante === t ? 'selected' : ''}>${t}</option>`).join('')}
+                    ${allowedCompraComps.map(c => `<option value="${c.code}" ${tipoComprobante === c.code ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
                   </select>
                 </div>
-              </div>
+              </div>`;
+            })() + `
               <div class="ve-doc-field">
                 <span class="ve-doc-field-label">Nº Factura</span>
                 <div class="ve-doc-field-ctrl"><input type="text" name="numero" id="cmp-num" value="${esc(numero)}" placeholder="0001-00012345" ${editable ? '' : 'disabled'} /></div>
@@ -449,11 +465,7 @@ export async function renderCompraFormView({ id } = {}) {
             <div class="ve-doc-field">
               <span class="ve-doc-field-label">Estado *</span>
               <div class="ve-doc-field-ctrl">
-                <select name="estado" id="cmp-estado" ${editable ? '' : 'disabled'}>
-                  <option value="Borrador" ${(!isEdit || c?.estado === 'Borrador') ? 'selected' : ''}>Borrador</option>
-                  <option value="Confirmado" ${(isEdit && c?.estado === 'Confirmado') ? 'selected' : ''}>Confirmado</option>
-                  ${(isEdit && c?.estado === 'Anulada') ? '<option value="Anulada" selected>Anulada</option>' : ''}
-                </select>
+                <input type="text" value="${esc(isEdit ? (c?.estado || 'Borrador') : 'Borrador')}" readonly />
               </div>
             </div>
             <div class="ve-doc-field">
@@ -536,6 +548,10 @@ export async function renderCompraFormView({ id } = {}) {
           });
         },
       }] : []),
+      ...(isEdit && claseDocumento === 'factura' && c?.estado === 'Confirmado' ? [
+        { label: 'Emitir Nota de Crédito', href: `/compras/notas-credito/nueva?origen_id=${id}` },
+        { label: 'Emitir Nota de Débito', href: `/compras/notas-debito/nueva?origen_id=${id}` },
+      ] : []),
       ...(isEdit && c?.estado === 'Confirmado' ? [{
         label: 'Anular Compra',
         className: 'btn btn-danger',
@@ -699,6 +715,14 @@ export async function renderCompraFormView({ id } = {}) {
                   metodoPagoId = String(it.raw.metodo_pago_id);
                   const mpEl = root.querySelector('#cmp-mp');
                   if (mpEl) mpEl.value = metodoPagoId;
+                }
+                if (caracter === 'fiscal') {
+                  const letra = resolveLetraFiscalClient(it.raw.condicion_iva, empresa?.condicion_iva);
+                  if (letra) {
+                    tipoComprobante = `FA-${letra}`;
+                    syncHeaderMeta();
+                    draw();
+                  }
                 }
               }
             },

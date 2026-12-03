@@ -116,6 +116,34 @@ export async function handleConfigRoutes(req, res, pathname) {
     return true;
   }
 
+  if (pathname === '/api/config/puntos-venta/cais' && req.method === 'GET') {
+    const qs = new URL(req.url, 'http://localhost').searchParams;
+    const pvId = qs.get('punto_venta_id');
+    json(res, 200, configSvc.listPuntoVentaCais(pvId ? Number(pvId) : null));
+    return true;
+  }
+  if (pathname === '/api/config/puntos-venta/cais' && req.method === 'POST') {
+    try {
+      const id = configSvc.savePuntoVentaCai(await parseBody(req));
+      json(res, 201, { id });
+    } catch (e) { json(res, 400, { error: e.message }); }
+    return true;
+  }
+  const pvCaiMatch = pathname.match(/^\/api\/config\/puntos-venta\/cais\/(\d+)$/);
+  if (pvCaiMatch && req.method === 'PUT') {
+    try {
+      const id = configSvc.savePuntoVentaCai({ ...(await parseBody(req)), id: Number(pvCaiMatch[1]) });
+      if (!id) json(res, 404, { error: 'CAI no encontrado' });
+      else json(res, 200, { ok: true, id });
+    } catch (e) { json(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pvCaiMatch && req.method === 'DELETE') {
+    configSvc.deletePuntoVentaCai(Number(pvCaiMatch[1]));
+    json(res, 200, { ok: true });
+    return true;
+  }
+
   if (pathname === '/api/puntos-venta' && req.method === 'GET') {
     json(res, 200, configSvc.listPuntosVenta());
     return true;
@@ -149,7 +177,34 @@ export async function handleConfigRoutes(req, res, pathname) {
   if (pathname === '/api/secuencias/siguiente' && req.method === 'GET') {
     const qs = new URL(req.url, 'http://localhost').searchParams;
     const pv = qs.get('pv') ?? qs.get('punto_venta');
-    json(res, 200, configSvc.getNextNumeroDocumento(qs.get('tipo') || 'venta', pv));
+    const code = qs.get('code') || null;
+    json(res, 200, configSvc.getNextNumeroDocumento(qs.get('tipo') || 'venta', pv, { code }));
+    return true;
+  }
+  if (pathname === '/api/config/tipos-comprobante' && req.method === 'GET') {
+    const qs = new URL(req.url, 'http://localhost').searchParams;
+    json(res, 200, configSvc.listTiposComprobante({
+      activo: qs.get('activo') ?? undefined,
+      clase: qs.get('clase') || undefined,
+      ambito: qs.get('ambito') || undefined,
+    }));
+    return true;
+  }
+  if (pathname === '/api/config/tipos-comprobante' && req.method === 'POST') {
+    try { json(res, 201, { id: configSvc.createTipoComprobante(await parseBody(req)) }); }
+    catch (e) {
+      if (String(e.message).includes('UNIQUE')) { json(res, 409, { error: 'Ya existe un tipo de comprobante con ese código.' }); return true; }
+      json(res, 400, { error: e.message });
+    }
+    return true;
+  }
+  const tcMatch = pathname.match(/^\/api\/config\/tipos-comprobante\/(\d+)$/);
+  if (tcMatch && req.method === 'PUT') {
+    try {
+      const ok = configSvc.updateTipoComprobante(Number(tcMatch[1]), await parseBody(req));
+      if (!ok) json(res, 404, { error: 'Tipo de comprobante no encontrado' });
+      else json(res, 200, { ok: true });
+    } catch (e) { json(res, 400, { error: e.message }); }
     return true;
   }
   if (pathname === '/api/secuencias' && req.method === 'GET') {

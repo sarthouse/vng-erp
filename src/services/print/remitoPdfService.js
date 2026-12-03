@@ -1,11 +1,5 @@
-import { PdfDocument, PAGE_SIZES_MM, fmtDateAr, fmtNumAr, wrapTextMm } from './pdfBuilder.js';
-import {
-  stampUnifiedFooter,
-  resolveCopyLabels,
-  resolvePrintFormat,
-  drawFiscalSheetHeader,
-  drawTicketHeader,
-} from './printLayout.js';
+import { PAGE_SIZES_MM, fmtDateAr, fmtNumAr, wrapTextMm } from './pdfBuilder.js';
+import { DocumentoLogisticoPdf } from './basePrintDocument.js';
 
 export function resolveRemitoLetter(cai) {
   return String(cai || '').trim() ? 'R' : 'X';
@@ -23,31 +17,16 @@ export function splitComprobanteNumero(numero) {
   return { ptoVta: '-', cbteNro: raw };
 }
 
-function renderRemitoSheetPage(doc, data, emp, copyLabel, fmt) {
-  const spec = PAGE_SIZES_MM[fmt] || PAGE_SIZES_MM.A4;
-  const isA5 = fmt === 'A5';
-  const eco = Number(emp.print_modo_economico ?? 0) === 1;
-  doc.addPage(spec.w, spec.h);
-
-  const m = spec.margin;
-  const w = spec.w - m * 2;
-  const yTop = m;
-  const yBottom = spec.h - m;
-  const midX = m + w / 2;
-
-  const fillHeader = eco ? '#FFFFFF' : '#F1F5F9';
-  const borderCol = '#0F1F2A';
-  const mutedCol = '#475569';
-  const baseSz = isA5 ? 7.2 : 8.2;
-
-  // Marco exterior de hoja completa (border-box)
-  doc.rect(m, yTop, w, yBottom - yTop, { stroke: borderCol, lineWidth: 0.85 });
+function renderRemitoSheetPage(service, doc, data, emp, copyLabel, fmt) {
+  const ctx = service.createPageContext(doc, emp, fmt);
+  const { m, w, yTop, yBottom, midX, fillHeader, borderCol, mutedCol, isA5, baseSz, theme } = ctx;
+  const { eco } = theme;
 
   const letter = resolveRemitoLetter(data.cai);
   const codLetra = resolveRemitoCodigo(letter);
   const { ptoVta, cbteNro } = splitComprobanteNumero(data.numero);
-  const { topBarH, curY: headerEndY } = drawFiscalSheetHeader(doc, {
-    m, w, yTop, isA5, copyLabel,
+  const { topBarH, curY: headerEndY } = service.drawFiscalHeader(doc, ctx, emp, {
+    copyLabel,
     letra: letter,
     codAfip: codLetra,
     subLetra: 'NO VÁLIDO FACTURA',
@@ -59,7 +38,6 @@ function renderRemitoSheetPage(doc, data, emp, copyLabel, fmt) {
     extraRightLines: [
       data.cai ? `CAI: ${data.cai}${data.caiVto ? ` · Vto: ${fmtDateAr(data.caiVto)}` : ''}` : '',
     ],
-    emp,
   });
 
   // ── 2. DATOS DE DESTINATARIO Y ENVÍO (2 COLUMNAS) ──────────────────────────
@@ -313,22 +291,33 @@ function renderRemitoTicketPage(doc, data, emp, copyLabel, fmt) {
   doc.text('DNI: __________________________', m, y, { size: sz - 0.5 });
 }
 
+export class RemitoPdfService extends DocumentoLogisticoPdf {
+  constructor(deps = {}) {
+    super(deps);
+  }
+
+  buildDocument(doc, data = {}, emp = {}) {
+    const enrichedData = data || {};
+    const { fmt, copies } = this.resolveCopiesAndFormat(
+      { formato: enrichedData.formato, copias: enrichedData.copias },
+      { print_formato_comprobante: emp.print_formato, print_copias_defecto: emp.print_copias },
+      ['A4', 'A5', 'ticket80', 'ticket58'],
+    );
+    const isTicket = fmt === 'ticket80' || fmt === 'ticket58';
+
+    for (const copyLabel of copies) {
+      if (isTicket) renderRemitoTicketPage(doc, enrichedData, emp, copyLabel, fmt);
+      else renderRemitoSheetPage(this, doc, enrichedData, emp, copyLabel, fmt);
+    }
+    if (!isTicket) {
+      const spec = this.themeProvider.getPageSpec(fmt);
+      this.stampFooter(doc, emp, { margin: spec.margin });
+    }
+  }
+}
+
+export const defaultRemitoPdfService = new RemitoPdfService();
+
 export function generateRemitoPdf(data = {}, emp = {}) {
-  const enrichedData = data || {};
-
-  const fmt = resolvePrintFormat(enrichedData.formato, emp.print_formato, ['A4', 'A5', 'ticket80', 'ticket58']);
-  const labels = resolveCopyLabels(enrichedData.copias, emp.print_copias);
-
-  const doc = new PdfDocument();
-  const isTicket = fmt === 'ticket80' || fmt === 'ticket58';
-
-  for (const copyLabel of labels) {
-    if (isTicket) renderRemitoTicketPage(doc, enrichedData, emp, copyLabel, fmt);
-    else renderRemitoSheetPage(doc, enrichedData, emp, copyLabel, fmt);
-  }
-  if (!isTicket) {
-    const spec = PAGE_SIZES_MM[fmt] || PAGE_SIZES_MM.A4;
-    stampUnifiedFooter(doc, emp, { margin: spec.margin });
-  }
-  return doc.toBuffer();
+  return defaultRemitoPdfService.render(data, emp);
 }

@@ -133,7 +133,12 @@ stateDiagram-v2
     Anulada --> [*]
 ```
 
-- **Prohibición de borrado físico:** una venta `Confirmada`/`Entregada`/`Anulada` o compra `Confirmado`/`Anulada` no puede eliminarse (`DELETE`); debe anularse o emitirse una **Nota de Crédito** vinculada (`generarNotaCreditoDesdeVenta` / `generarNotaCreditoDesdeCompra`).
+- **Prohibición de borrado físico:** una venta `Confirmada`/`Entregada`/`Anulada` o compra `Confirmado`/`Anulada` no puede eliminarse (`DELETE`); debe anularse o emitirse una **Nota de Crédito** vinculada.
+- **Presupuestos comerciales:** una Venta en estado `Borrador` / `Presupuesto` actúa como presupuesto comercial (con PDF propio en `ventaPdfService.js`) y puede generarse directamente desde un Pedido de Producción (`+ Crear Venta`).
+- **Notas de Crédito y Débito dedicadas (`/ventas/notas-credito`, `/ventas/notas-debito`, `/compras/notas-credito`, `/compras/notas-debito`):**
+  - El alta manual de Ventas y Compras se restringe a `clase_documento = 'factura'` filtrado por responsabilidad fiscal Emisor × Receptor (`resolveLetraFiscalClient`), con secuencias independientes por `code` (`tipos_comprobante` en `/config/comprobantes`).
+  - Las Notas de Crédito y Débito exigen `comprobante_origen_id` (factura confirmada del mismo contacto), heredan la letra fiscal (`NC-A/B/C`, `NCE-A/B/C`, `ND-A/B/C`, `NCX/NDX`) y registran `cbte_asoc`.
+  - El flag explícito `revierte_stock` (activado por defecto en `devolucion_mercaderia` y desactivado en `bonificacion_descuento` / `error_facturacion` / Notas de Débito) define si al confirmar se genera operación inversa de inventario y CMV; en toda NC confirmada se imputa automáticamente contra el saldo pendiente de la factura origen.
 - **ARCA / AFIP:** `fiscalRules.js` valida la letra Emisor × Receptor; `afipService.js` gestiona certificados, tokens WSAA en caché, solicitud de CAE (`WSFEv1`), Padrón A5 y constatación (`WSCDC`), archivando XML en `afip_xml_logs`.
 
 ---

@@ -553,3 +553,56 @@
 .cal-task-pill[data-estado="Completada"] { border-left: 3px solid var(--color-success-dark); }
 
 .cal-task-pill[data-estado="Cancelada"] { border-left: 3px solid var(--color-accent); }
+
+.ve-dropzone {
+  border: 1.5px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.ve-dropzone:hover,
+.ve-dropzone.is-dragging {
+  border-color: var(--color-blue);
+  background: var(--color-blue-bg);
+}
+.ve-dropzone.is-busy {
+  opacity: 0.7;
+  pointer-events: none;
+}
+.ve-dropzone-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--color-muted-dark);
+}
+.ve-dropzone-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.ve-dropzone-text strong {
+  font-size: 13px;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ve-dropzone-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.tes-budget-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.ve-logo-preview-img {
+  max-height: 56px;
+  border-radius: var(--radius-sm);
+}

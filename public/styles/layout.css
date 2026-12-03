@@ -186,6 +186,55 @@ body {
   margin-bottom: 4px;
 }
 
+.nav-subgroup {
+  margin: 1px 0;
+}
+
+.nav-subgroup-title {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px 7px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-border);
+  user-select: none;
+  transition: color 0.15s, background 0.15s;
+}
+
+.nav-subgroup-title::-webkit-details-marker { display: none; }
+
+.nav-subgroup-title::after {
+  content: '▸';
+  font-size: 11px;
+  opacity: 0.7;
+  transition: transform 0.15s;
+}
+
+.nav-subgroup[open] > .nav-subgroup-title {
+  color: var(--color-surface);
+}
+
+.nav-subgroup[open] > .nav-subgroup-title::after {
+  transform: rotate(90deg);
+}
+
+.nav-subgroup-title:hover {
+  color: var(--color-surface);
+  background: var(--glass-06);
+}
+
+.nav-subgroup-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 12px;
+  margin: 2px 0 4px;
+}
+
 .tab {
   display: block;
   border: none;

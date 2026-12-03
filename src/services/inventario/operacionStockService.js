@@ -4,7 +4,7 @@ import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { registrarMovimientoStock, resolveOrCreateLote, reconciliarReservasStock } from './inventarioService.js';
 import { stockQuantRepo } from './stockQuantHelper.js';
-import { convertUnitFromDb, resolveNumeroDocumento } from '../config/configService.js';
+import { convertUnitFromDb, resolveNumeroDocumento, resolverCaiVigente } from '../config/configService.js';
 
 export const OP_STOCK_SM = createStateMachine({
   Borrador: ['Confirmado'],
@@ -193,6 +193,19 @@ export class OperacionStockService {
     .where('os.id', Number(id))
     .get();
   if (!operacion) return null;
+  if ((operacion.tipo === 'remito_taller' || operacion.tipo === 'entrega') && !operacion.cai) {
+    const pvMatch = String(operacion.numero || '').match(/^(?:[A-Za-z]+\s+)?(\d{4,5})-(\d{6,8})$/);
+    const caiInfo = resolverCaiVigente({
+      puntoVentaNumero: pvMatch ? parseInt(pvMatch[1], 10) : null,
+      tipoComprobanteCode: 'REM-R',
+      fecha: operacion.fecha,
+      numeroComprobante: pvMatch ? parseInt(pvMatch[2], 10) : null,
+    });
+    if (caiInfo?.cai) {
+      operacion.cai = caiInfo.cai;
+      operacion.cai_vto = caiInfo.fecha_vencimiento || '';
+    }
+  }
 
   const notasOp = notaRepo.findWhere({ entidad_tipo: 'operacion_stock', entidad_id: Number(id) });
   const notasContacto = operacion.contacto_resuelto_id

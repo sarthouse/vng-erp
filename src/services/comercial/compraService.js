@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_COMPRA, ESTADOS_PAGO } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_COMPRA, ESTADOS_PAGO, CLASES_DOCUMENTO, MOTIVOS_AJUSTE } from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { getNextNumeroDocumento, resolveNumeroDocumento } from '../config/configService.js';
@@ -8,6 +8,7 @@ import { calcularFechaVencimiento, getContactoCondiciones, resolverPrecioCompra 
 import { sanitizeDocumentoLineas, computeDocumentoTotales } from './documentoComercialHelper.js';
 import { registerDomainSubscribers } from '../domainEvents.js';
 import { getPlantillaForProducto } from './compraEfectosHelper.js';
+import { resolveNotaTipoFromOrigen, extractLetraComprobante } from '../afip/fiscalRules.js';
 
 export const COMPRA_SM = createStateMachine({
   Borrador: ['Confirmado', 'Anulada'],
@@ -52,7 +53,7 @@ export class CompraService {
     this.registerSubscribers = registerSubscribers;
   }
 
-  listCompras({ contacto_id, proveedor_id } = {}) {
+  listCompras({ contacto_id, proveedor_id, estado, clase } = {}) {
     const qb = this.compraRepo.query('c')
     .select('c.*', 'co.nombre as proveedor_nombre', 'co.nombre as contacto_nombre')
     .innerJoin('contactos', 'co', 'co.id', 'c.contacto_id')
@@ -61,6 +62,8 @@ export class CompraService {
 
   const filterId = contacto_id || proveedor_id;
   if (filterId) qb.where('c.contacto_id', Number(filterId));
+  if (estado) qb.where('c.estado', estado);
+  if (clase) qb.where('c.clase_documento', clase);
 
   return qb.all().map(c => {
     const pagado = getFacturaImputado('compras', c.id);
@@ -131,7 +134,59 @@ export class CompraService {
     ? b.clase_documento
     : 'factura';
   const defaultTipo = claseDocumento === 'nota_credito' ? 'NC-A' : claseDocumento === 'nota_debito' ? 'ND-A' : 'FA-A';
-  const tipoComprobante = caracter === 'interno' ? 'INT' : ((b.tipo_comprobante || defaultTipo).trim() || defaultTipo);
+  let tipoComprobante = caracter === 'interno' ? 'INT' : ((b.tipo_comprobante || defaultTipo).trim() || defaultTipo);
+  const motivoAjuste = (b.motivo_ajuste || (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO ? MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA : claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO ? MOTIVOS_AJUSTE.DIFERENCIA_PRECIO : '')).trim();
+  const revierteStock = claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO
+    ? (b.revierte_stock !== undefined
+      ? (Number(b.revierte_stock) === 1 || b.revierte_stock === true)
+      : motivoAjuste === MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA)
+    : false;
+  let cbteAsoc = (b.cbte_asoc || '').trim();
+
+  if (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO || claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO) {
+    const origId = b.comprobante_origen_id ? Number(b.comprobante_origen_id) : 0;
+    if (caracter === 'fiscal' && estado !== ESTADOS_COMPRA.BORRADOR && !origId) {
+      throw new Error('Las Notas de Crédito y Débito fiscales requieren vincular una factura de compra confirmada.');
+    }
+    if (origId) {
+      const orig = this.compraRepo.findById(origId);
+      if (!orig) throw new Error('Comprobante de compra origen no encontrado.');
+      if (orig.estado !== ESTADOS_COMPRA.CONFIRMADO) {
+        throw new Error('La factura de compra asociada debe estar Confirmada.');
+      }
+      if (Number(orig.contacto_id) !== contactoId) {
+        throw new Error('La factura de compra asociada pertenece a otro proveedor.');
+      }
+      const expectedTipo = resolveNotaTipoFromOrigen(orig.tipo_comprobante, claseDocumento);
+      if (!b.tipo_comprobante) {
+        tipoComprobante = expectedTipo;
+      } else {
+        const expLetra = extractLetraComprobante(expectedTipo);
+        const gotLetra = extractLetraComprobante(tipoComprobante);
+        if (expLetra && gotLetra && expLetra !== gotLetra) {
+          throw new Error(`La nota debe heredar la letra ${expLetra} de la factura asociada (${orig.tipo_comprobante}).`);
+        }
+      }
+      if (!cbteAsoc) cbteAsoc = orig.numero || `Compra #${orig.id}`;
+      if (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO && revierteStock && Array.isArray(b.lineas)) {
+        const origLineas = compraLineaRepo.findWhere({ compra_id: orig.id });
+        const hasProd = b.lineas.some(l => Number(l.cantidad || 0) > 0 && Number(l.producto_id || 0) > 0);
+        if (!hasProd && estado !== ESTADOS_COMPRA.BORRADOR) {
+          throw new Error('Para revertir stock debés incluir al menos un producto válido.');
+        }
+        for (const reqL of b.lineas) {
+          const cant = Number(reqL.cantidad || 0);
+          if (!(cant > 0) || !reqL.producto_id) continue;
+          const totalOrig = origLineas
+            .filter(ol => Number(ol.producto_id) === Number(reqL.producto_id))
+            .reduce((s, ol) => s + Number(ol.cantidad || 0), 0);
+          if (totalOrig > 0 && cant > totalOrig + 0.0001) {
+            throw new Error(`La cantidad a devolver (${cant}) supera la comprada (${totalOrig}).`);
+          }
+        }
+      }
+    }
+  }
   const rawLineas = Array.isArray(b.lineas)
     ? b.lineas.map(l => {
         const next = { ...l };
@@ -178,6 +233,9 @@ export class CompraService {
       numero,
       clase_documento: claseDocumento,
       comprobante_origen_id: b.comprobante_origen_id ? Number(b.comprobante_origen_id) : null,
+      motivo_ajuste: motivoAjuste,
+      revierte_stock: revierteStock ? 1 : 0,
+      cbte_asoc: cbteAsoc,
       diario_id: b.diario_id ? Number(b.diario_id) : null,
       caracter,
       tipo_comprobante: tipoComprobante,
@@ -257,6 +315,8 @@ export class CompraService {
           numero,
           fecha,
           clase_documento: claseDocumento,
+          motivo_ajuste: motivoAjuste,
+          revierte_stock: revierteStock ? 1 : 0,
           diario_id: b.diario_id ? Number(b.diario_id) : null,
           caracter,
           tipo_comprobante: tipoComprobante,
@@ -389,6 +449,8 @@ export class CompraService {
       punto_venta: b.punto_venta !== undefined ? String(b.punto_venta).trim() : ex.compra.punto_venta,
       cae: b.cae !== undefined ? String(b.cae).trim() : ex.compra.cae,
       cae_vto: b.cae_vto !== undefined ? String(b.cae_vto).trim() : ex.compra.cae_vto,
+      motivo_ajuste: b.motivo_ajuste !== undefined ? String(b.motivo_ajuste).trim() : (ex.compra.motivo_ajuste || ''),
+      revierte_stock: b.revierte_stock !== undefined ? ((Number(b.revierte_stock) === 1 || b.revierte_stock === true) ? 1 : 0) : Number(ex.compra.revierte_stock || 0),
       estado: 'Confirmado',
     }, user);
 
@@ -417,6 +479,8 @@ export class CompraService {
         id: Number(id),
         numero: finalNum,
         fecha: fechaFinal,
+        motivo_ajuste: b.motivo_ajuste !== undefined ? String(b.motivo_ajuste).trim() : (ex.compra.motivo_ajuste || ''),
+        revierte_stock: b.revierte_stock !== undefined ? ((Number(b.revierte_stock) === 1 || b.revierte_stock === true) ? 1 : 0) : Number(ex.compra.revierte_stock || 0),
       },
       impuestos: ex.impuestos,
       lineas: ex.lineas,

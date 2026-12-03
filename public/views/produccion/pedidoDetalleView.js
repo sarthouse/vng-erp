@@ -2,6 +2,7 @@ import { api, toast, refreshKPIs } from '../../lib/api.js';
 import { esc, fmtMoney, fmtNum, badgeForEstado, badgeForTipo, downloadCSV } from '../../lib/format.js';
 import { mountViewSchema, renderSpreadsheetTable, showConfirmModal, renderDataTable } from '../../lib/engine/index.js';
 import { navigate } from '../../router.js';
+import { ESTADOS_PEDIDO } from '../../lib/stateMachine.js';
 
 export async function renderPedidoDetalleView({ id }) {
   const root = document.getElementById('app-view');
@@ -43,8 +44,8 @@ export async function renderPedidoDetalleView({ id }) {
     </div>
   `;
 
-  const isBorrador = pedido.estado === 'Borrador';
-  const estadoBadgeClass = pedido.estado === 'Entregado' ? 'badge-ok' : (pedido.estado === 'Entrega Parcial' || pedido.estado === 'Parcial') ? 'badge-warn' : pedido.estado === 'Confirmado' ? 'badge-confirmado' : 'badge-muted';
+  const isBorrador = pedido.estado === ESTADOS_PEDIDO.BORRADOR;
+  const estadoBadgeClass = pedido.estado === ESTADOS_PEDIDO.ENTREGADO ? 'badge-ok' : (pedido.estado === ESTADOS_PEDIDO.ENTREGA_PARCIAL || pedido.estado === 'Parcial') ? 'badge-warn' : pedido.estado === ESTADOS_PEDIDO.CONFIRMADO ? 'badge-confirmado' : 'badge-muted';
 
   const clienteHtml = pedido.contacto_nombre
     ? (pedido.contacto_id
@@ -66,7 +67,7 @@ export async function renderPedidoDetalleView({ id }) {
     breadcrumb: { label: 'Volver a Pedidos', href: '/pedidos' },
     title: `Pedido #${pedido.pedido} — ${pedido.plantilla_nombre}`,
     subtitle: `${clienteHtml}Fecha pedido: ${esc(pedido.fecha || '-')} · Entrega estimada: ${esc(pedido.fecha_est || '-')}`,
-    badge: { text: pedido.estado || 'Borrador', className: estadoBadgeClass },
+    badge: { text: pedido.estado || ESTADOS_PEDIDO.BORRADOR, className: estadoBadgeClass },
     statusbar: {
       actions: [
       { label: '+ Nuevo Pedido', href: '/pedidos/nuevo' },
@@ -77,7 +78,7 @@ export async function renderPedidoDetalleView({ id }) {
           try {
             await api(`/api/pedidos/${pedido.id}`, {
               method: 'PUT',
-              body: JSON.stringify({ estado: 'Confirmado' }),
+              body: JSON.stringify({ estado: ESTADOS_PEDIDO.CONFIRMADO }),
             });
             await refreshKPIs();
             toast('Pedido confirmado');
@@ -87,9 +88,10 @@ export async function renderPedidoDetalleView({ id }) {
           }
         },
       }] : []),
-      ...(!isBorrador && pedido.estado !== 'Cancelado' ? [{ label: '+ Registrar Entrega', href: `/entregas/nueva?lote=${pedido.pedido}` }] : []),
+      ...(!isBorrador && pedido.estado !== ESTADOS_PEDIDO.CANCELADO ? [{ label: '+ Registrar Entrega', href: `/entregas/nueva?lote=${pedido.pedido}` }] : []),
+      ...(pedido.estado !== ESTADOS_PEDIDO.CANCELADO ? [{ label: '+ Crear Venta', href: `/ventas/nueva?pedido_id=${pedido.id}` }] : []),
       { label: 'Editar Pedido', href: `/pedidos/${pedido.id}/editar` },
-      ...(!isBorrador && pedido.plantilla_id && pedido.estado !== 'Cancelado' ? [{
+      ...(!isBorrador && pedido.plantilla_id && pedido.estado !== ESTADOS_PEDIDO.CANCELADO ? [{
         label: 'Lanzar Orden de Producción',
         primary: true,
         onClick: async () => {
@@ -111,7 +113,7 @@ export async function renderPedidoDetalleView({ id }) {
           }
         },
       }] : []),
-      ...(!['Entregado', 'Cancelado'].includes(pedido.estado) ? [{
+      ...(![ESTADOS_PEDIDO.ENTREGADO, ESTADOS_PEDIDO.CANCELADO].includes(pedido.estado) ? [{
         label: 'Cancelar Pedido',
         className: 'btn btn-danger',
         onClick: async () => {
@@ -128,11 +130,11 @@ export async function renderPedidoDetalleView({ id }) {
       }] : []),
     ],
     steps: [
-      { key: 'Borrador', label: 'Borrador' },
-      { key: 'Confirmado', label: 'Confirmado' },
-      { key: 'En Producción', label: 'En Producción' },
-      { key: 'Entrega Parcial', label: 'Parcial' },
-      { key: 'Entregado', label: 'Entregado' },
+      { key: ESTADOS_PEDIDO.BORRADOR, label: ESTADOS_PEDIDO.BORRADOR },
+      { key: ESTADOS_PEDIDO.CONFIRMADO, label: ESTADOS_PEDIDO.CONFIRMADO },
+      { key: ESTADOS_PEDIDO.EN_PRODUCCION, label: ESTADOS_PEDIDO.EN_PRODUCCION },
+      { key: ESTADOS_PEDIDO.ENTREGA_PARCIAL, label: 'Parcial' },
+      { key: ESTADOS_PEDIDO.ENTREGADO, label: ESTADOS_PEDIDO.ENTREGADO },
     ],
     currentStep: pedido.estado,
     },
@@ -259,7 +261,7 @@ export async function renderPedidoDetalleView({ id }) {
             label: 'Comprado',
             type: 'checkbox',
             align: 'center',
-            editable: () => !['Entregado', 'Cancelado'].includes(pedido.estado),
+            editable: () => ![ESTADOS_PEDIDO.ENTREGADO, ESTADOS_PEDIDO.CANCELADO].includes(pedido.estado),
             render: (item) => Number(item.comprado) === 1
               ? '<span class="badge badge-ok">Sí</span>'
               : '<span class="muted">No</span>',

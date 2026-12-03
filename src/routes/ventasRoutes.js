@@ -100,7 +100,11 @@ export async function handleVentasRoutes(req, res, pathname, user) {
   }
   if (pathname === '/api/ventas' && req.method === 'GET') {
     const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, ventaSvc.listVentas({ contacto_id: qs.get('contacto_id') || qs.get('cliente_id') || undefined, estado: qs.get('estado') || undefined }));
+    json(res, 200, ventaSvc.listVentas({
+      contacto_id: qs.get('contacto_id') || qs.get('cliente_id') || undefined,
+      estado: qs.get('estado') || undefined,
+      clase: qs.get('clase') || undefined,
+    }));
     return true;
   }
   if (pathname === '/api/ventas' && req.method === 'POST') {

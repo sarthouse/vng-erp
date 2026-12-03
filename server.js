@@ -85,6 +85,13 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(imgPath).pipe(res);
     }
 
+    if (pathname === '/lib/stateMachine.js') {
+      const smPath = path.join(__dirname, 'src', 'core', 'stateMachine.js');
+      res.writeHead(200, { 'Content-Type': MIME_TYPES['.js'] || 'application/javascript; charset=utf-8' });
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(smPath).pipe(res);
+    }
+
     let filePath = path.join(PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);
     if (!filePath.startsWith(PUBLIC_DIR)) {
       res.writeHead(403);

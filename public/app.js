@@ -32,6 +32,7 @@ import {
 
 import { renderComprasView, renderCompraFormView } from './views/comercial/comprasView.js';
 import { renderVentasView, renderVentaFormView } from './views/comercial/ventasView.js';
+import { renderNotasAjusteView, renderNotaAjusteFormView } from './views/comercial/notaAjusteView.js';
 import { renderWooView } from './views/comercial/wooView.js';
 import { renderMeliView } from './views/comercial/meliView.js';
 import { renderComercialReglasView } from './views/comercial/comercialReglasView.js';
@@ -65,6 +66,10 @@ import { renderEmpleadoDetalleView } from './views/rrhh/empleadoDetalleView.js';
 import { renderLiquidacionDetalleView } from './views/rrhh/liquidacionDetalleView.js';
 
 import { renderConfigView } from './views/config/configView.js';
+import { renderTiposComprobanteView } from './views/config/tiposComprobanteView.js';
+import { renderAfipConfigView } from './views/config/afipConfigView.js';
+import { renderUsuariosPermisosView } from './views/config/usuariosPermisosView.js';
+import { renderImportacionView } from './views/config/importacionView.js';
 import { renderDashboardView } from './views/dashboard/dashboardView.js';
 import { renderTareasView } from './views/tareas/tareasView.js';
 
@@ -81,10 +86,22 @@ addRoute('/plantillas/nueva', () => renderPlantillaFormView(), 'inventario.edita
 addRoute('/plantillas/:id', (_c, params) => renderPlantillaFormView(params), 'inventario.ver');
 
 addRoute('/compras', () => renderComprasView(), 'comercial.ver');
+addRoute('/compras/notas-credito', () => renderNotasAjusteView({ dominio: 'compras', clase: 'nota_credito' }), 'comercial.ver');
+addRoute('/compras/notas-credito/nueva', () => renderNotaAjusteFormView({ dominio: 'compras', clase: 'nota_credito' }), 'comercial.editar');
+addRoute('/compras/notas-credito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'compras', clase: 'nota_credito' }), 'comercial.ver');
+addRoute('/compras/notas-debito', () => renderNotasAjusteView({ dominio: 'compras', clase: 'nota_debito' }), 'comercial.ver');
+addRoute('/compras/notas-debito/nueva', () => renderNotaAjusteFormView({ dominio: 'compras', clase: 'nota_debito' }), 'comercial.editar');
+addRoute('/compras/notas-debito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'compras', clase: 'nota_debito' }), 'comercial.ver');
 addRoute('/compras/nueva', () => renderCompraFormView(), 'comercial.editar');
 addRoute('/compras/:id', (_c, params) => renderCompraFormView(params), 'comercial.ver');
 
 addRoute('/ventas', () => renderVentasView(), 'comercial.ver');
+addRoute('/ventas/notas-credito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_credito' }), 'comercial.ver');
+addRoute('/ventas/notas-credito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_credito' }), 'comercial.editar');
+addRoute('/ventas/notas-credito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_credito' }), 'comercial.ver');
+addRoute('/ventas/notas-debito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_debito' }), 'comercial.ver');
+addRoute('/ventas/notas-debito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_debito' }), 'comercial.editar');
+addRoute('/ventas/notas-debito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_debito' }), 'comercial.ver');
 addRoute('/woo', () => renderWooView(), 'comercial.ver');
 addRoute('/mercadolibre', () => renderMeliView(), 'comercial.ver');
 addRoute('/ordenes-compra', () => renderOrdenesCompraView(), 'comercial.ver');
@@ -154,6 +171,11 @@ addRoute('/entregas/nueva', () => navigate('/operaciones-stock/nueva'), 'inventa
 
 addRoute('/pendientes', () => renderPendientesView(), 'produccion.ver');
 addRoute('/configuracion', () => renderConfigView());
+addRoute('/config/afip', () => renderAfipConfigView(), 'sistema.config');
+addRoute('/config/comprobantes', () => renderTiposComprobanteView(), 'sistema.config');
+addRoute('/sistema/usuarios', () => renderUsuariosPermisosView(), 'sistema.config');
+addRoute('/sistema/importacion', () => renderImportacionView(), 'sistema.config');
+addRoute('/bases-datos', (c) => renderDatabasesView(c));
 addRoute('/databases', (c) => renderDatabasesView(c));
 
 let routerInitialized = false;
