@@ -129,13 +129,43 @@ export async function renderConfigView() {
     } catch (err) { toast(err.message, true); }
   };
 
+  const openNewEmpresaModal = async () => {
+    const res = await showFormModal({
+      title: 'Nueva Empresa / CUIT',
+      submitLabel: 'Crear Empresa',
+      fields: [
+        { name: 'razon_social', label: 'Razón Social *', required: true, placeholder: 'Nueva Razón Social SRL' },
+        { name: 'nombre_fantasia', label: 'Nombre de Fantasía', placeholder: 'Nombre comercial' },
+        { name: 'cuit', label: 'CUIT *', required: true, placeholder: '30-12345678-9' },
+        {
+          name: 'condicion_iva',
+          label: 'Condición frente al IVA',
+          type: 'select',
+          value: 'Responsable Inscripto',
+          options: ['Responsable Inscripto', 'Monotributo', 'Exento', 'Consumidor Final'].map(v => ({ value: v, label: v })),
+        },
+      ],
+    });
+    if (!res) return;
+    try {
+      const created = await api('/api/config/empresas', { method: 'POST', body: JSON.stringify(res) });
+      await api('/api/auth/switch-empresa', { method: 'POST', body: JSON.stringify({ empresa_id: created.id }) });
+      toast('Empresa creada y seleccionada');
+      window.location.reload();
+    } catch (err) { toast(err.message, true); }
+  };
+
+  const activeEmpLabel = empresa.nombre_fantasia || empresa.razon_social || 'Empresa Principal';
+  const activeEmpCuit = empresa.cuit ? ` (CUIT ${empresa.cuit})` : '';
+
   const draw = () => {
     mountViewSchema(root, {
       entity: 'empresa_config',
       title: 'Ajustes de Empresa',
-      subtitle: 'Datos fiscales, preferencias de impresión PDF, cuentas contables por defecto y campos personalizados.',
+      subtitle: `${activeEmpLabel}${activeEmpCuit} · Datos fiscales, impresión PDF, cuentas contables y campos personalizados.`,
       statusbar: {
         actions: [
+          { label: '+ Nueva Empresa / CUIT', onClick: openNewEmpresaModal },
           { label: 'Guardar Configuración', primary: true, onClick: saveAllConfig },
         ],
       },

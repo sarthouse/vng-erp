@@ -1,6 +1,6 @@
 import { addRoute, initRouter, navigate } from './router.js';
 import { api, refreshKPIs, setOnUnauthorized, toast } from './lib/api.js';
-import { mountAppShell } from './lib/appShell.js';
+import { mountAppShell, renderTopbarEmpresaSelector } from './lib/appShell.js';
 import { observeMoneyInputs } from './lib/format.js';
 import { observeTableBulkSelection } from './lib/engine/index.js';
 import { loadComprobantesCatalog } from './lib/comprobantesAr.js';
@@ -234,6 +234,10 @@ function setAuthenticatedUI(user) {
       applyNavPermissions(sidebar);
     }
     refreshKPIs();
+    renderTopbarEmpresaSelector(user, (nextUser) => {
+      setAuthenticatedUI(nextUser);
+      navigate(window.location.pathname + window.location.search, false);
+    });
     api('/api/databases/current').then(res => {
       const badge = document.getElementById('topbar-db-badge');
       if (badge && res?.current) {

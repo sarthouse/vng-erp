@@ -312,6 +312,8 @@ export function renderDataTable(container, {
   defaultCollapsed = false,
   groupEmptyLabel = 'Sin definir',
   renderGroupRow = null,
+  flattenSingleGroups = false,
+  onGroupByChange = null,
 } = {}) {
   if (!container) return;
   if (!rows.length) {
@@ -403,7 +405,9 @@ export function renderDataTable(container, {
       }
       visibleRows = [];
       for (const [k, gRows] of groupedEntries) {
-        if (!collapsedGroups.has(k)) visibleRows.push(...gRows);
+        if ((flattenSingleGroups && gRows.length === 1) || !collapsedGroups.has(k)) {
+          visibleRows.push(...gRows);
+        }
       }
     } else {
       const effectiveSize = paginate ? Number(currentPageSize || 0) : 0;
@@ -451,6 +455,11 @@ export function renderDataTable(container, {
     if (groupedEntries) {
       let cursor = 0;
       for (const [gKey, gRows] of groupedEntries) {
+        if (flattenSingleGroups && gRows.length === 1) {
+          tbodyHtml += renderDataRow(gRows[0], cursor, false);
+          cursor++;
+          continue;
+        }
         const isCollapsed = collapsedGroups.has(gKey);
         const caretHtml = `<span class="ve-tree-caret">${isCollapsed ? '▸' : '▾'}</span>`;
         if (typeof renderGroupRow === 'function') {
@@ -623,6 +632,10 @@ export function renderDataTable(container, {
       collapsedGroups.clear();
       currentPage = 1;
       savePrefs({ ...loadPrefs(), hiddenCols: [...hiddenCols], groupBy: activeGroupBy });
+      if (typeof onGroupByChange === 'function') {
+        onGroupByChange(activeGroupBy);
+        return;
+      }
       drawTable();
     });
 

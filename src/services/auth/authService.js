@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { MODELS } from '../../db/models.js';
 import { ENV } from '../../config/env.js';
 
-const sesionRepo = new BaseRepository({
-  table: 'sesiones',
-  columns: ['token', 'usuario_id', 'expires_at'],
-});
+const sesionRepo = new BaseRepository({ model: MODELS.sesiones });
+const empresaRepo = new BaseRepository({ model: MODELS.empresas });
+const usuarioEmpresaRepo = new BaseRepository({ model: MODELS.usuario_empresas });
 const usuarioRepo = new BaseRepository({
   table: 'usuarios',
   columns: ['username', 'nombre', 'email', 'password_hash', 'grupo_id', 'activo'],
@@ -78,9 +78,43 @@ function parsePermisos(jsonStr) {
   }
 }
 
+function listUserEmpresas(userId, esAdmin = false) {
+  const allActive = empresaRepo.query()
+    .select('id, razon_social, nombre_fantasia, cuit, condicion_iva, activa')
+    .where('activa', 1)
+    .orderBy('id', 'ASC')
+    .all();
+  if (esAdmin) return allActive;
+  const links = usuarioEmpresaRepo.query()
+    .where('usuario_id', Number(userId))
+    .orderBy('es_default', 'DESC')
+    .orderBy('id', 'ASC')
+    .all();
+  if (!links.length) return allActive.slice(0, 1);
+  const byId = new Map(allActive.map(e => [Number(e.id), e]));
+  return links
+    .map(l => {
+      const emp = byId.get(Number(l.empresa_id));
+      return emp ? { ...emp, es_default: Number(l.es_default || 0) } : null;
+    })
+    .filter(Boolean);
+}
+
+function resolveDefaultEmpresaId(userId) {
+  const link = usuarioEmpresaRepo.query()
+    .where('usuario_id', Number(userId))
+    .orderBy('es_default', 'DESC')
+    .orderBy('id', 'ASC')
+    .first();
+  if (link?.empresa_id) return Number(link.empresa_id);
+  const firstEmp = empresaRepo.query().select('id').where('activa', 1).orderBy('id', 'ASC').first();
+  return Number(firstEmp?.id || 1);
+}
+
 function mapUserRow(row) {
   if (!row) return null;
   const permisos = parsePermisos(row.permisos_json);
+  const empresaId = Number(row.session_empresa_id || row.empresa_id || 1);
   return {
     id: row.id,
     username: row.username,
@@ -91,6 +125,9 @@ function mapUserRow(row) {
     es_admin: Boolean(row.es_admin),
     permisos,
     activo: Boolean(row.activo),
+    empresa_id: empresaId,
+    empresa_nombre: row.empresa_nombre_fantasia || row.empresa_razon_social || 'Empresa Principal',
+    empresa_cuit: row.empresa_cuit || '',
   };
 }
 
@@ -108,11 +145,12 @@ export function hasPermission(user, perm) {
   return Array.isArray(aliases) && aliases.some(a => perms.includes(a));
 }
 
-function createSession(userId) {
+function createSession(userId, empresaId = null) {
   const rawToken = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-  sesionRepo.create({ token: rawToken, usuario_id: userId, expires_at: expiresAt });
-  return signValue(rawToken);
+  const empId = empresaId ? Number(empresaId) : resolveDefaultEmpresaId(userId);
+  sesionRepo.create({ token: rawToken, usuario_id: userId, empresa_id: empId, expires_at: expiresAt });
+  return { signedToken: signValue(rawToken), empresaId: empId };
 }
 
 export function parseCookies(req) {
@@ -128,25 +166,74 @@ export function parseCookies(req) {
   return out;
 }
 
-export function getSessionUser(req) {
+function extractSessionToken(req) {
   const cookies = parseCookies(req);
   const authHeader = req.headers?.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const signedOrRaw = cookies.calc_sid || bearer;
   if (!signedOrRaw) return null;
-  const token = unsignValue(signedOrRaw);
+  return unsignValue(signedOrRaw);
+}
+
+export function getSessionUser(req) {
+  const token = extractSessionToken(req);
   if (!token) return null;
 
   const row = sesionRepo.query('s')
-    .select('u.*, g.nombre as grupo_nombre, g.permisos_json, g.es_admin')
+    .select(
+      'u.*, g.nombre as grupo_nombre, g.permisos_json, g.es_admin',
+      's.empresa_id as session_empresa_id',
+      'e.razon_social as empresa_razon_social',
+      'e.nombre_fantasia as empresa_nombre_fantasia',
+      'e.cuit as empresa_cuit',
+    )
     .innerJoin('usuarios', 'u', 'u.id', 's.usuario_id')
     .leftJoin('grupos', 'g', 'g.id', 'u.grupo_id')
+    .leftJoin('empresas', 'e', 'e.id', 's.empresa_id')
     .where('s.token', token)
     .where('s.expires_at', '>', new Date().toISOString())
     .where('u.activo', 1)
     .get();
 
-  return mapUserRow(row);
+  const user = mapUserRow(row);
+  if (!user) return null;
+  user.empresas = listUserEmpresas(user.id, user.es_admin);
+  return user;
+}
+
+export function switchEmpresa(req, empresaId) {
+  const token = extractSessionToken(req);
+  const user = getSessionUser(req);
+  if (!token || !user) {
+    const err = new Error('Sesión expirada o no autenticado');
+    err.status = 401;
+    throw err;
+  }
+  const empId = Number(empresaId);
+  if (!empId) {
+    const err = new Error('Empresa inválida');
+    err.status = 400;
+    throw err;
+  }
+  const emp = empresaRepo.findById(empId);
+  if (!emp || !emp.activa) {
+    const err = new Error('Empresa no encontrada o inactiva');
+    err.status = 404;
+    throw err;
+  }
+  if (!user.es_admin) {
+    const link = usuarioEmpresaRepo.query()
+      .where('usuario_id', user.id)
+      .where('empresa_id', empId)
+      .first();
+    if (!link) {
+      const err = new Error('No tenés acceso habilitado a esa empresa');
+      err.status = 403;
+      throw err;
+    }
+  }
+  sesionRepo.query().where('token', token).update({ empresa_id: empId });
+  return { ok: true, user: getSessionUser(req) };
 }
 
 export function login({ username, password }) {
@@ -164,8 +251,17 @@ export function login({ username, password }) {
     throw new Error('Tu cuenta está pendiente de habilitación por un administrador');
   }
 
-  const token = createSession(row.id);
-  return { token, user: mapUserRow(row) };
+  const { signedToken, empresaId } = createSession(row.id);
+  const emp = empresaRepo.findById(empresaId);
+  const user = mapUserRow({
+    ...row,
+    session_empresa_id: empresaId,
+    empresa_razon_social: emp?.razon_social || '',
+    empresa_nombre_fantasia: emp?.nombre_fantasia || '',
+    empresa_cuit: emp?.cuit || '',
+  });
+  user.empresas = listUserEmpresas(user.id, user.es_admin);
+  return { token: signedToken, user };
 }
 
 export function register({ username, nombre, email, password }) {
@@ -229,8 +325,17 @@ export function setupInitialAdmin({ username, nombre, email = '', password }) {
     .leftJoin('grupos', 'g', 'g.id', 'u.grupo_id')
     .where('u.id', uid)
     .get();
-  const token = createSession(uid);
-  return { token, user: mapUserRow(row) };
+  const { signedToken, empresaId } = createSession(uid);
+  const emp = empresaRepo.findById(empresaId);
+  const user = mapUserRow({
+    ...row,
+    session_empresa_id: empresaId,
+    empresa_razon_social: emp?.razon_social || '',
+    empresa_nombre_fantasia: emp?.nombre_fantasia || '',
+    empresa_cuit: emp?.cuit || '',
+  });
+  user.empresas = listUserEmpresas(user.id, user.es_admin);
+  return { token: signedToken, user };
 }
 
 export function requestPasswordReset({ identifier, baseUrl }) {

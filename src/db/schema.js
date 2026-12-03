@@ -75,6 +75,27 @@ export function applySchema(db) {
     `);
 
     db.exec('COMMIT');
+
+    // Migración automática a Multi-Empresa (empresa_config -> empresas + usuario_empresas)
+    const empCount = Number(db.prepare('SELECT COUNT(*) as total FROM empresas').get()?.total || 0);
+    if (empCount === 0) {
+      const legacy = db.prepare('SELECT * FROM empresa_config WHERE id = 1').get();
+      if (legacy) {
+        const empCols = new Set(db.prepare('PRAGMA table_info(empresas)').all().map(c => c.name));
+        const copyCols = Object.keys(legacy).filter(k => empCols.has(k));
+        if (!copyCols.includes('activa') && empCols.has('activa')) copyCols.push('activa');
+        const vals = copyCols.map(k => (k === 'activa' ? 1 : legacy[k]));
+        db.prepare(`INSERT INTO empresas (${copyCols.join(', ')}) VALUES (${copyCols.map(() => '?').join(', ')})`).run(...vals);
+      } else {
+        db.prepare('INSERT INTO empresas (id, activa) VALUES (1, 1)').run();
+      }
+    }
+    db.exec(`
+      INSERT OR IGNORE INTO usuario_empresas (usuario_id, empresa_id, es_default)
+      SELECT u.id, (SELECT MIN(id) FROM empresas), 1
+      FROM usuarios u
+      WHERE NOT EXISTS (SELECT 1 FROM usuario_empresas ue WHERE ue.usuario_id = u.id)
+    `);
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* ignore rollback error */ }
     throw err;

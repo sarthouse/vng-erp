@@ -1,4 +1,5 @@
 import { hasActiveDatabase } from '../db.js';
+import { runWithEmpresa } from '../core/empresaContext.js';
 import * as authSvc from '../services/auth/authService.js';
 import { json, parseBody } from './http.js';
 import { getConfig, resolveRemitoCaiPayload, resolveVentaCaiPayload } from '../services/config/configService.js';
@@ -47,6 +48,7 @@ export async function handleApi(req, res, pathname) {
   if (!user) {
     return json(res, 401, { error: 'Sesión expirada o no autenticado' });
   }
+  return runWithEmpresa(user.empresa_id || 1, async () => {
   const deny = (perm) => {
     if (!authSvc.hasPermission(user, perm)) {
       json(res, 403, { error: `Permiso denegado (${perm})` });
@@ -57,7 +59,7 @@ export async function handleApi(req, res, pathname) {
   const hasAny = (perms) => perms.some(p => authSvc.hasPermission(user, p));
   const isWrite = req.method !== 'GET';
   if ((pathname.startsWith('/api/permisos') || pathname.startsWith('/api/grupos') || pathname.startsWith('/api/usuarios')) && deny('sistema.usuarios')) return;
-  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/config/puntos-venta') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/config/tipos-comprobante') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
+  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/config/puntos-venta') || pathname.startsWith('/api/config/empresas') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/config/tipos-comprobante') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
   if (pathname === '/api/afip/csr/download' && deny('sistema.config')) return;
   if (pathname.startsWith('/api/contactos')) {
     if (isWrite) {
@@ -207,7 +209,7 @@ export async function handleApi(req, res, pathname) {
 
   if (await handleAdminAuthRoutes(req, res, pathname)) return;
   if (await handleMetaRoutes(req, res, pathname, user)) return;
-  if (await handleConfigRoutes(req, res, pathname)) return;
+  if (await handleConfigRoutes(req, res, pathname, user)) return;
   if (await handleInventarioRoutes(req, res, pathname, user)) return;
   if (await handleProduccionRoutes(req, res, pathname, user)) return;
   if (await handleComprasRoutes(req, res, pathname, user)) return;
@@ -221,4 +223,5 @@ export async function handleApi(req, res, pathname) {
   if (await handleMeliRoutes(req, res, pathname, user)) return;
 
   return json(res, 404, { error: 'Endpoint no encontrado' });
+  });
 }

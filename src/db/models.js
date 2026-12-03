@@ -1,3 +1,83 @@
+const EMPRESA_BASE_FIELDS = {
+  razon_social: { type: 'TEXT', default: '' },
+  nombre_fantasia: { type: 'TEXT', default: '' },
+  cuit: { type: 'TEXT', default: '' },
+  condicion_iva: { type: 'TEXT', default: 'Responsable Inscripto' },
+  direccion: { type: 'TEXT', default: '' },
+  localidad: { type: 'TEXT', default: '' },
+  provincia: { type: 'TEXT', default: '' },
+  jurisdiccion_codigo: { type: 'TEXT', default: '' },
+  codigo_postal: { type: 'TEXT', default: '' },
+  pais: { type: 'TEXT', default: 'Argentina' },
+  telefono: { type: 'TEXT', default: '' },
+  email: { type: 'TEXT', default: '' },
+  iibb: { type: 'TEXT', default: '' },
+  inicio_actividades: { type: 'TEXT', default: '' },
+  alicuota_iva_defecto: { type: 'REAL', notNull: true, default: 21 },
+  alicuota_iva_compras_defecto: { type: 'REAL', notNull: true, default: 21 },
+  alicuota_iva_ventas_defecto: { type: 'REAL', notNull: true, default: 21 },
+  prefijo_compra: { type: 'TEXT', default: 'FC' },
+  prefijo_remito: { type: 'TEXT', default: 'REM' },
+  prefijo_pago: { type: 'TEXT', default: 'OP' },
+  prefijo_venta: { type: 'TEXT', default: 'FA' },
+  prefijo_cobro: { type: 'TEXT', default: 'RC' },
+  prox_num_compra: { type: 'INTEGER', notNull: true, default: 1 },
+  prox_num_remito: { type: 'INTEGER', notNull: true, default: 1 },
+  prox_num_pago: { type: 'INTEGER', notNull: true, default: 1 },
+  prox_num_venta: { type: 'INTEGER', notNull: true, default: 1 },
+  prox_num_cobro: { type: 'INTEGER', notNull: true, default: 1 },
+  logo_data: { type: 'TEXT', default: '' },
+  dias_entrega_defecto: { type: 'INTEGER', notNull: true, default: 7 },
+  print_formato: { type: 'TEXT', default: 'A4' },
+  print_copias: { type: 'TEXT', default: 'original' },
+  print_mostrar_logo: { type: 'INTEGER', notNull: true, default: 1 },
+  print_modo_economico: { type: 'INTEGER', notNull: true, default: 0 },
+  print_pie_comprobante: { type: 'TEXT', default: '' },
+  lct_ultimo_deposito_fecha: { type: 'TEXT', default: '' },
+  lct_ultimo_deposito_banco: { type: 'TEXT', default: '' },
+  lct_ultimo_deposito_periodo: { type: 'TEXT', default: '' },
+  afip_entorno: { type: 'TEXT', default: 'homologacion' },
+  afip_private_key: { type: 'TEXT', default: '' },
+  afip_csr: { type: 'TEXT', default: '' },
+  afip_crt: { type: 'TEXT', default: '' },
+  afip_ta_wsfe: { type: 'TEXT', default: '' },
+  afip_ta_padron: { type: 'TEXT', default: '' },
+  afip_ta_wscdc: { type: 'TEXT', default: '' },
+  cta_clientes_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_proveedores_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_ventas_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_compras_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_mano_obra_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_iva_credito_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_iva_debito_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_perc_sufridas_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_ret_depositar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_mercaderias_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_cmv_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_valores_depositar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_cheques_diferidos_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_iva_pagar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_dif_cambio_pos_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_dif_cambio_neg_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_resultado_ejercicio_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_bienes_uso_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_amort_acum_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_amort_gasto_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_gastos_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_sueldos_admin_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_sueldos_pagar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_cargas_pagar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  cta_sindicato_pagar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
+  nomina_base_min: { type: 'REAL', notNull: true, default: 100000 },
+  nomina_base_max: { type: 'REAL', notNull: true, default: 3200000 },
+  nomina_art_fija: { type: 'REAL', notNull: true, default: 1500 },
+  nomina_art_pct: { type: 'REAL', notNull: true, default: 2.5 },
+  nomina_scvo_monto: { type: 'REAL', notNull: true, default: 1200 },
+  nomina_ultimo_dep_periodo: { type: 'TEXT', default: '' },
+  nomina_ultimo_dep_fecha: { type: 'TEXT', default: '' },
+  nomina_ultimo_dep_banco: { type: 'TEXT', default: '' },
+};
+
 export const MODELS = {
   categorias: {
     table: 'categorias',
@@ -580,90 +660,38 @@ export const MODELS = {
     timestamps: false,
     fields: {
       id: { type: 'INTEGER', primaryKey: true, check: 'id = 1' },
-      razon_social: { type: 'TEXT', default: '' },
-      nombre_fantasia: { type: 'TEXT', default: '' },
-      cuit: { type: 'TEXT', default: '' },
-      condicion_iva: { type: 'TEXT', default: 'Responsable Inscripto' },
-      direccion: { type: 'TEXT', default: '' },
-      localidad: { type: 'TEXT', default: '' },
-      provincia: { type: 'TEXT', default: '' },
-      jurisdiccion_codigo: { type: 'TEXT', default: '' },
-      codigo_postal: { type: 'TEXT', default: '' },
-      pais: { type: 'TEXT', default: 'Argentina' },
-      telefono: { type: 'TEXT', default: '' },
-      email: { type: 'TEXT', default: '' },
-      iibb: { type: 'TEXT', default: '' },
-      inicio_actividades: { type: 'TEXT', default: '' },
-      alicuota_iva_defecto: { type: 'REAL', notNull: true, default: 21 },
-      alicuota_iva_compras_defecto: { type: 'REAL', notNull: true, default: 21 },
-      alicuota_iva_ventas_defecto: { type: 'REAL', notNull: true, default: 21 },
-      prefijo_compra: { type: 'TEXT', default: 'FC' },
-      prefijo_remito: { type: 'TEXT', default: 'REM' },
-      prefijo_pago: { type: 'TEXT', default: 'OP' },
-      prefijo_venta: { type: 'TEXT', default: 'FA' },
-      prefijo_cobro: { type: 'TEXT', default: 'RC' },
-      prox_num_compra: { type: 'INTEGER', notNull: true, default: 1 },
-      prox_num_remito: { type: 'INTEGER', notNull: true, default: 1 },
-      prox_num_pago: { type: 'INTEGER', notNull: true, default: 1 },
-      prox_num_venta: { type: 'INTEGER', notNull: true, default: 1 },
-      prox_num_cobro: { type: 'INTEGER', notNull: true, default: 1 },
-      logo_data: { type: 'TEXT', default: '' },
-      dias_entrega_defecto: { type: 'INTEGER', notNull: true, default: 7 },
-      print_formato: { type: 'TEXT', default: 'A4' },
-      print_copias: { type: 'TEXT', default: 'original' },
-      print_mostrar_logo: { type: 'INTEGER', notNull: true, default: 1 },
-      print_modo_economico: { type: 'INTEGER', notNull: true, default: 0 },
-      print_pie_comprobante: { type: 'TEXT', default: '' },
-      lct_ultimo_deposito_fecha: { type: 'TEXT', default: '' },
-      lct_ultimo_deposito_banco: { type: 'TEXT', default: '' },
-      lct_ultimo_deposito_periodo: { type: 'TEXT', default: '' },
-      afip_entorno: { type: 'TEXT', default: 'homologacion' },
-      afip_private_key: { type: 'TEXT', default: '' },
-      afip_csr: { type: 'TEXT', default: '' },
-      afip_crt: { type: 'TEXT', default: '' },
-      afip_ta_wsfe: { type: 'TEXT', default: '' },
-      afip_ta_padron: { type: 'TEXT', default: '' },
-      afip_ta_wscdc: { type: 'TEXT', default: '' },
-      cta_clientes_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_proveedores_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_ventas_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_compras_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_mano_obra_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_iva_credito_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_iva_debito_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_perc_sufridas_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_ret_depositar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_mercaderias_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_cmv_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_valores_depositar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_cheques_diferidos_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_iva_pagar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_dif_cambio_pos_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_dif_cambio_neg_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_resultado_ejercicio_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_bienes_uso_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_amort_acum_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_amort_gasto_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_gastos_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_sueldos_admin_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_sueldos_pagar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_cargas_pagar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      cta_sindicato_pagar_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
-      nomina_base_min: { type: 'REAL', notNull: true, default: 100000 },
-      nomina_base_max: { type: 'REAL', notNull: true, default: 3200000 },
-      nomina_art_fija: { type: 'REAL', notNull: true, default: 1500 },
-      nomina_art_pct: { type: 'REAL', notNull: true, default: 2.5 },
-      nomina_scvo_monto: { type: 'REAL', notNull: true, default: 1200 },
-      nomina_ultimo_dep_periodo: { type: 'TEXT', default: '' },
-      nomina_ultimo_dep_fecha: { type: 'TEXT', default: '' },
-      nomina_ultimo_dep_banco: { type: 'TEXT', default: '' },
+      ...EMPRESA_BASE_FIELDS,
     },
+  },
+
+  empresas: {
+    table: 'empresas',
+    defaultOrder: 'id ASC',
+    fields: {
+      ...EMPRESA_BASE_FIELDS,
+      activa: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+    },
+  },
+
+  usuario_empresas: {
+    table: 'usuario_empresas',
+    fields: {
+      usuario_id: { type: 'INTEGER', notNull: true, references: 'usuarios(id)', onDelete: 'CASCADE' },
+      empresa_id: { type: 'INTEGER', notNull: true, references: 'empresas(id)', onDelete: 'CASCADE' },
+      grupo_id: { type: 'INTEGER', references: 'grupos(id)', onDelete: 'SET NULL' },
+      es_default: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+    },
+    constraints: ['UNIQUE(usuario_id, empresa_id)'],
+    indexes: [
+      { name: 'idx_usuario_empresas_usr', columns: ['usuario_id'] },
+      { name: 'idx_usuario_empresas_emp', columns: ['empresa_id'] },
+    ],
   },
 
   cuentas: {
     table: 'cuentas',
     fields: {
-      nombre: { type: 'TEXT', unique: true, notNull: true },
+      nombre: { type: 'TEXT', notNull: true },
       tipo: { type: 'TEXT', notNull: true, default: 'efectivo' },
       moneda: { type: 'TEXT', notNull: true, default: 'ARS' },
       cuenta_contable_id: { type: 'INTEGER', references: 'plan_cuentas(id)', onDelete: 'SET NULL' },
@@ -671,13 +699,14 @@ export const MODELS = {
       saldo_actual: { type: 'REAL', notNull: true, default: 0 },
       activa: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
     },
+    constraints: ['UNIQUE(empresa_id, nombre)'],
   },
 
   diarios: {
     table: 'diarios',
     defaultOrder: 'codigo ASC',
     fields: {
-      codigo: { type: 'TEXT', unique: true, notNull: true, required: true },
+      codigo: { type: 'TEXT', notNull: true, required: true },
       nombre: { type: 'TEXT', notNull: true, required: true },
       tipo: { type: 'TEXT', notNull: true, enum: ['ventas', 'compras', 'caja', 'banco', 'general'] },
       caracter: { type: 'TEXT', notNull: true, default: 'ambos', enum: ['fiscal', 'interno', 'ambos'] },
@@ -688,6 +717,7 @@ export const MODELS = {
       cuenta_tesoreria_id: { type: 'INTEGER', references: 'cuentas(id)', onDelete: 'SET NULL' },
       activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
     },
+    constraints: ['UNIQUE(empresa_id, codigo)'],
   },
 
   compras: {
@@ -1094,7 +1124,7 @@ export const MODELS = {
   puntos_venta: {
     table: 'puntos_venta',
     fields: {
-      numero: { type: 'INTEGER', unique: true, notNull: true },
+      numero: { type: 'INTEGER', notNull: true },
       nombre: { type: 'TEXT', notNull: true, default: '' },
       es_default: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
       es_electronica: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
@@ -1103,6 +1133,7 @@ export const MODELS = {
       ubicacion_id: { type: 'INTEGER', references: 'ubicaciones(id)', onDelete: 'SET NULL' },
       activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
     },
+    constraints: ['UNIQUE(empresa_id, numero)'],
   },
 
   punto_venta_cais: {
@@ -1146,7 +1177,7 @@ export const MODELS = {
     defaultOrder: 'dominio ASC, nombre ASC',
     updatedAt: true,
     fields: {
-      codigo: { type: 'TEXT', unique: true, notNull: true, required: true, label: 'Código' },
+      codigo: { type: 'TEXT', notNull: true, required: true, label: 'Código' },
       nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
       dominio: { type: 'TEXT', notNull: true, default: 'general', enum: ['general', 'compras', 'ventas', 'inventario', 'produccion', 'tesoreria', 'contabilidad', 'rrhh'] },
       prefijo: { type: 'TEXT', default: '' },
@@ -1154,9 +1185,11 @@ export const MODELS = {
       padding: { type: 'INTEGER', notNull: true, default: 8, min: 1 },
       siguiente_numero: { type: 'INTEGER', notNull: true, default: 1, min: 1 },
       usa_punto_venta: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+      punto_venta_id: { type: 'INTEGER', references: 'puntos_venta(id)', onDelete: 'CASCADE' },
       tipo_comprobante_code: { type: 'TEXT', default: '' },
       activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
     },
+    constraints: ['UNIQUE(empresa_id, codigo, punto_venta_id)'],
     indexes: [{ name: 'idx_secuencias_dominio', columns: ['dominio'] }],
   },
 
@@ -1211,6 +1244,7 @@ export const MODELS = {
     fields: {
       token: { type: 'TEXT', primaryKey: true },
       usuario_id: { type: 'INTEGER', notNull: true, references: 'usuarios(id)', onDelete: 'CASCADE' },
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'CASCADE' },
       expires_at: { type: 'TEXT', notNull: true },
     },
     indexes: [{ name: 'idx_sesiones_usuario', columns: ['usuario_id'] }],
@@ -2049,6 +2083,38 @@ export const MODELS = {
     ],
   },
 };
+
+const SCOPED_BY_EMPRESA_MODELS = [
+  'puntos_venta', 'punto_venta_cais', 'secuencias', 'diarios', 'ventas', 'compras',
+  'ordenes_compra', 'pagos', 'cobros', 'cheques', 'imputaciones', 'asientos',
+  'cierres_ejercicio', 'cuentas', 'extracto_movimientos', 'flujo_proyecciones',
+  'empleados', 'liquidaciones_sueldos', 'activos_fijos', 'operaciones_stock',
+  'movimientos_stock', 'stock_quants', 'pedidos', 'ordenes_produccion',
+  'presupuestos', 'woo_config', 'meli_config', 'afip_xml_logs',
+];
+
+for (const key of SCOPED_BY_EMPRESA_MODELS) {
+  const m = MODELS[key];
+  if (!m) continue;
+  m.scopedByEmpresa = true;
+  if (!m.fields.empresa_id) {
+    m.fields.empresa_id = { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' };
+  }
+}
+
+const SHARED_BY_EMPRESA_MODELS = [
+  'contactos', 'producto_plantillas', 'productos', 'categorias', 'plan_cuentas',
+  'listas_precios', 'terminos_pago', 'metodos_pago', 'impuestos_config', 'ubicaciones',
+];
+
+for (const key of SHARED_BY_EMPRESA_MODELS) {
+  const m = MODELS[key];
+  if (!m) continue;
+  m.sharedByEmpresa = true;
+  if (!m.fields.empresa_id) {
+    m.fields.empresa_id = { type: 'INTEGER', references: 'empresas(id)', onDelete: 'SET NULL' };
+  }
+}
 
 export const VIEWS = [
   {

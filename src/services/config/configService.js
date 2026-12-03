@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { getActiveEmpresaId } from '../../core/empresaContext.js';
 import { MODELS } from '../../db/models.js';
 
 export const secuenciaRepo = new BaseRepository({ model: MODELS.secuencias });
@@ -6,56 +7,46 @@ export const tipoComprobanteRepo = new BaseRepository({ model: MODELS.tipos_comp
 export const puntoVentaCaiRepo = new BaseRepository({ model: MODELS.punto_venta_cais });
 export const etapaConfigRepo = new BaseRepository({ model: MODELS.etapas_config });
 export const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
+export const empresasRepo = new BaseRepository({ model: MODELS.empresas });
+export const usuarioEmpresaRepo = new BaseRepository({ model: MODELS.usuario_empresas });
+const diarioRepo = new BaseRepository({ model: MODELS.diarios });
 
-const categoriaRepo = new BaseRepository({
-  table: 'categorias',
-  columns: ['nombre', 'padre_id', 'descripcion'],
-});
-const unidadRepo = new BaseRepository({
-  table: 'unidades_medida',
-  columns: ['nombre', 'grupo', 'factor'],
-});
-const varianteRepo = new BaseRepository({
-  table: 'variantes',
-  columns: ['atributo', 'valor'],
-});
-const impuestoConfigRepo = new BaseRepository({
-  table: 'impuestos_config',
-  columns: [
-    'nombre', 'codigo', 'tipo', 'aplica_a', 'alicuota_defecto', 'base_calculo',
-    'jurisdiccion_codigo', 'codigo_regimen', 'minimo_no_imponible', 'cuenta_contable_id', 'activo',
-  ],
-});
+const categoriaRepo = new BaseRepository({ model: MODELS.categorias });
+const unidadRepo = new BaseRepository({ model: MODELS.unidades_medida });
+const varianteRepo = new BaseRepository({ model: MODELS.variantes });
+const impuestoConfigRepo = new BaseRepository({ model: MODELS.impuestos_config });
 const jurisdiccionRepo = new BaseRepository({ table: 'jurisdicciones' });
 const recetaLineaRepo = new BaseRepository({ table: 'receta_lineas', columns: ['udm_receta'] });
-const puntoVentaRepo = new BaseRepository({
-  table: 'puntos_venta',
-  columns: ['numero', 'nombre', 'es_default', 'es_electronica', 'cai', 'cai_vto', 'activo'],
-});
+const puntoVentaRepo = new BaseRepository({ model: MODELS.puntos_venta });
 
-export function getEmpresaConfig() {
-  const row = empresaRepo.findById(1);
+function sanitizeEmpresaRow(row) {
+  if (!row) return null;
+  const { afip_private_key, afip_ta_wsfe, afip_ta_padron, afip_ta_wscdc, ...safe } = row;
+  return { ...safe, afip_has_key: Boolean(afip_private_key) };
+}
+
+export function getEmpresaConfig(empresaId = null) {
+  const empId = Number(empresaId || getActiveEmpresaId() || 1);
+  const row = empresasRepo.findById(empId) || (empId === 1 ? empresaRepo.findById(1) : null);
   if (!row) {
     return {
-      id: 1,
+      id: empId,
       alicuota_iva_defecto: 21,
       alicuota_iva_compras_defecto: 21,
       alicuota_iva_ventas_defecto: 21,
       dias_entrega_defecto: 7,
     };
   }
-  const { afip_private_key, afip_ta_wsfe, afip_ta_padron, afip_ta_wscdc, ...safe } = row;
-  return { ...safe, afip_has_key: Boolean(afip_private_key) };
+  return sanitizeEmpresaRow(row);
 }
 
-export function updateEmpresaConfig(b) {
-  const cur = getEmpresaConfig();
+function buildEmpresaPayload(b, cur = {}) {
   const proxInt = (val, fallback) => Math.max(1, parseInt(val ?? fallback ?? 1, 10) || 1);
   const ivaCompras = b.alicuota_iva_compras_defecto !== undefined ? Number(b.alicuota_iva_compras_defecto) : (cur.alicuota_iva_compras_defecto ?? cur.alicuota_iva_defecto ?? 21);
   const ivaVentas = b.alicuota_iva_ventas_defecto !== undefined ? Number(b.alicuota_iva_ventas_defecto) : (cur.alicuota_iva_ventas_defecto ?? cur.alicuota_iva_defecto ?? 21);
   const ivaGeneral = b.alicuota_iva_defecto !== undefined ? Number(b.alicuota_iva_defecto) : ivaVentas;
   const ctaField = (k) => (b[k] !== undefined ? (b[k] ? Number(b[k]) : null) : (cur[k] ?? null));
-  empresaRepo.update(1, {
+  return {
     razon_social: b.razon_social ?? cur.razon_social ?? '',
     nombre_fantasia: b.nombre_fantasia ?? cur.nombre_fantasia ?? '',
     cuit: b.cuit ?? cur.cuit ?? '',
@@ -117,8 +108,96 @@ export function updateEmpresaConfig(b) {
     cta_sueldos_pagar_id: ctaField('cta_sueldos_pagar_id'),
     cta_cargas_pagar_id: ctaField('cta_cargas_pagar_id'),
     cta_sindicato_pagar_id: ctaField('cta_sindicato_pagar_id'),
+  };
+}
+
+export function updateEmpresaConfig(b, empresaId = null) {
+  const empId = Number(empresaId || getActiveEmpresaId() || 1);
+  const cur = getEmpresaConfig(empId);
+  const payload = buildEmpresaPayload(b, cur);
+  if (empresasRepo.findById(empId)) {
+    empresasRepo.update(empId, payload);
+  }
+  if (empId === 1 && empresaRepo.findById(1)) {
+    empresaRepo.update(1, payload);
+  }
+  return getEmpresaConfig(empId);
+}
+
+export function listEmpresas() {
+  return empresasRepo.findAll({ orderBy: 'id ASC' }).map(sanitizeEmpresaRow);
+}
+
+export function createEmpresa(b = {}, user = null) {
+  const razonSocial = String(b.razon_social || b.nombre_fantasia || '').trim();
+  if (!razonSocial) throw new Error('La razón social o nombre de fantasía es obligatorio.');
+  const baseCur = getEmpresaConfig(1);
+  const payload = buildEmpresaPayload({ ...b, razon_social: razonSocial }, baseCur);
+  payload.activa = b.activa !== undefined ? (b.activa ? 1 : 0) : 1;
+
+  return empresasRepo.transaction(() => {
+    const empId = empresasRepo.create(payload);
+    if (user?.id) {
+      usuarioEmpresaRepo.create({
+        usuario_id: Number(user.id),
+        empresa_id: empId,
+        es_default: 0,
+      });
+    }
+    const pvId = puntoVentaRepo.withEmpresa(empId).create({
+      empresa_id: empId,
+      numero: 1,
+      nombre: 'Casa Central',
+      es_default: 1,
+      es_electronica: 1,
+      activo: 1,
+    });
+    const scopedDiario = diarioRepo.withEmpresa(empId);
+    const defaultDiarios = [
+      { codigo: 'VEN', nombre: 'Ventas Fiscales', tipo: 'ventas', caracter: 'fiscal', es_fiscal: 1, punto_venta_id: pvId, activo: 1 },
+      { codigo: 'COM', nombre: 'Compras Fiscales', tipo: 'compras', caracter: 'fiscal', es_fiscal: 1, activo: 1 },
+      { codigo: 'TES', nombre: 'Tesorería General', tipo: 'banco', caracter: 'interno', es_fiscal: 0, activo: 1 },
+      { codigo: 'CAJ', nombre: 'Caja Efectivo', tipo: 'caja', caracter: 'interno', es_fiscal: 0, activo: 1 },
+    ];
+    for (const d of defaultDiarios) {
+      scopedDiario.create({ ...d, empresa_id: empId });
+    }
+    const baseSeqs = secuenciaRepo.withEmpresa(1).findAll();
+    const seenCodes = new Set();
+    const scopedSeq = secuenciaRepo.withEmpresa(empId);
+    for (const s of baseSeqs) {
+      if (s.punto_venta_id || seenCodes.has(s.codigo)) continue;
+      seenCodes.add(s.codigo);
+      scopedSeq.create({
+        empresa_id: empId,
+        codigo: s.codigo,
+        nombre: s.nombre,
+        dominio: s.dominio,
+        prefijo: s.prefijo,
+        sufijo: s.sufijo,
+        padding: s.padding,
+        siguiente_numero: 1,
+        usa_punto_venta: s.usa_punto_venta,
+        punto_venta_id: null,
+        tipo_comprobante_code: s.tipo_comprobante_code || '',
+        activo: s.activo,
+      });
+    }
+    return empId;
   });
-  return getEmpresaConfig();
+}
+
+export function updateEmpresa(id, b = {}) {
+  const empId = Number(id);
+  const existing = empresasRepo.findById(empId);
+  if (!existing) return null;
+  const payload = buildEmpresaPayload(b, existing);
+  if (b.activa !== undefined) payload.activa = b.activa ? 1 : 0;
+  empresasRepo.update(empId, payload);
+  if (empId === 1 && empresaRepo.findById(1)) {
+    empresaRepo.update(1, payload);
+  }
+  return getEmpresaConfig(empId);
 }
 
 export function getConfig() {
@@ -547,16 +626,50 @@ export function updateTipoComprobante(id, b = {}) {
   });
 }
 
-export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false, code = null } = {}) {
+export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false, code = null, puntoVentaId = null, empresaId = null } = {}) {
+  const empId = Number(empresaId ?? getActiveEmpresaId() ?? 1);
+  const scopedSeqRepo = secuenciaRepo.withEmpresa(empId);
+  const scopedPvRepo = puntoVentaRepo.withEmpresa(empId);
   const rawCode = code || (String(tipo || '').startsWith('cbte:') ? String(tipo).slice(5) : null);
   const tc = rawCode
     ? tipoComprobanteRepo.query().where('code', String(rawCode).trim().toUpperCase()).get()
     : (tipo ? tipoComprobanteRepo.query().where('code', String(tipo).trim().toUpperCase()).get() : null);
   const effectiveCode = tc ? tc.code : (rawCode ? String(rawCode).trim().toUpperCase() : null);
-  const seq = effectiveCode
-    ? (tc ? ensureSecuenciaForTipoComprobante(tc) : secuenciaRepo.query().where('codigo', `cbte:${effectiveCode}`).where('activo', 1).get())
-    : secuenciaRepo.query().where('codigo', tipo).where('activo', 1).get();
-  const emp = getEmpresaConfig();
+  const seqCodigo = effectiveCode ? `cbte:${effectiveCode}` : tipo;
+
+  let pv = null;
+  if (puntoVentaId) pv = scopedPvRepo.findById(Number(puntoVentaId));
+  else if (puntoVentaNum) pv = scopedPvRepo.query().where('numero', parseInt(puntoVentaNum, 10)).first();
+  if (!pv) {
+    pv = scopedPvRepo.query().where('activo', 1).orderBy('es_default', 'DESC').orderBy('numero', 'ASC').first();
+  }
+
+  let seq = pv?.id
+    ? scopedSeqRepo.query().where('codigo', seqCodigo).where('punto_venta_id', pv.id).where('activo', 1).first()
+    : null;
+  if (!seq) {
+    seq = scopedSeqRepo.query().where('codigo', seqCodigo).whereNull('punto_venta_id').where('activo', 1).first()
+      || (effectiveCode && tc ? ensureSecuenciaForTipoComprobante(tc) : null);
+    if (seq && seq.usa_punto_venta && pv?.id && !seq.punto_venta_id) {
+      const clonedId = scopedSeqRepo.create({
+        empresa_id: empId,
+        codigo: seq.codigo,
+        nombre: `${seq.nombre} (PV ${String(pv.numero).padStart(4, '0')})`,
+        dominio: seq.dominio,
+        prefijo: seq.prefijo,
+        sufijo: seq.sufijo,
+        padding: seq.padding,
+        siguiente_numero: Number(pv.es_default) === 1 ? Number(seq.siguiente_numero || 1) : 1,
+        usa_punto_venta: 1,
+        punto_venta_id: pv.id,
+        tipo_comprobante_code: seq.tipo_comprobante_code || '',
+        activo: 1,
+      });
+      seq = scopedSeqRepo.findById(clonedId);
+    }
+  }
+
+  const emp = getEmpresaConfig(empId);
   const tableMap = {
     compra: 'compras',
     nc_compra: 'compras',
@@ -590,11 +703,7 @@ export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false, c
   const usaPv = seq ? Boolean(seq.usa_punto_venta) : true;
   const minNext = Math.max(1, Number(seq?.siguiente_numero ?? emp[`prox_num_${tipo}`] ?? 1));
 
-  let pvNum = parseInt(puntoVentaNum, 10);
-  if (usaPv && !pvNum) {
-    const def = puntoVentaRepo.query().select('numero').where('activo', 1).orderBy('es_default', 'DESC').orderBy('numero', 'ASC').limit(1).get();
-    pvNum = def?.numero || 1;
-  }
+  const pvNum = usaPv ? (pv?.numero || parseInt(puntoVentaNum, 10) || 1) : null;
 
   let max = 0;
   const targetTable = effectiveCode
@@ -603,7 +712,11 @@ export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false, c
   if (targetTable) {
     const col = tipo === 'orden' ? 'codigo' : tipo === 'legajo' ? 'legajo' : 'numero';
     const pvPad = usaPv ? String(pvNum).padStart(4, '0') : '';
-    const targetRepo = new BaseRepository({ table: targetTable });
+    const targetRepo = new BaseRepository({
+      model: MODELS[targetTable] || null,
+      table: targetTable,
+      empresaId: empId,
+    });
     const qb = targetRepo.query().select(`${col} as num`);
     if (usaPv) qb.where(col, 'LIKE', `%${pvPad}-%`);
     const rows = qb.all();
@@ -623,19 +736,39 @@ export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false, c
 
   const nextNumber = Math.max(max + 1, minNext);
   if (advance && seq) {
-    secuenciaRepo.update(seq.id, { siguiente_numero: nextNumber + 1 });
+    scopedSeqRepo.update(seq.id, { siguiente_numero: nextNumber + 1 });
   }
   const compPad = String(nextNumber).padStart(padding, '0');
   const pvPart = usaPv ? ` ${String(pvNum).padStart(4, '0')}-` : '';
   return {
     numero: `${prefijo.trim()}${pvPart}${compPad}${sufijo}`,
-    punto_venta: usaPv ? pvNum : null,
+    punto_venta: pvNum,
+    punto_venta_id: pv?.id || null,
+    empresa_id: empId,
     prefijo,
     sufijo,
     padding,
     dominio: seq?.dominio || 'general',
     siguiente: nextNumber,
   };
+}
+
+export function obtenerSiguienteNumero({ empresaId = null, tipoComprobanteCode = null, tipo = 'venta', puntoVentaId = null, puntoVentaNumero = null } = {}) {
+  return getNextNumeroDocumento(tipo, puntoVentaNumero, {
+    advance: false,
+    code: tipoComprobanteCode,
+    puntoVentaId,
+    empresaId,
+  });
+}
+
+export function reservarNumero({ empresaId = null, tipoComprobanteCode = null, tipo = 'venta', puntoVentaId = null, puntoVentaNumero = null } = {}) {
+  return getNextNumeroDocumento(tipo, puntoVentaNumero, {
+    advance: true,
+    code: tipoComprobanteCode,
+    puntoVentaId,
+    empresaId,
+  });
 }
 
 export function resolveNumeroDocumento(tipo, rawNumero, puntoVentaNum = null, { advance = true, code = null } = {}) {

@@ -6,7 +6,27 @@ import * as afipSvc from '../services/afip/afipService.js';
 import { saveUploadedImage } from '../services/config/uploadService.js';
 import { json, parseBody, parseBinaryBody } from './http.js';
 
-export async function handleConfigRoutes(req, res, pathname) {
+export async function handleConfigRoutes(req, res, pathname, user = null) {
+  if (pathname === '/api/config/empresas' && req.method === 'GET') {
+    json(res, 200, configSvc.listEmpresas());
+    return true;
+  }
+  if (pathname === '/api/config/empresas' && req.method === 'POST') {
+    try {
+      const id = configSvc.createEmpresa(await parseBody(req), user);
+      json(res, 201, { id, empresa: configSvc.getEmpresaConfig(id) });
+    } catch (e) { json(res, 400, { error: e.message }); }
+    return true;
+  }
+  const empMatch = pathname.match(/^\/api\/config\/empresas\/(\d+)$/);
+  if (empMatch && req.method === 'PUT') {
+    try {
+      const updated = configSvc.updateEmpresa(Number(empMatch[1]), await parseBody(req));
+      if (!updated) json(res, 404, { error: 'Empresa no encontrada' });
+      else json(res, 200, updated);
+    } catch (e) { json(res, 400, { error: e.message }); }
+    return true;
+  }
   if (pathname === '/api/config' && req.method === 'GET') {
     json(res, 200, configSvc.getConfig());
     return true;

@@ -18,12 +18,13 @@ function renderCaiEstadoBadge(row) {
 
 export async function renderAfipConfigView() {
   const root = document.getElementById('app-view');
-  const [puntosVenta, afip, ubicaciones, cais, tiposComprobante] = await Promise.all([
+  const [puntosVenta, afip, ubicaciones, cais, tiposComprobante, empresa] = await Promise.all([
     api('/api/puntos-venta').catch(() => []),
     api('/api/afip/estado').catch(() => ({})),
     api('/api/ubicaciones').catch(() => []),
     api('/api/config/puntos-venta/cais').catch(() => []),
     api('/api/config/tipos-comprobante?activo=1').catch(() => []),
+    api('/api/empresa').catch(() => ({})),
   ]);
 
   const ubicacionesActivas = (ubicaciones || []).filter(u => Number(u.activa ?? u.activo ?? 1) === 1);
@@ -48,11 +49,14 @@ export async function renderAfipConfigView() {
   };
   let pendingCrtPem = '';
 
+  const empLabel = empresa?.nombre_fantasia || empresa?.razon_social || 'Empresa activa';
+  const empCuit = empresa?.cuit ? ` (CUIT ${empresa.cuit})` : '';
+
   const draw = () => {
     mountViewSchema(root, {
       entity: 'afip_config',
       title: 'Facturación Electrónica (ARCA)',
-      subtitle: 'Puntos de venta con depósito de despacho por defecto, generación de CSR y certificados X.509 para WSFEv1.',
+      subtitle: `${empLabel}${empCuit} · Puntos de venta, autorizaciones CAI, CSR y certificados X.509 para WSFEv1.`,
       badge: {
         text: afip?.tiene_crt ? 'Certificado Activo' : 'Sin Certificado',
         className: afip?.tiene_crt ? 'badge-ok' : 'badge-warn',

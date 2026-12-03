@@ -11,11 +11,12 @@ function safeIdent(id) {
 }
 
 export class QueryBuilder {
-  constructor(db, table = null, alias = null, model = null) {
+  constructor(db, table = null, alias = null, model = null, empresaId = null) {
     this.db = db;
     this._table = table ? safeIdent(table) : null;
     this._alias = alias ? safeIdent(alias) : null;
     this._model = model || null;
+    this._empresaId = empresaId !== null && empresaId !== undefined ? Number(empresaId) : null;
     const schemaCols = model?.fields || model?.columns;
     this._allowedCols = schemaCols
       ? new Set([...SYSTEM_COLS, ...Object.keys(schemaCols)])
@@ -191,19 +192,34 @@ export class QueryBuilder {
     return this;
   }
 
+  _buildEmpresaScope({ includeShared = true } = {}) {
+    if (!this._empresaId || !this._model) return null;
+    const col = this._joins.length ? `${this._alias || this._table}.empresa_id` : 'empresa_id';
+    if (this._model.scopedByEmpresa) {
+      return { clause: `${col} = ?`, params: [this._empresaId] };
+    }
+    if (includeShared && this._model.sharedByEmpresa) {
+      return { clause: `(${col} IS NULL OR ${col} = ?)`, params: [this._empresaId] };
+    }
+    return null;
+  }
+
   toSelectSql() {
     if (!this._table) throw new Error('QueryBuilder requiere tabla (.from)');
     const fromClause = this._alias ? `${this._table} ${this._alias}` : this._table;
+    const scope = this._buildEmpresaScope({ includeShared: true });
+    const wheres = scope ? [...this._wheres, scope.clause] : this._wheres;
+    const params = scope ? [...this._params, ...scope.params] : [...this._params];
     const parts = [
       `SELECT ${this._selects.join(', ')}`,
       `FROM ${fromClause}`,
     ];
     if (this._joins.length) parts.push(this._joins.join(' '));
-    if (this._wheres.length) parts.push(`WHERE ${this._wheres.join(' AND ')}`);
+    if (wheres.length) parts.push(`WHERE ${wheres.join(' AND ')}`);
     if (this._groups.length) parts.push(`GROUP BY ${this._groups.join(', ')}`);
     if (this._orders.length) parts.push(`ORDER BY ${this._orders.join(', ')}`);
     if (this._limit !== null) parts.push(`LIMIT ${this._limit}`);
-    return { sql: parts.join(' '), params: [...this._params] };
+    return { sql: parts.join(' '), params };
   }
 
   _hydrate(row) {
@@ -288,15 +304,21 @@ export class QueryBuilder {
     const keys = Object.keys(data || {}).map(safeIdent);
     if (!keys.length) return 0;
     const setSql = keys.map(k => `${k} = ?`).join(', ');
-    const whereSql = this._wheres.length ? ` WHERE ${this._wheres.join(' AND ')}` : '';
+    const scope = this._buildEmpresaScope({ includeShared: false });
+    const wheres = scope ? [...this._wheres, scope.clause] : this._wheres;
+    const params = scope ? [...this._params, ...scope.params] : this._params;
+    const whereSql = wheres.length ? ` WHERE ${wheres.join(' AND ')}` : '';
     const sql = `UPDATE ${this._table} SET ${setSql}${whereSql}`;
-    const info = this.db.prepare(sql).run(...keys.map(k => data[k]), ...this._params);
+    const info = this.db.prepare(sql).run(...keys.map(k => data[k]), ...params);
     return info.changes;
   }
 
   delete() {
-    const whereSql = this._wheres.length ? ` WHERE ${this._wheres.join(' AND ')}` : '';
-    const info = this.db.prepare(`DELETE FROM ${this._table}${whereSql}`).run(...this._params);
+    const scope = this._buildEmpresaScope({ includeShared: false });
+    const wheres = scope ? [...this._wheres, scope.clause] : this._wheres;
+    const params = scope ? [...this._params, ...scope.params] : this._params;
+    const whereSql = wheres.length ? ` WHERE ${wheres.join(' AND ')}` : '';
+    const info = this.db.prepare(`DELETE FROM ${this._table}${whereSql}`).run(...params);
     return info.changes;
   }
 }

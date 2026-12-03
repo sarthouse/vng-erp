@@ -2,6 +2,7 @@ import { db as defaultDb } from '../db.js';
 import { getWritableColumns, validateAgainstModel } from './schemaBuilder.js';
 import { QueryBuilder } from './QueryBuilder.js';
 import { parseCustomFields, validateAndMergeCustomFieldsForDb } from './customFields.js';
+import { getActiveEmpresaId } from './empresaContext.js';
 
 /**
  * BaseRepository: Clase base OOP para operaciones CRUD estandarizadas sobre SQLite.
@@ -16,6 +17,7 @@ export class BaseRepository {
     columns = null,
     audit = false,
     db = defaultDb,
+    empresaId = null,
   }) {
     this.model = model;
     this.table = model?.table || table;
@@ -24,10 +26,28 @@ export class BaseRepository {
     this.columns = columns || (model ? getWritableColumns(model) : null);
     this.audit = model ? Boolean(model.audit) : audit;
     this.db = db;
+    this.empresaId = empresaId !== null && empresaId !== undefined ? Number(empresaId) : null;
+  }
+
+  _resolveEmpresaId() {
+    return this.empresaId ?? getActiveEmpresaId();
+  }
+
+  withEmpresa(empresaId) {
+    return new BaseRepository({
+      model: this.model,
+      table: this.table,
+      primaryKey: this.primaryKey,
+      defaultOrder: this.defaultOrder,
+      columns: this.columns,
+      audit: this.audit,
+      db: this.db,
+      empresaId,
+    });
   }
 
   query(alias = null) {
-    return new QueryBuilder(this.db, this.table, alias, this.model);
+    return new QueryBuilder(this.db, this.table, alias, this.model, this._resolveEmpresaId());
   }
 
   findWhere(filters = {}, { orderBy = null, limit = null } = {}) {
@@ -56,16 +76,34 @@ export class BaseRepository {
 
   findAll({ where = '1=1', params = [], orderBy = this.defaultOrder, limit = null } = {}) {
     const limitSql = limit ? ` LIMIT ${Number(limit)}` : '';
+    const empId = this._resolveEmpresaId();
+    let finalWhere = where;
+    const finalParams = [...params];
+    if (empId && this.model?.scopedByEmpresa) {
+      finalWhere = `(${where}) AND empresa_id = ?`;
+      finalParams.push(empId);
+    } else if (empId && this.model?.sharedByEmpresa) {
+      finalWhere = `(${where}) AND (empresa_id IS NULL OR empresa_id = ?)`;
+      finalParams.push(empId);
+    }
     const rows = this.db
-      .prepare(`SELECT * FROM ${this.table} WHERE ${where} ORDER BY ${orderBy}${limitSql}`)
-      .all(...params);
+      .prepare(`SELECT * FROM ${this.table} WHERE ${finalWhere} ORDER BY ${orderBy}${limitSql}`)
+      .all(...finalParams);
     return this.model?.fields?.custom_fields_json ? rows.map(r => this._hydrateRow(r)) : rows;
   }
 
   findById(id) {
-    const row = this.db
-      .prepare(`SELECT * FROM ${this.table} WHERE ${this.primaryKey} = ?`)
-      .get(Number(id)) ?? null;
+    const empId = this._resolveEmpresaId();
+    let sql = `SELECT * FROM ${this.table} WHERE ${this.primaryKey} = ?`;
+    const params = [Number(id)];
+    if (empId && this.model?.scopedByEmpresa) {
+      sql += ' AND empresa_id = ?';
+      params.push(empId);
+    } else if (empId && this.model?.sharedByEmpresa) {
+      sql += ' AND (empresa_id IS NULL OR empresa_id = ?)';
+      params.push(empId);
+    }
+    const row = this.db.prepare(sql).get(...params) ?? null;
     return this._hydrateRow(row);
   }
 
@@ -169,6 +207,9 @@ export class BaseRepository {
 
   create(data, actor = null) {
     const payload = this._filterPayload(data);
+    if (this.model?.scopedByEmpresa && payload.empresa_id === undefined) {
+      payload.empresa_id = this._resolveEmpresaId() ?? 1;
+    }
     if (this.model?.fields?.custom_fields_json) {
       const cfInput = data?.custom_fields !== undefined ? data.custom_fields : payload.custom_fields_json;
       payload.custom_fields_json = validateAndMergeCustomFieldsForDb(
@@ -225,9 +266,14 @@ export class BaseRepository {
   }
 
   delete(id) {
-    const info = this.db
-      .prepare(`DELETE FROM ${this.table} WHERE ${this.primaryKey} = ?`)
-      .run(Number(id));
+    const empId = this._resolveEmpresaId();
+    let sql = `DELETE FROM ${this.table} WHERE ${this.primaryKey} = ?`;
+    const params = [Number(id)];
+    if (empId && this.model?.scopedByEmpresa) {
+      sql += ' AND empresa_id = ?';
+      params.push(empId);
+    }
+    const info = this.db.prepare(sql).run(...params);
     return info.changes > 0;
   }
 

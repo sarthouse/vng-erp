@@ -43,6 +43,15 @@ export async function handlePublicAuthRoutes(req, res, pathname) {
     else json(res, 200, { user });
     return true;
   }
+  if (pathname === '/api/auth/switch-empresa' && req.method === 'POST') {
+    const b = await parseBody(req);
+    try {
+      json(res, 200, authSvc.switchEmpresa(req, b.empresa_id));
+    } catch (e) {
+      json(res, e.status || 400, { error: e.message });
+    }
+    return true;
+  }
   if (pathname === '/api/auth/status' && req.method === 'GET') {
     json(res, 200, { needs_db: false, needs_setup: authSvc.needsInitialSetup() });
     return true;

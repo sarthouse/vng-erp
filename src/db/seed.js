@@ -18,7 +18,8 @@ const DEFAULT_UNITS = [
   { nombre: 'pares', grupo: 'Cantidad', factor: 2 },
   { nombre: 'docenas', grupo: 'Cantidad', factor: 12 },
   { nombre: 'centenas', grupo: 'Cantidad', factor: 100 },
-  { nombre: 'mil', grupo: 'Cantidad', factor: 1000 },
+  { nombre: 'millares', grupo: 'Cantidad', factor: 1000 },
+  { nombre: 'planchas', grupo: 'Cantidad', factor: 1 },
 ];
 
 const DEFAULT_CATEGORIES = [
@@ -168,12 +169,24 @@ export function seedBase(db) {
 
   txRepo.transaction(() => {
     // 1. Tablas independientes (orden topológico)
-    seedMissingByKey(repoFor(MODELS.unidades_medida), 'nombre', DEFAULT_UNITS);
+    const umdRepo = repoFor(MODELS.unidades_medida);
+    seedMissingByKey(umdRepo, 'nombre', DEFAULT_UNITS);
+    for (const uName of ['unidades', 'pares', 'docenas', 'centenas', 'millares', 'planchas']) {
+      const row = umdRepo.query().where('nombre', uName).first();
+      if (row && row.grupo !== 'Cantidad') umdRepo.update(row.id, { grupo: 'Cantidad' });
+    }
+    const dupUnidad = umdRepo.query().where('nombre', 'unidad').first();
+    const hasUnidades = umdRepo.query().where('nombre', 'unidades').first();
+    if (dupUnidad && hasUnidades) umdRepo.delete(dupUnidad.id);
     seedMissingByKey(repoFor(MODELS.categorias), 'nombre', DEFAULT_CATEGORIES);
     seedIfEmpty(repoFor(MODELS.etapas_config), DEFAULT_ETAPAS);
 
     if (txRepo.query().where('id', 1).count() === 0) {
       txRepo.query().insert({ id: 1 });
+    }
+    const empRepo = repoFor(MODELS.empresas);
+    if (empRepo.query().where('id', 1).count() === 0) {
+      empRepo.query().insert({ id: 1, activa: 1 });
     }
 
     seedIfEmpty(repoFor(MODELS.cuentas), DEFAULT_CUENTAS);

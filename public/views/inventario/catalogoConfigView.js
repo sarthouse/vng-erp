@@ -1,7 +1,7 @@
 import { api, toast } from '../../lib/api.js';
-import { esc } from '../../lib/format.js';
-import { renderHierarchyTree, renderViewSwitcher, renderSpreadsheetTable } from '../../lib/engine/index.js';
-import { showConfirmModal, showPromptModal } from '../../lib/engine/index.js';
+import { esc, fmtNum, renderActionBtn } from '../../lib/format.js';
+import { renderHierarchyTree, renderViewSwitcher, renderSpreadsheetTable, renderDataTable } from '../../lib/engine/index.js';
+import { showConfirmModal, showPromptModal, showFormModal } from '../../lib/engine/index.js';
 
 let catViewMode = 'lista';
 
@@ -168,11 +168,20 @@ export async function renderVariantesView() {
   const config = await api('/api/config');
   const variantes = config.variantes || [];
 
+  const gruposMap = new Map();
+  for (const v of variantes) {
+    const attr = String(v.atributo || '').trim();
+    if (!attr) continue;
+    if (!gruposMap.has(attr)) gruposMap.set(attr, []);
+    gruposMap.get(attr).push(v);
+  }
+  const grupos = Array.from(gruposMap.entries());
+
   root.innerHTML = `
     <div class="page-header">
       <div>
         <h1>Variantes</h1>
-        <p class="muted">Atributos y valores para clasificar productos y componentes.</p>
+        <p class="muted">Atributos y valores agrupados horizontalmente para clasificar productos y componentes.</p>
       </div>
       <div class="actions">
         <button type="button" id="btn-seed-talles" class="btn btn-sm">Generar Talles 35–45</button>
@@ -181,74 +190,121 @@ export async function renderVariantesView() {
 
     <div class="card">
       <div class="card-header">
-        <h2>Variantes</h2>
+        <h2>Atributos y Valores</h2>
       </div>
       <div class="card-body">
-        <div id="cat-variantes-sheet"></div>
+        <div id="cat-variantes-table"></div>
       </div>
     </div>
   `;
 
-  renderSpreadsheetTable(root.querySelector('#cat-variantes-sheet'), {
-    rows: variantes,
-    compact: true,
-    emptyText: 'No hay variantes configuradas. Agregá una fila al pie o generá los talles 35–45.',
-    defaultNewRow: () => ({ atributo: '', valor: '' }),
-    onCreateRow: async ({ row }) => {
-      const atributo = String(row.atributo || '').trim();
-      const valor = String(row.valor || '').trim();
-      if (!atributo || !valor) return false;
-      try {
-        const res = await api('/api/variantes', {
-          method: 'POST',
-          body: JSON.stringify({ atributo, valor }),
-        });
-        if (res?.id) row.id = res.id;
-        toast('Variante agregada');
-        return true;
-      } catch (err) {
-        toast(err.message, true);
-        throw err;
-      }
-    },
+  const tableRows = [
+    ...grupos.map(([attr, vals]) => ({ id: attr, attr, vals })),
+    { id: '__new__', __isNewAttr: true },
+  ];
+
+  renderDataTable(root.querySelector('#cat-variantes-table'), {
+    rows: tableRows,
+    selectable: false,
+    sortable: false,
+    paginate: false,
+    emptyText: 'No hay variantes configuradas.',
     columns: [
       {
-        key: 'atributo',
+        key: 'attr',
         label: 'Atributo',
-        type: 'text',
-        editable: (v) => Boolean(v.__isNew),
-        parse: (v) => String(v || '').trim(),
-        render: (v) => v.atributo ? `<strong>${esc(v.atributo)}</strong>` : '<span class="muted">Nuevo atributo...</span>',
+        render: (r) => r.__isNewAttr
+          ? '<input type="text" id="new-var-attr" class="input-sm" placeholder="Nuevo atributo (ej. ColorBase)..." />'
+          : `<strong>${esc(r.attr)}</strong> <span class="badge badge-muted">${r.vals.length}</span>`,
       },
       {
-        key: 'valor',
-        label: 'Valor',
-        type: 'text',
-        editable: (v) => Boolean(v.__isNew),
-        parse: (v) => String(v || '').trim(),
-        render: (v) => v.valor ? `<span class="badge-pill">${esc(v.valor)}</span>` : '<span class="muted">Valor...</span>',
+        key: 'vals',
+        label: 'Valores',
+        render: (r) => r.__isNewAttr
+          ? '<input type="text" id="new-var-val" class="input-sm" placeholder="Primer valor (ej. Negro)..." />'
+          : `
+            <div class="actions">
+              ${r.vals.map(v => `
+                <span class="ve-pill-tag">
+                  <span>${esc(v.valor)}</span>
+                  <button type="button" class="ve-pill-remove" data-del-var="${v.id}" data-var-label="${esc(`${r.attr}: ${v.valor}`)}" title="Eliminar valor" aria-label="Eliminar ${esc(v.valor)}">×</button>
+                </span>
+              `).join('')}
+              <input type="text" class="input-sm" data-add-val-attr="${esc(r.attr)}" placeholder="+ Agregar valor..." />
+            </div>
+          `,
+      },
+      {
+        key: 'acciones',
+        label: 'Acciones',
+        align: 'right',
+        nowrap: true,
+        render: (r) => r.__isNewAttr
+          ? '<button type="button" id="btn-add-new-attr" class="btn btn-primary btn-sm">+ Agregar</button>'
+          : renderActionBtn({ icon: 'trash', title: `Eliminar atributo ${r.attr}`, attrs: { 'data-del-attr': r.attr } }),
       },
     ],
-    onDeleteRow: async (v) => {
-      if (!(await showConfirmModal(`¿Eliminar la variante "${v.atributo}: ${v.valor}"?`))) return;
-      try {
-        await api(`/api/variantes/${v.id}`, { method: 'DELETE' });
-        toast('Variante eliminada');
-        await renderVariantesView();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    },
   });
 
-  root.querySelector('#btn-seed-talles').addEventListener('click', async () => {
+  root.querySelectorAll('[data-del-var]').forEach(btn => btn.addEventListener('click', async () => {
+    const id = btn.dataset.delVar;
+    const label = btn.dataset.varLabel || '';
+    if (!(await showConfirmModal(`¿Eliminar la variante "${label}"?`))) return;
+    try {
+      await api(`/api/variantes/${id}`, { method: 'DELETE' });
+      toast('Valor eliminado');
+      await renderVariantesView();
+    } catch (err) { toast(err.message, true); }
+  }));
+
+  root.querySelectorAll('[data-del-attr]').forEach(btn => btn.addEventListener('click', async () => {
+    const attr = btn.dataset.delAttr;
+    if (!(await showConfirmModal(`¿Eliminar todo el atributo "${attr}" y sus valores?`))) return;
+    try {
+      await api(`/api/variantes/atributo/${encodeURIComponent(attr)}`, { method: 'DELETE' });
+      toast(`Atributo "${attr}" eliminado`);
+      await renderVariantesView();
+    } catch (err) { toast(err.message, true); }
+  }));
+
+  root.querySelectorAll('[data-add-val-attr]').forEach(inp => inp.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const attr = inp.dataset.addValAttr;
+    const valor = inp.value.trim();
+    if (!valor) return;
+    try {
+      await api('/api/variantes', { method: 'POST', body: JSON.stringify({ atributo: attr, valor }) });
+      toast('Valor agregado');
+      await renderVariantesView();
+    } catch (err) { toast(err.message, true); }
+  }));
+
+  const createAttr = async () => {
+    const atributo = root.querySelector('#new-var-attr')?.value.trim() || '';
+    const valor = root.querySelector('#new-var-val')?.value.trim() || '';
+    if (!atributo || !valor) {
+      toast('Ingresá atributo y primer valor', true);
+      return;
+    }
+    try {
+      await api('/api/variantes', { method: 'POST', body: JSON.stringify({ atributo, valor }) });
+      toast('Atributo agregado');
+      await renderVariantesView();
+    } catch (err) { toast(err.message, true); }
+  };
+
+  root.querySelector('#btn-add-new-attr')?.addEventListener('click', createAttr);
+  root.querySelector('#new-var-val')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); createAttr(); }
+  });
+
+  root.querySelector('#btn-seed-talles')?.addEventListener('click', async () => {
     try {
       await api('/api/variantes/seed-talles', { method: 'POST' });
       toast('Talles 35–45 generados');
       await renderVariantesView();
-    } catch (err) {
-      toast(err.message, true);
-    }
+    } catch (err) { toast(err.message, true); }
   });
 }
 
@@ -257,94 +313,137 @@ export async function renderUnidadesView() {
   const config = await api('/api/config');
   const unidades = config.unidades || [];
 
+  const gruposOrden = ['Cantidad', 'Longitud', 'Masa', 'Superficie', 'Volumen'];
+  const gruposMap = new Map(gruposOrden.map(g => [g, []]));
+  for (const u of unidades) {
+    const g = String(u.grupo || 'General').trim() || 'General';
+    if (!gruposMap.has(g)) gruposMap.set(g, []);
+    gruposMap.get(g).push(u);
+  }
+  const gruposVisibles = Array.from(gruposMap.entries()).filter(([g, list]) => list.length > 0 || gruposOrden.includes(g));
+
+  const openUnitModal = async ({ grupo = 'Cantidad', unidad = null } = {}) => {
+    const isEdit = Boolean(unidad?.id);
+    const res = await showFormModal({
+      title: isEdit ? `Editar Unidad "${unidad.nombre}"` : `Nueva Unidad (${grupo})`,
+      submitLabel: isEdit ? 'Guardar' : 'Crear Unidad',
+      fields: [
+        { name: 'grupo', label: 'Categoría *', type: 'text', required: true, value: unidad?.grupo || grupo },
+        { name: 'nombre', label: 'Nombre *', type: 'text', required: true, value: unidad?.nombre || '', placeholder: 'ej. cajas' },
+        { name: 'factor', label: 'Factor respecto a Base *', type: 'number', required: true, value: String(unidad?.factor ?? 1), step: 'any', min: '0.000001' },
+      ],
+    });
+    if (!res) return;
+    try {
+      const payload = {
+        nombre: String(res.nombre || '').trim(),
+        grupo: String(res.grupo || grupo).trim() || 'General',
+        factor: Math.max(0.000001, Number(res.factor) || 1),
+      };
+      if (isEdit) {
+        await api(`/api/unidades/${unidad.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        toast('Unidad actualizada');
+      } else {
+        await api('/api/unidades', { method: 'POST', body: JSON.stringify(payload) });
+        toast('Unidad agregada');
+      }
+      await renderUnidadesView();
+    } catch (err) { toast(err.message, true); }
+  };
+
   root.innerHTML = `
     <div class="page-header">
       <div>
-        <h1>Unidades</h1>
-        <p class="muted">Unidad base con factor 1; las demás muestran su factor de conversión.</p>
+        <h1>Unidades de Medida</h1>
+        <p class="muted">Agrupadas por categoría; la unidad base tiene factor ×1 y las demás muestran su factor de conversión.</p>
+      </div>
+      <div class="actions">
+        <button type="button" id="btn-add-unit-top" class="btn btn-primary btn-sm">+ Nueva Unidad</button>
       </div>
     </div>
 
     <div class="card">
       <div class="card-header">
-        <h2>Unidades</h2>
+        <h2>Categorías y Unidades</h2>
       </div>
       <div class="card-body">
-        <div id="cat-unidades-sheet"></div>
+        <div id="cat-unidades-table"></div>
       </div>
     </div>
   `;
 
-  renderSpreadsheetTable(root.querySelector('#cat-unidades-sheet'), {
-    rows: unidades,
-    compact: true,
+  renderDataTable(root.querySelector('#cat-unidades-table'), {
+    rows: gruposVisibles.map(([grupo, list]) => ({ id: grupo, grupo, list })),
+    selectable: false,
+    sortable: false,
+    paginate: false,
     emptyText: 'Sin unidades configuradas.',
-    defaultNewRow: () => ({ grupo: 'General', nombre: '', factor: 1 }),
-    onCreateRow: async ({ row }) => {
-      const nombre = String(row.nombre || '').trim();
-      const grupo = String(row.grupo || 'General').trim() || 'General';
-      const factor = Number(row.factor) || 1;
-      if (!nombre) return false;
-      try {
-        const res = await api('/api/unidades', {
-          method: 'POST',
-          body: JSON.stringify({ nombre, grupo, factor }),
-        });
-        if (res?.id) row.id = res.id;
-        row.grupo = grupo;
-        row.factor = factor;
-        toast('Unidad agregada');
-        return true;
-      } catch (err) {
-        toast(err.message, true);
-        throw err;
-      }
-    },
     columns: [
       {
         key: 'grupo',
         label: 'Categoría',
-        type: 'text',
-        editable: (u) => Boolean(u.__isNew),
-        parse: (v) => String(v || 'General').trim() || 'General',
-        render: (u) => `<strong>${esc(u.grupo || 'General')}</strong>`,
+        nowrap: true,
+        render: (r) => `<strong>${esc(r.grupo)}</strong> <span class="badge badge-muted">${r.list.length}</span>`,
       },
       {
-        key: 'nombre',
-        label: 'Unidad',
-        type: 'text',
-        editable: (u) => Boolean(u.__isNew),
-        parse: (v) => String(v || '').trim(),
-        render: (u) => u.nombre
-          ? `<span class="badge-pill uom ${Number(u.factor) === 1 ? 'base' : ''}">${esc(u.nombre)}</span>`
-          : '<span class="muted">Nueva unidad...</span>',
+        key: 'unidades',
+        label: 'Unidades',
+        render: (r) => `
+          <div class="actions">
+            ${r.list.length === 0 ? '<span class="muted">Sin unidades</span>' : r.list.map(u => {
+              const fLabel = Number(u.factor) === 1 ? 'Base ×1' : `×${u.factor}`;
+              return `
+                <span class="ve-pill-tag">
+                  <button type="button" class="btn-link" data-edit-unit="${u.id}" title="Editar unidad">${esc(u.nombre)} · ${esc(fLabel)}</button>
+                  <button type="button" class="ve-pill-remove" data-del-unit="${u.id}" data-unit-name="${esc(u.nombre)}" title="Eliminar unidad" aria-label="Eliminar ${esc(u.nombre)}">×</button>
+                </span>
+              `;
+            }).join('')}
+          </div>
+        `,
       },
       {
-        key: 'factor',
-        label: 'Factor',
-        type: 'number',
+        key: 'acciones',
+        label: 'Acciones',
         align: 'right',
-        editable: (u) => Boolean(u.__isNew),
-        parse: (v) => Math.max(0.000001, Number(v) || 1),
-        render: (u) => Number(u.factor) === 1 ? '<span class="badge badge-confirmado">Base (×1)</span>' : `×${u.factor}`,
+        nowrap: true,
+        render: (r) => `<button type="button" class="btn btn-sm" data-add-unit-grupo="${esc(r.grupo)}">+ Agregar</button>`,
       },
     ],
-    onDeleteRow: async (u) => {
-      if (!(await showConfirmModal(`¿Eliminar la unidad "${u.nombre}"?`))) return;
-      try {
-        await api(`/api/unidades/${u.id}`, { method: 'DELETE' });
-        toast('Unidad eliminada');
-        await renderUnidadesView();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    },
   });
+
+  root.querySelector('#btn-add-unit-top')?.addEventListener('click', () => openUnitModal({ grupo: 'Cantidad' }));
+  root.querySelectorAll('[data-add-unit-grupo]').forEach(btn => btn.addEventListener('click', () => {
+    openUnitModal({ grupo: btn.dataset.addUnitGrupo });
+  }));
+  root.querySelectorAll('[data-edit-unit]').forEach(btn => btn.addEventListener('click', () => {
+    const u = unidades.find(x => String(x.id) === String(btn.dataset.editUnit));
+    if (u) openUnitModal({ grupo: u.grupo, unidad: u });
+  }));
+  root.querySelectorAll('[data-del-unit]').forEach(btn => btn.addEventListener('click', async () => {
+    const id = btn.dataset.delUnit;
+    const nombre = btn.dataset.unitName || '';
+    if (!(await showConfirmModal(`¿Eliminar la unidad "${nombre}"?`))) return;
+    try {
+      await api(`/api/unidades/${id}`, { method: 'DELETE' });
+      toast('Unidad eliminada');
+      await renderUnidadesView();
+    } catch (err) { toast(err.message, true); }
+  }));
 }
 
 export async function renderUbicacionesView() {
   const root = document.getElementById('app-view');
-  const ubicaciones = await api('/api/ubicaciones').catch(() => []);
+  const [ubicaciones, quants] = await Promise.all([
+    api('/api/ubicaciones').catch(() => []),
+    api('/api/stock-quants').catch(() => []),
+  ]);
+  const stockByUbicId = new Map();
+  for (const q of (quants || [])) {
+    const uid = Number(q.ubicacion_id);
+    if (!uid) continue;
+    stockByUbicId.set(uid, (stockByUbicId.get(uid) || 0) + Number(q.cantidad || 0));
+  }
   const internasUbic = ubicaciones.filter(u => u.tipo === 'interna' && u.activa);
 
   root.innerHTML = `
@@ -496,7 +595,7 @@ export async function renderUbicacionesView() {
   });
 
   renderHierarchyTree(root.querySelector('#ubic-tree-host'), {
-    items: ubicaciones,
+    rows: ubicaciones,
     idKey: 'id',
     parentKey: 'parent_id',
     emptyText: 'Sin ubicaciones cargadas.',
@@ -524,11 +623,15 @@ export async function renderUbicacionesView() {
         toast(err.message, true);
       }
     },
-    renderNode: (u) => `
-      <span><strong>${esc(u.nombre)}</strong></span>
-      ${u.codigo ? `<code>${esc(u.codigo)}</code>` : ''}
-      <span class="badge ${u.tipo === 'virtual' ? 'badge-muted' : (u.tipo === 'dedicada' ? 'badge-parcial' : 'badge-confirmado')}">${esc(u.tipo || 'interna')}</span>
-      ${Number(u.activa) === 0 ? '<span class="badge badge-anulado">Inactiva</span>' : ''}
-    `,
+    renderNode: (u) => {
+      const totalStock = stockByUbicId.get(Number(u.id)) || 0;
+      return `
+        <span><strong>${esc(u.nombre)}</strong></span>
+        ${u.codigo ? `<code>${esc(u.codigo)}</code>` : ''}
+        <span class="badge ${u.tipo === 'virtual' ? 'badge-muted' : (u.tipo === 'dedicada' ? 'badge-parcial' : 'badge-confirmado')}">${esc(u.tipo || 'interna')}</span>
+        <span class="badge badge-muted">Stock: ${fmtNum(totalStock)}</span>
+        ${Number(u.activa) === 0 ? '<span class="badge badge-anulado">Inactiva</span>' : ''}
+      `;
+    },
   });
 }

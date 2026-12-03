@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DB_DIR } from '../../db.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { getActiveEmpresaId } from '../../core/empresaContext.js';
 import { MODELS } from '../../db/models.js';
 import {
   generateKeyAndCsr,
@@ -11,6 +12,7 @@ import {
 import { validateComprobanteFiscal } from './fiscalRules.js';
 
 const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
+const empresasRepo = new BaseRepository({ model: MODELS.empresas });
 const ventaRepo = new BaseRepository({ model: MODELS.ventas });
 const ventaLineaRepo = new BaseRepository({ model: MODELS.venta_lineas });
 const puntoVentaRepo = new BaseRepository({ model: MODELS.puntos_venta });
@@ -146,14 +148,32 @@ async function soapPost(url, soapAction, envelopeXml) {
 
 // ── Lectura / Escritura de configuración AFIP ──────────────────────────────
 
+function resolveAfipEmpresaId() {
+  return Number(getActiveEmpresaId() || 1);
+}
+
 function getEmpresaAfipRow() {
-  return empresaRepo.query()
-    .select(
-      'id', 'razon_social', 'cuit', 'condicion_iva',
-      'afip_entorno', 'afip_private_key', 'afip_csr', 'afip_crt', 'afip_ta_wsfe', 'afip_ta_padron', 'afip_ta_wscdc'
-    )
-    .where('id', 1)
-    .get() || {};
+  const empId = resolveAfipEmpresaId();
+  const cols = [
+    'id', 'razon_social', 'cuit', 'condicion_iva',
+    'afip_entorno', 'afip_private_key', 'afip_csr', 'afip_crt', 'afip_ta_wsfe', 'afip_ta_padron', 'afip_ta_wscdc',
+  ];
+  const row = empresasRepo.query().select(...cols).where('id', empId).get();
+  if (empId !== 1) return row || {};
+  const legacy = empresaRepo.query().select(...cols).where('id', 1).get();
+  if (!row) return legacy || {};
+  if (!legacy) return row;
+  const merged = { ...row };
+  for (const k of cols) {
+    if (!merged[k] && legacy[k]) merged[k] = legacy[k];
+  }
+  return merged;
+}
+
+function updateEmpresaAfip(fields) {
+  const empId = resolveAfipEmpresaId();
+  if (empresasRepo.findById(empId)) empresasRepo.update(empId, fields);
+  if (empId === 1 && empresaRepo.findById(1)) empresaRepo.update(1, fields);
 }
 
 function getEntorno(row) {
@@ -187,7 +207,7 @@ export function setAfipEntorno(entorno) {
   if (entorno !== 'homologacion' && entorno !== 'produccion') {
     throw new Error('Entorno AFIP inválido. Debe ser "homologacion" o "produccion"');
   }
-  empresaRepo.update(1, {
+  updateEmpresaAfip({
     afip_entorno: entorno,
     afip_ta_wsfe: '',
     afip_ta_padron: '',
@@ -199,20 +219,21 @@ export function setAfipEntorno(entorno) {
 export function generarAfipKeys({ cn = 'vanguard' } = {}) {
   const row = getEmpresaAfipRow();
   const entorno = row?.afip_entorno === 'produccion' ? 'produccion' : 'homologacion';
+  const empTag = `emp${resolveAfipEmpresaId()}_${entorno}`;
   const { privateKeyPem, csrPem } = generateKeyAndCsr({
     cuit: row.cuit,
     razonSocial: row.razon_social,
     cn,
   });
-  empresaRepo.update(1, {
+  updateEmpresaAfip({
     afip_private_key: privateKeyPem,
     afip_csr: csrPem,
     afip_ta_wsfe: '',
     afip_ta_padron: '',
     afip_ta_wscdc: '',
   });
-  writeRestrictedAfipFile(`afip_${entorno}.key`, privateKeyPem);
-  writeRestrictedAfipFile(`afip_${entorno}.csr`, csrPem);
+  writeRestrictedAfipFile(`afip_${empTag}.key`, privateKeyPem);
+  writeRestrictedAfipFile(`afip_${empTag}.csr`, csrPem);
   return getAfipStatus();
 }
 
@@ -247,13 +268,14 @@ export function guardarAfipCertificado(crtPem) {
   parseCertificateInfo(clean);
   const row = getEmpresaAfipRow();
   const entorno = row?.afip_entorno === 'produccion' ? 'produccion' : 'homologacion';
-  empresaRepo.update(1, {
+  const empTag = `emp${resolveAfipEmpresaId()}_${entorno}`;
+  updateEmpresaAfip({
     afip_crt: clean,
     afip_ta_wsfe: '',
     afip_ta_padron: '',
     afip_ta_wscdc: '',
   });
-  writeRestrictedAfipFile(`afip_${entorno}.crt`, clean);
+  writeRestrictedAfipFile(`afip_${empTag}.crt`, clean);
   return getAfipStatus();
 }
 
@@ -333,7 +355,7 @@ export async function getAuthToken(service = 'wsfe') {
     throw new Error('WSAA no devolvió token/sign válidos');
   }
 
-  empresaRepo.update(1, {
+  updateEmpresaAfip({
     [cacheCol]: JSON.stringify({ entorno, token, sign, expirationTime }),
   });
 
@@ -443,7 +465,7 @@ export async function emitirFacturaAfip(ventaId) {
   const contacto = contactoRepo.findById(venta.contacto_id);
   if (!contacto) throw new Error('Contacto/cliente no encontrado');
 
-  const empIva = empresaRepo.query().select('condicion_iva').where('id', 1).get()?.condicion_iva || '';
+  const empIva = getEmpresaAfipRow()?.condicion_iva || '';
   validateComprobanteFiscal({
     caracter: venta.caracter || 'fiscal',
     tipoComprobante: venta.tipo_comprobante,

@@ -32,29 +32,82 @@ export async function renderInventarioView() {
 
   let onlyAlerts = false;
   let search = '';
+  let ubicFilter = '';
+  let catFilter = '';
+  let tipoFilter = '';
   let movCompFilter = '';
-  let movCompId = inventario[0]?.id ? String(inventario[0].id) : '';
   let quantUbicFilter = '';
-  let movMode = 'traslado'; // 'traslado' | 'ajuste'
+  let invGroupBy = (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('ve_table_prefs:inventario_saldos') || 'null');
+      return saved && saved.groupBy !== undefined ? saved.groupBy : 'plantilla';
+    } catch { return 'plantilla'; }
+  })();
 
-  const internas = ubicaciones.filter(u => u.tipo === 'interna');
-  const depCentral = internas.find(u => u.codigo === 'DEP-CENTRAL') || internas[0] || ubicaciones[0];
-  const tallerExt = internas.find(u => u.codigo === 'TALLER-EXT') || internas[1] || depCentral;
-  const virtAjuste = ubicaciones.find(u => u.codigo === 'VIRT-AJUSTE') || ubicaciones[0];
+  const invById = new Map(inventario.map(i => [Number(i.id), i]));
+  const ubicacionesFiltro = ubicaciones.filter(u => u.tipo === 'interna' || u.tipo === 'dedicada');
+  const categoriasUnicas = [...new Set(inventario.map(i => i.categoria).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const tiposUnicos = [...new Set(inventario.map(i => i.tipo).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const prodIdsPorUbic = new Map();
+  for (const q of quants) {
+    const uid = String(q.ubicacion_id || '');
+    if (!uid) continue;
+    if (!prodIdsPorUbic.has(uid)) prodIdsPorUbic.set(uid, new Set());
+    prodIdsPorUbic.get(uid).add(Number(q.producto_id));
+  }
 
   const alertasCount = inventario.filter(i => i.alerta_minimo).length;
   const conFaltante = inventario.filter(i => i.a_comprar > 0).length;
 
   const draw = () => {
     document.querySelectorAll('.combo-menu').forEach(m => m.remove());
-    const filteredInv = inventario.filter(i => {
+    const matchesInvFilters = (i) => {
       if (onlyAlerts && !i.alerta_minimo) return false;
+      if (catFilter && String(i.categoria || '') !== catFilter) return false;
+      if (tipoFilter && String(i.tipo || '') !== tipoFilter) return false;
+      if (ubicFilter && !prodIdsPorUbic.get(ubicFilter)?.has(Number(i.id))) return false;
       if (search) {
         const q = search.toLowerCase();
-        if (!i.nombre.toLowerCase().includes(q) && !(i.proveedor_nombre || '').toLowerCase().includes(q)) return false;
+        const hay = [i.nombre, i.sku, i.plantilla_nombre, i.proveedor_nombre, i.categoria, i.lote]
+          .some(v => String(v || '').toLowerCase().includes(q));
+        if (!hay) return false;
       }
       return true;
-    });
+    };
+
+    const filteredInv = inventario.filter(matchesInvFilters);
+    const isUbicHierarchy = invGroupBy === 'ubicacion' || invGroupBy === 'ubicacion_producto_lote';
+    const quantRows = isUbicHierarchy
+      ? quants
+        .filter(q => !ubicFilter || String(q.ubicacion_id) === String(ubicFilter))
+        .map((q, idx) => {
+          const base = invById.get(Number(q.producto_id)) || {};
+          return {
+            ...base,
+            id: `${q.ubicacion_id}-${q.producto_id}-${q.lote || idx}`,
+            producto_id: q.producto_id,
+            nombre: q.item_nombre || base.nombre || '',
+            udm: q.udm || base.udm || 'u.',
+            ubicacion_id: q.ubicacion_id,
+            ubicacion_nombre: q.ubicacion_nombre || 'Sin ubicación',
+            lote: q.lote || '',
+            stock: Number(q.cantidad || 0),
+            stock_reservado: Number(q.cantidad_reservada || 0),
+            stock_disponible: Number(q.disponible ?? (Number(q.cantidad || 0) - Number(q.cantidad_reservada || 0))),
+          };
+        })
+        .filter(r => {
+          if (onlyAlerts && !r.alerta_minimo) return false;
+          if (catFilter && String(r.categoria || '') !== catFilter) return false;
+          if (tipoFilter && String(r.tipo || '') !== tipoFilter) return false;
+          if (search) {
+            const q = search.toLowerCase();
+            return [r.nombre, r.sku, r.plantilla_nombre, r.proveedor_nombre, r.ubicacion_nombre, r.lote]
+              .some(v => String(v || '').toLowerCase().includes(q));
+          }
+          return true;
+        })
+      : filteredInv;
 
     const filteredMovs = movCompFilter
       ? movimientos.filter(m => String(m.producto_id) === String(movCompFilter))
@@ -69,9 +122,7 @@ export async function renderInventarioView() {
         <div class="actions">
           <button type="button" id="btn-inv-pdf" class="btn">Exportar PDF</button>
           <button type="button" id="btn-inv-ajuste" class="btn">Ajustar / Cargar Stock</button>
-          <a href="/inventario/flujo-stock" data-link class="btn">Flujo de Stock</a>
           <a href="/operaciones-stock" data-link class="btn btn-primary">+ Nueva Operación</a>
-          <a href="/cronograma" data-link class="btn">Abastecimiento</a>
         </div>
       </div>
 
@@ -93,14 +144,12 @@ export async function renderInventarioView() {
       <div class="card">
         <div class="card-header">
           <h2>Saldos por Producto</h2>
-        </div>
-        <div class="toolbar">
           <label class="checkbox-inline">
             <input type="checkbox" id="inv-only-alerts" ${onlyAlerts ? 'checked' : ''} />
-            <span>Solo alertas de stock mínimo</span>
+            <span>Solo bajo stock mínimo</span>
           </label>
-          <div id="inv-filterbar"></div>
         </div>
+        <div id="inv-filterbar"></div>
         <div id="inv-stock-table"></div>
       </div>
 
@@ -128,19 +177,26 @@ export async function renderInventarioView() {
       <div id="inv-meta-panel"></div>
     `;
 
-    const isFiltering = Boolean(search.trim() || onlyAlerts);
+    const isFiltering = Boolean(search.trim() || onlyAlerts || ubicFilter || catFilter || tipoFilter);
     renderDataTable(root.querySelector('#inv-stock-table'), {
-      rows: filteredInv,
+      rows: quantRows,
       tableKey: 'inventario_saldos',
       emptyText: 'No hay componentes para mostrar.',
       exportFilename: `existencias_${new Date().toISOString().slice(0, 10)}.csv`,
-      groupBy: 'plantilla',
+      groupBy: invGroupBy,
       defaultCollapsed: !isFiltering,
+      flattenSingleGroups: invGroupBy === 'plantilla',
+      onGroupByChange: (nextGroup) => {
+        invGroupBy = nextGroup || null;
+        draw();
+      },
       groupByOptions: [
         { key: 'plantilla', label: 'Plantilla', getValue: (i) => i.plantilla_nombre || i.nombre },
         ...(inventario.some(i => i.categoria) ? [{ key: 'categoria', label: 'Categoría', emptyLabel: 'Sin categoría' }] : []),
         { key: 'tipo', label: 'Tipo', emptyLabel: 'Sin tipo' },
         { key: 'proveedor_nombre', label: 'Proveedor', emptyLabel: 'Sin proveedor' },
+        { key: 'ubicacion', label: 'Ubicación', getValue: (r) => r.ubicacion_nombre || 'Sin ubicación' },
+        { key: 'ubicacion_producto_lote', label: 'Ubicación → Producto → Lote', getValue: (r) => `${r.ubicacion_nombre || 'Sin ubicación'} → ${r.nombre} → ${r.lote || 'Sin lote'}` },
       ],
       columns: [
         {
@@ -296,12 +352,44 @@ export async function renderInventarioView() {
 
     renderFilterBar(root.querySelector('#inv-filterbar'), {
       searchValue: search,
-      searchPlaceholder: 'Buscar producto o proveedor...',
+      searchPlaceholder: 'Buscar por producto, SKU, plantilla o proveedor...',
+      filters: [
+        {
+          name: 'ubicacion_id',
+          label: 'Ubicación',
+          value: ubicFilter,
+          options: [
+            { value: '', label: 'Todas las ubicaciones' },
+            ...ubicacionesFiltro.map(u => ({ value: String(u.id), label: u.nombre })),
+          ],
+        },
+        {
+          name: 'categoria',
+          label: 'Categoría',
+          value: catFilter,
+          options: [
+            { value: '', label: 'Todas las categorías' },
+            ...categoriasUnicas.map(c => ({ value: c, label: c })),
+          ],
+        },
+        {
+          name: 'tipo',
+          label: 'Tipo',
+          value: tipoFilter,
+          options: [
+            { value: '', label: 'Todos los tipos' },
+            ...tiposUnicos.map(t => ({ value: t, label: t })),
+          ],
+        },
+      ],
       onChange: (st) => {
         search = st.search;
+        ubicFilter = st.ubicacion_id ?? '';
+        catFilter = st.categoria ?? '';
+        tipoFilter = st.tipo ?? '';
         draw();
         const el = root.querySelector('#inv-filterbar .ve-search');
-        if (el) {
+        if (el && document.activeElement !== el && st.search !== undefined) {
           el.focus();
           try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* ignore */ }
         }

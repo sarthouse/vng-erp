@@ -1,4 +1,5 @@
 import { esc } from './format.js';
+import { toast } from './api.js';
 
 export const NAV_GROUPS = [
   {
@@ -109,6 +110,50 @@ export const NAV_GROUPS = [
 
 const SEARCH_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
 
+export function renderTopbarEmpresaSelector(user, onSwitched = null) {
+  const wrap = document.getElementById('topbar-empresa-wrap');
+  if (!wrap) return;
+  if (!user) {
+    wrap.innerHTML = '';
+    return;
+  }
+  const empresas = Array.isArray(user.empresas) ? user.empresas : [];
+  if (empresas.length <= 1) {
+    const label = user.empresa_nombre || 'Empresa Principal';
+    const cuit = user.empresa_cuit ? ` · ${user.empresa_cuit}` : '';
+    wrap.innerHTML = `<a class="topbar-db-badge" href="/configuracion" data-link title="Administrar Empresa / CUIT">${esc(label)}${esc(cuit)}</a>`;
+    return;
+  }
+  const opts = empresas.map(e => {
+    const nombre = e.nombre_fantasia || e.razon_social || `Empresa #${e.id}`;
+    const label = e.cuit ? `${nombre} (${e.cuit})` : nombre;
+    const sel = Number(e.id) === Number(user.empresa_id) ? 'selected' : '';
+    return `<option value="${e.id}" ${sel}>${esc(label)}</option>`;
+  }).join('');
+  wrap.innerHTML = `
+    <select id="topbar-empresa-select" class="topbar-empresa-select" title="Empresa / CUIT activo" aria-label="Empresa activa">
+      ${opts}
+    </select>
+  `;
+  wrap.querySelector('#topbar-empresa-select')?.addEventListener('change', async (ev) => {
+    const empresaId = Number(ev.target.value);
+    if (!empresaId) return;
+    try {
+      const res = await fetch('/api/auth/switch-empresa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ empresa_id: empresaId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo cambiar de empresa');
+      if (typeof onSwitched === 'function') onSwitched(data.user);
+      else window.location.reload();
+    } catch (err) {
+      toast(err.message || 'Error al cambiar de empresa', true);
+    }
+  });
+}
+
 export function mountAppShell(targetEl = document.body) {
   const renderNavItem = (it) => {
     if (Array.isArray(it.children) && it.children.length > 0) {
@@ -146,6 +191,7 @@ export function mountAppShell(targetEl = document.body) {
             <a class="topbar-db-badge sx-cb4589" id="topbar-db-badge" href="/databases" data-link title="Cambiar base de datos">Base: -</a>
           </div>
         </div>
+        <div class="topbar-actions" id="topbar-empresa-wrap"></div>
       </div>
     </header>
 
