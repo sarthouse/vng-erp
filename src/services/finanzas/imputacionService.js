@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_PAGO, ESTADOS_COBRO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { defaultAsientoService } from './asientoService.js';
 
@@ -10,7 +11,42 @@ const ventaRepo = new BaseRepository({ model: MODELS.ventas });
 const planCuentaRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 const asientoLineaRepo = new BaseRepository({ model: MODELS.asiento_lineas });
 
-export function getFacturaImputado(dominio, facturaId) {
+function calcAgingBucket(fechaRef, fechaCorte) {
+  const dRef = new Date(fechaRef);
+  const dCorte = new Date(fechaCorte);
+  const dias = Math.floor((dCorte - dRef) / 86400000);
+  if (dias <= 0) return 'corriente';
+  if (dias <= 30) return 'd1_30';
+  if (dias <= 60) return 'd31_60';
+  if (dias <= 90) return 'd61_90';
+  return 'mas_90';
+}
+
+export class ImputacionService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    impRepo: iRepo = impRepo,
+    pagoRepo: pRepo = pagoRepo,
+    cobroRepo: coRepo = cobroRepo,
+    compraRepo: compRepo = compraRepo,
+    ventaRepo: vRepo = ventaRepo,
+    planCuentaRepo: pcRepo = planCuentaRepo,
+    asientoLineaRepo: alRepo = asientoLineaRepo,
+    asientoService = defaultAsientoService,
+  } = {}) {
+    this.impRepo = iRepo;
+    this.pagoRepo = pRepo;
+    this.cobroRepo = coRepo;
+    this.compraRepo = compRepo;
+    this.ventaRepo = vRepo;
+    this.planCuentaRepo = pcRepo;
+    this.asientoLineaRepo = alRepo;
+    this.asientoService = asientoService;
+  }
+
+  getFacturaImputado(dominio, facturaId) {
   const fId = Number(facturaId);
   const impSum = impRepo.query()
     .where('dominio', dominio)
@@ -55,7 +91,7 @@ export function getFacturaImputado(dominio, facturaId) {
   return Number((Number(impSum || 0) + Number(legacySum || 0)).toFixed(2));
 }
 
-export function getComprobanteDisponible(dominio, tipo, comprobanteId) {
+  getComprobanteDisponible(dominio, tipo, comprobanteId) {
   const cId = Number(comprobanteId);
   let totalDoc = 0;
   let moneda = 'ARS';
@@ -64,7 +100,7 @@ export function getComprobanteDisponible(dominio, tipo, comprobanteId) {
 
   if (tipo === 'pago') {
     const p = pagoRepo.query().select('id', 'contacto_id', 'compra_id', 'monto', 'total_bruto', 'moneda', 'tipo_cambio', 'estado').where('id', cId).get();
-    if (!p || p.estado !== 'Confirmado') return { total: 0, imputado: 0, disponible: 0 };
+    if (!p || p.estado !== ESTADOS_PAGO.CONFIRMADO) return { total: 0, imputado: 0, disponible: 0 };
     totalDoc = Number(p.total_bruto || p.monto || 0);
     moneda = p.moneda || 'ARS';
     tipoCambio = Number(p.tipo_cambio || 1);
@@ -87,7 +123,7 @@ export function getComprobanteDisponible(dominio, tipo, comprobanteId) {
 
   if (tipo === 'cobro') {
     const cb = cobroRepo.query().select('id', 'contacto_id', 'venta_id', 'monto', 'moneda', 'tipo_cambio', 'estado').where('id', cId).get();
-    if (!cb || cb.estado !== 'Confirmado') return { total: 0, imputado: 0, disponible: 0 };
+    if (!cb || cb.estado !== ESTADOS_COBRO.CONFIRMADO) return { total: 0, imputado: 0, disponible: 0 };
     totalDoc = Number(cb.monto || 0);
     moneda = cb.moneda || 'ARS';
     tipoCambio = Number(cb.tipo_cambio || 1);
@@ -130,7 +166,7 @@ export function getComprobanteDisponible(dominio, tipo, comprobanteId) {
   };
 }
 
-export function crearImputacion({ fecha, dominio, comprobante_tipo, comprobante_id, factura_id, monto_imputado, generar_asiento_dc = true } = {}) {
+  crearImputacion({ fecha, dominio, comprobante_tipo, comprobante_id, factura_id, monto_imputado, generar_asiento_dc = true } = {}) {
   if (!['compras', 'ventas'].includes(dominio)) throw new Error('Dominio inválido (compras/ventas)');
   if (!['pago', 'cobro', 'nota_credito'].includes(comprobante_tipo)) throw new Error('Tipo de comprobante inválido');
 
@@ -207,14 +243,14 @@ export function crearImputacion({ fecha, dominio, comprobante_tipo, comprobante_
   return id;
 }
 
-export function eliminarImputacion(id) {
-  const impId = Number(id);
-  const asientoRepo = new BaseRepository({ model: MODELS.asientos });
-  asientoRepo.query().where('tipo_origen', 'diferencia_cambio').where('origen_id', impId).delete();
-  impRepo.delete(impId);
-}
+  eliminarImputacion(id) {
+    const impId = Number(id);
+    const asientoRepo = new BaseRepository({ model: MODELS.asientos });
+    asientoRepo.query().where('tipo_origen', 'diferencia_cambio').where('origen_id', impId).delete();
+    return this.impRepo.delete(impId);
+  }
 
-export function getEstadoCuentaContacto(contactoId, dominio = 'ventas') {
+  getEstadoCuentaContacto(contactoId, dominio = 'ventas') {
   const cId = Number(contactoId);
   const isVentas = dominio !== 'compras';
   const table = isVentas ? 'ventas' : 'compras';
@@ -286,18 +322,7 @@ export function getEstadoCuentaContacto(contactoId, dominio = 'ventas') {
   return { contacto_id: cId, dominio, facturas, comprobantes, imputaciones };
 }
 
-function calcAgingBucket(fechaRef, fechaCorte) {
-  const dRef = new Date(fechaRef);
-  const dCorte = new Date(fechaCorte);
-  const dias = Math.floor((dCorte - dRef) / 86400000);
-  if (dias <= 0) return 'corriente';
-  if (dias <= 30) return 'd1_30';
-  if (dias <= 60) return 'd31_60';
-  if (dias <= 90) return 'd61_90';
-  return 'mas_90';
-}
-
-export function getCuadreCuentasCorrientes({
+  getCuadreCuentasCorrientes({
   fecha_corte,
   cuentaClientes = '1.1.03',
   cuentaProveedores = '2.1.01',
@@ -367,9 +392,19 @@ export function getCuadreCuentasCorrientes({
     };
   };
 
-  return {
-    fecha_corte: corte,
-    clientes: calcDominio('ventas', cuentaClientes),
-    proveedores: calcDominio('compras', cuentaProveedores),
-  };
+    return {
+      fecha_corte: corte,
+      clientes: calcDominio('ventas', cuentaClientes),
+      proveedores: calcDominio('compras', cuentaProveedores),
+    };
+  }
 }
+
+export const defaultImputacionService = new ImputacionService();
+
+export const getFacturaImputado = (...args) => defaultImputacionService.getFacturaImputado(...args);
+export const getComprobanteDisponible = (...args) => defaultImputacionService.getComprobanteDisponible(...args);
+export const crearImputacion = (...args) => defaultImputacionService.crearImputacion(...args);
+export const eliminarImputacion = (...args) => defaultImputacionService.eliminarImputacion(...args);
+export const getEstadoCuentaContacto = (...args) => defaultImputacionService.getEstadoCuentaContacto(...args);
+export const getCuadreCuentasCorrientes = (...args) => defaultImputacionService.getCuadreCuentasCorrientes(...args);

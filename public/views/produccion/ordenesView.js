@@ -1,7 +1,7 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, exportRowsToCSV, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions } from '../../lib/format.js';
+import { esc, exportRowsToCSV, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { renderMetaPanel } from '../../lib/metaPanel.js';
-import { renderKpiStrip, renderDataTable, renderGroupedList, renderKanbanBoard, renderGanttChart, renderViewSwitcher, renderSpreadsheetTable } from '../../lib/engine/index.js';
+import { renderKpiStrip, renderDataTable, renderGroupedList, renderKanbanBoard, renderGanttChart, renderViewSwitcher, renderSpreadsheetTable, mountDetailView } from '../../lib/engine/index.js';
 import { fetchCustomFieldDefs, renderCustomFieldsSection } from '../../lib/customFieldsHelper.js';
 import { navigate } from '../../router.js';
 import { showConfirmModal } from '../../lib/engine/index.js';
@@ -31,7 +31,6 @@ export async function renderOrdenesView() {
         <button type="button" id="btn-ord-toggle-hidden" class="btn ${ordenesShowHidden ? 'btn-primary' : ''}">
           ${ordenesShowHidden ? 'Ocultar canceladas / archivadas' : 'Mostrar canceladas / archivadas'}
         </button>
-        <button type="button" id="btn-export-ordenes" class="btn">Exportar CSV</button>
         <a href="/ordenes/nueva" data-link class="btn btn-primary">+ Nueva Orden</a>
       </div>
     </div>
@@ -44,19 +43,6 @@ export async function renderOrdenesView() {
   root.querySelector('#btn-ord-toggle-hidden').addEventListener('click', () => {
     ordenesShowHidden = !ordenesShowHidden;
     renderOrdenesView();
-  });
-
-  root.querySelector('#btn-export-ordenes').addEventListener('click', () => {
-    if (!ordenes.length) { toast('No hay órdenes para exportar', true); return; }
-    exportRowsToCSV(
-      ['Código', 'Producto', 'Receta', 'Fecha Inicio', 'Fecha Objetivo', 'Estado', 'Cantidad', 'Etapas Completadas', 'Etapas Total'],
-      ordenes.map(op => [
-        op.codigo, op.plantilla_nombre, op.receta_nombre || 'Activa',
-        op.fecha_inicio, op.fecha_objetivo || '', op.estado,
-        Number(op.cantidad || 0), Number(op.etapas_completadas || 0), Number(op.etapas_total || 0),
-      ]),
-      `ordenes_produccion_${new Date().toISOString().slice(0, 10)}.csv`
-    );
   });
 
   renderKpiStrip(root.querySelector('#ordenes-kpis'), [
@@ -83,9 +69,9 @@ export async function renderOrdenesView() {
         const puedeCancelar = !['Completada', 'Cancelada'].includes(op.estado);
         return `
           <div class="actions">
-            <a href="/ordenes/${op.id}" data-link class="btn btn-sm btn-primary">Abrir</a>
-            ${puedeCancelar ? `<button type="button" class="btn btn-sm" data-cancel-ord="${op.id}">Cancelar</button>` : ''}
-            ${puedeBorrar ? `<button type="button" class="btn btn-sm btn-danger" data-del="${op.id}">Borrar</button>` : ''}
+            ${renderActionBtn({ icon: 'view', title: 'Abrir orden', variant: 'primary', href: `/ordenes/${op.id}` })}
+            ${puedeCancelar ? renderActionBtn({ icon: 'cancel', title: 'Cancelar orden', attrs: { 'data-cancel-ord': op.id } }) : ''}
+            ${puedeBorrar ? renderActionBtn({ icon: 'delete', title: 'Eliminar orden', variant: 'danger', attrs: { 'data-del': op.id } }) : ''}
           </div>
         `;
       },
@@ -293,79 +279,90 @@ export async function renderOrdenNuevaView() {
     const prodRecetas = recetas.filter(r => String(r.plantilla_id) === String(selectedPlantillaId));
     const variantes = productos.filter(p => String(p.plantilla_id) === String(selectedPlantillaId));
 
-    root.innerHTML = `
-      <div class="page-header">
-        <div>
-          <div class="mb-xs">
-            <a href="/ordenes" data-link class="muted text-md">← Volver a Órdenes</a>
-          </div>
-          <h1>Nueva Orden de Producción</h1>
-          <p class="muted">Genera automáticamente las etapas configuradas y reserva materiales en inventario.</p>
-        </div>
-      </div>
-
-      <div class="card">
-        <form id="form-nueva-orden" class="form-grid">
-          <label>
-            <span>Producto *</span>
-            <div class="sx-c59ad0">
-              <select name="plantilla_id" id="orden-plantilla-select" required class="sx-da5cd6">
-                <option value="">-- Seleccionar producto --</option>
-                ${plantillas.map(p => `<option value="${p.id}" ${String(p.id) === String(selectedPlantillaId) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
-              </select>
-              ${selectedPlantillaId ? `<a href="/plantillas/${selectedPlantillaId}" data-link class="btn btn-sm" title="Ir al detalle del producto">&#8599;</a>` : ''}
+    mountDetailView(root, {
+      breadcrumb: { label: 'Volver a Órdenes', href: '/ordenes' },
+      title: 'Nueva Orden de Producción',
+      subtitle: 'Genera automáticamente las etapas configuradas y reserva materiales en inventario.',
+      badge: { text: 'Borrador', className: 'badge-muted' },
+      steps: [
+        { key: 'Borrador', label: 'Borrador' },
+        { key: 'Planificada', label: 'Planificada' },
+        { key: 'En Proceso', label: 'En Proceso' },
+        { key: 'Completada', label: 'Completada' },
+      ],
+      currentStep: 'Borrador',
+      kpis: [],
+      mainHtml: `
+        <form id="form-nueva-orden" class="ve-doc-sheet">
+          <div class="ve-doc-sheet-title">Nueva Orden de Producción</div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Producto *</label>
+              <div class="ve-doc-field-ctrl sx-c59ad0">
+                <select name="plantilla_id" id="orden-plantilla-select" required class="sx-da5cd6">
+                  <option value="">-- Seleccionar producto --</option>
+                  ${plantillas.map(p => `<option value="${p.id}" ${String(p.id) === String(selectedPlantillaId) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+                </select>
+                ${selectedPlantillaId ? `<a href="/plantillas/${selectedPlantillaId}" data-link class="btn btn-sm" title="Ir al detalle del producto">&#8599;</a>` : ''}
+              </div>
             </div>
-          </label>
-          <label>
-            <span>Receta Técnica</span>
-            <select name="receta_id">
-              <option value="">Usar receta activa del producto</option>
-              ${prodRecetas.map(r => `<option value="${r.id}" ${r.activa ? 'selected' : ''}>${esc(r.nombre)}${r.activa ? ' · Activa' : ''}</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Pedido vinculado</span>
-            <select name="pedido_id" id="orden-pedido-select">
-              <option value="">-- Sin pedido vinculado --</option>
-              ${pedidos.map(p => `<option value="${p.id}">#${p.pedido} — ${esc(p.plantilla_nombre)} (${p.cantidad} u.)</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Fecha de Inicio *</span>
-            <input type="date" name="fecha_inicio" required value="${today}" />
-          </label>
-          <label>
-            <span>Fecha Objetivo</span>
-            <input type="date" name="fecha_objetivo" />
-          </label>
-          <label>
-            <span>Estado *</span>
-            <select name="estado">
-              <option value="Borrador" selected>Borrador</option>
-              <option value="Planificada">Planificada</option>
-            </select>
-          </label>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Receta Técnica</label>
+              <div class="ve-doc-field-ctrl">
+                <select name="receta_id">
+                  <option value="">Usar receta activa del producto</option>
+                  ${prodRecetas.map(r => `<option value="${r.id}" ${r.activa ? 'selected' : ''}>${esc(r.nombre)}${r.activa ? ' · Activa' : ''}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Pedido vinculado</label>
+              <div class="ve-doc-field-ctrl">
+                <select name="pedido_id" id="orden-pedido-select">
+                  <option value="">-- Sin pedido vinculado --</option>
+                  ${pedidos.map(p => `<option value="${p.id}">#${p.pedido} — ${esc(p.plantilla_nombre)} (${p.cantidad} u.)</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Estado *</label>
+              <div class="ve-doc-field-ctrl">
+                <select name="estado">
+                  <option value="Borrador" selected>Borrador</option>
+                  <option value="Planificada">Planificada</option>
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha de Inicio *</label>
+              <div class="ve-doc-field-ctrl"><input type="date" name="fecha_inicio" required value="${today}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha Objetivo</label>
+              <div class="ve-doc-field-ctrl"><input type="date" name="fecha_objetivo" /></div>
+            </div>
+            <div class="ve-doc-field ve-doc-field-full">
+              <label class="ve-doc-field-label">Notas</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="notas" placeholder="Observaciones de producción..." /></div>
+            </div>
+          </div>
 
-          <div class="full">
+          <div class="mt-md">
             <span class="sx-999b07">
               Cantidades por Variante (si vinculás un pedido y dejás todo en 0, copia las cantidades del pedido)
             </span>
             <div id="orden-var-sheet"></div>
           </div>
 
-          <label class="full">
-            <span>Notas</span>
-            <input type="text" name="notas" placeholder="Observaciones de producción..." />
-          </label>
-          <div id="orden-custom-fields-host" class="full"></div>
+          <div id="orden-custom-fields-host" class="mt-sm"></div>
 
-          <div class="full form-footer">
+          <div class="ve-doc-sheet-actions">
             <a href="/ordenes" data-link class="btn">Cancelar</a>
             <button type="submit" class="btn btn-primary">Crear Orden de Producción</button>
           </div>
         </form>
-      </div>
-    `;
+      `,
+      onAfterMount: () => {
 
     const ordenVarRows = variantes.map(v => ({
       producto_id: v.id,
@@ -434,6 +431,8 @@ export async function renderOrdenNuevaView() {
       } catch (err) {
         toast(err.message, true);
       }
+    });
+      },
     });
   };
 

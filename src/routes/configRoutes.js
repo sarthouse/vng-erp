@@ -3,7 +3,8 @@ import * as customFieldSvc from '../services/config/customFieldService.js';
 import * as importSvc from '../services/config/importService.js';
 import * as jsonExSvc from '../services/config/jsonExchangeService.js';
 import * as afipSvc from '../services/afip/afipService.js';
-import { json, parseBody } from './http.js';
+import { saveUploadedImage } from '../services/config/uploadService.js';
+import { json, parseBody, parseBinaryBody } from './http.js';
 
 export async function handleConfigRoutes(req, res, pathname) {
   if (pathname === '/api/config' && req.method === 'GET') {
@@ -212,23 +213,23 @@ export async function handleConfigRoutes(req, res, pathname) {
   }
 
   if (pathname === '/api/importar/contactos' && req.method === 'POST') {
-    const b = await parseBody(req);
-    json(res, 200, importSvc.importContactos(b.rows || []));
+    const b = await parseBody(req, 5e6);
+    json(res, 200, importSvc.importContactos(b.rows || [], {}, { dryRun: Boolean(b.dryRun) }));
     return true;
   }
   if (pathname === '/api/importar/proveedores' && req.method === 'POST') {
-    const b = await parseBody(req);
-    json(res, 200, importSvc.importContactos(b.rows || [], { es_proveedor: true }));
+    const b = await parseBody(req, 5e6);
+    json(res, 200, importSvc.importContactos(b.rows || [], { es_proveedor: true }, { dryRun: Boolean(b.dryRun) }));
     return true;
   }
   if (pathname === '/api/importar/productos' && req.method === 'POST') {
-    const b = await parseBody(req);
-    json(res, 200, importSvc.importProductos(b.rows || []));
+    const b = await parseBody(req, 5e6);
+    json(res, 200, importSvc.importProductos(b.rows || [], { dryRun: Boolean(b.dryRun) }));
     return true;
   }
   if (pathname === '/api/importar/clientes' && req.method === 'POST') {
-    const b = await parseBody(req);
-    json(res, 200, importSvc.importContactos(b.rows || [], { es_cliente: true }));
+    const b = await parseBody(req, 5e6);
+    json(res, 200, importSvc.importContactos(b.rows || [], { es_cliente: true }, { dryRun: Boolean(b.dryRun) }));
     return true;
   }
 
@@ -253,7 +254,8 @@ export async function handleConfigRoutes(req, res, pathname) {
     const b = await parseBody(req, 10e6);
     const qs = new URL(req.url, 'http://localhost').searchParams;
     const mode = qs.get('mode') || b?.mode || 'upsert';
-    try { json(res, 200, jsonExSvc.importEntityJson(jsonImpMatch[1], b, { mode })); }
+    const dryRun = qs.get('dryRun') === '1' || qs.get('dryRun') === 'true' || Boolean(b?.dryRun);
+    try { json(res, 200, jsonExSvc.importEntityJson(jsonImpMatch[1], b, { mode, dryRun })); }
     catch (e) { json(res, 400, { error: e.message }); }
     return true;
   }
@@ -383,6 +385,22 @@ export async function handleConfigRoutes(req, res, pathname) {
     const ok = customFieldSvc.deleteCustomFieldDef(Number(cfMatch[1]));
     if (!ok) json(res, 404, { error: 'Campo personalizado no encontrado' });
     else json(res, 200, { ok: true });
+    return true;
+  }
+
+  if (pathname === '/api/uploads/imagen' && req.method === 'POST') {
+    try {
+      const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (contentType.startsWith('image/')) {
+        const buffer = await parseBinaryBody(req, 2 * 1024 * 1024);
+        json(res, 201, saveUploadedImage({ buffer, mimeType: contentType }));
+      } else {
+        const b = await parseBody(req, 3 * 1024 * 1024);
+        json(res, 201, saveUploadedImage({ dataUrl: b?.dataUrl || '' }));
+      }
+    } catch (e) {
+      json(res, e.status || 400, { error: e.message || 'Error al subir imagen' });
+    }
     return true;
   }
 

@@ -30,7 +30,7 @@ export function renderGroupedList(container, {
         const title = groupLabel ? groupLabel(key, items) : key;
         const summaries = columns
           .filter(c => typeof c.sum === 'function')
-          .map(c => `<span class="ve-group-sum">${esc(c.label)}: <strong>${c.sum(items)}</strong></span>`)
+          .map(c => `<span class="ve-group-sum">${esc(c.label)}: <strong>${c.sumHtml ? c.sum(items) : esc(c.sum(items))}</strong></span>`)
           .join('');
         return `
           <details class="ve-group" open>
@@ -70,6 +70,11 @@ export function renderHierarchyTree(container, {
   parentKey = 'padre_id',
   renderNode,
   emptyText = 'Sin registros.',
+  searchable = false,
+  searchPlaceholder = 'Filtrar árbol...',
+  getSearchText = (n) => `${n?.codigo || ''} ${n?.nombre || ''} ${n?.descripcion || ''}`,
+  onAddChild = null,
+  addChildLabel = '+ Hijo',
 } = {}) {
   if (!container) return;
   if (!rows.length) {
@@ -91,27 +96,86 @@ export function renderHierarchyTree(container, {
     }
   }
 
-  const seen = new Set();
-  const buildNode = (node, depth = 0) => {
-    const id = String(node[idKey]);
-    if (seen.has(id)) return '';
-    seen.add(id);
-    const kids = childrenMap.get(id) || [];
-    const body = renderNode ? renderNode(node, kids, depth) : `<strong>${esc(node.nombre ?? id)}</strong>`;
-    if (!kids.length) {
-      return `<div class="ve-tree-leaf" data-tree-id="${esc(id)}">${body}</div>`;
+  let query = container.__veTreeQuery || '';
+
+  const renderTree = () => {
+    const q = query.trim().toLowerCase();
+    const visibleIds = new Set();
+    if (q) {
+      const markAncestors = (nodeId) => {
+        let cur = byId.get(nodeId);
+        const guard = new Set();
+        while (cur && !guard.has(String(cur[idKey]))) {
+          const cid = String(cur[idKey]);
+          guard.add(cid);
+          visibleIds.add(cid);
+          const pid = cur[parentKey] !== null && cur[parentKey] !== undefined && cur[parentKey] !== '' ? String(cur[parentKey]) : null;
+          cur = pid ? byId.get(pid) : null;
+        }
+      };
+      for (const r of rows) {
+        if (String(getSearchText(r) || '').toLowerCase().includes(q)) {
+          markAncestors(String(r[idKey]));
+        }
+      }
     }
-    return `
-      <details class="ve-tree-node" open data-tree-id="${esc(id)}">
-        <summary class="ve-tree-summary">${body} <span class="badge badge-muted">${kids.length}</span></summary>
-        <div class="ve-tree-children">
-          ${kids.map(k => buildNode(k, depth + 1)).join('')}
-        </div>
-      </details>
-    `;
+
+    const seen = new Set();
+    const buildNode = (node, depth = 0) => {
+      const id = String(node[idKey]);
+      if (seen.has(id)) return '';
+      if (q && !visibleIds.has(id)) return '';
+      seen.add(id);
+      const kids = (childrenMap.get(id) || []).filter(k => !q || visibleIds.has(String(k[idKey])));
+      const body = renderNode ? renderNode(node, kids, depth) : `<strong>${esc(node.nombre ?? id)}</strong>`;
+      const addBtn = onAddChild
+        ? `<button type="button" class="btn btn-sm" data-tree-add-child="${esc(id)}">${esc(addChildLabel)}</button>`
+        : '';
+      if (!kids.length) {
+        return `<div class="ve-tree-leaf" data-tree-id="${esc(id)}"><div>${body}</div>${addBtn}</div>`;
+      }
+      return `
+        <details class="ve-tree-node" open data-tree-id="${esc(id)}">
+          <summary class="ve-tree-summary">${body} <span class="badge badge-muted">${kids.length}</span> ${addBtn}</summary>
+          <div class="ve-tree-children">
+            ${kids.map(k => buildNode(k, depth + 1)).join('')}
+          </div>
+        </details>
+      `;
+    };
+
+    const treeHtml = roots.map(r => buildNode(r, 0)).join('');
+    const host = container.querySelector('.ve-tree-host');
+    if (host) {
+      host.innerHTML = treeHtml
+        ? `<div class="ve-tree">${treeHtml}</div>`
+        : `<div class="empty-state">${esc(emptyText)}</div>`;
+      if (onAddChild) {
+        host.querySelectorAll('[data-tree-add-child]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const node = byId.get(btn.dataset.treeAddChild);
+            if (node) onAddChild(node);
+          });
+        });
+      }
+    }
   };
 
-  container.innerHTML = `<div class="ve-tree">${roots.map(r => buildNode(r, 0)).join('')}</div>`;
+  container.innerHTML = `
+    ${searchable ? `<div class="toolbar mb-sm"><input type="search" class="input-sm ve-tree-search" placeholder="${esc(searchPlaceholder)}" value="${esc(query)}" /></div>` : ''}
+    <div class="ve-tree-host"></div>
+  `;
+  if (searchable) {
+    const inp = container.querySelector('.ve-tree-search');
+    inp?.addEventListener('input', (e) => {
+      query = e.target.value;
+      container.__veTreeQuery = query;
+      renderTree();
+    });
+  }
+  renderTree();
 }
 
 /**

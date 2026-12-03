@@ -1,9 +1,10 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, fmtDate, badgeForEstado, renderPuntoVentaOptions, bindPuntoVentaSeq, bindNumeroPadding, getMetodosForCuenta, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions } from '../../lib/format.js';
+import { esc, fmtMoney, fmtDate, badgeForEstado, renderPuntoVentaOptions, bindPuntoVentaSeq, bindNumeroPadding, getMetodosForCuenta, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { renderMetaPanel } from '../../lib/metaPanel.js';
 import { printOrdenPago, printReciboCobro } from '../../lib/print/index.js';
 import { navigate } from '../../router.js';
 import {
+  mountDetailView,
   mountPageView,
   renderDataTable,
   renderSpreadsheetTable,
@@ -31,11 +32,11 @@ function renderTesoreriaRowActions(doc, tipo) {
   const delAttr = isPago ? 'data-del-pago' : 'data-del-cobro';
   return `
     <div class="actions">
-      <button type="button" class="btn btn-sm" ${printAttr}="${doc.id}">PDF</button>
-      <button type="button" class="btn btn-sm" ${metaAttr}="${doc.id}">Notas</button>
-      ${est === 'Borrador' ? `<button type="button" class="btn btn-sm btn-primary" ${confAttr}="${doc.id}">Confirmar</button>` : ''}
-      ${est === 'Confirmado' ? `<button type="button" class="btn btn-sm" ${anulAttr}="${doc.id}">Anular</button>` : ''}
-      ${est === 'Borrador' ? `<button type="button" class="btn btn-sm btn-danger" ${delAttr}="${doc.id}">Eliminar</button>` : ''}
+      ${renderActionBtn({ icon: 'pdf', title: 'Imprimir comprobante PDF', attrs: { [printAttr]: doc.id } })}
+      ${renderActionBtn({ icon: 'history', title: 'Notas y adjuntos', attrs: { [metaAttr]: doc.id } })}
+      ${est === 'Borrador' ? renderActionBtn({ icon: 'confirm', title: 'Confirmar', variant: 'primary', attrs: { [confAttr]: doc.id } }) : ''}
+      ${est === 'Confirmado' ? renderActionBtn({ icon: 'cancel', title: 'Anular', attrs: { [anulAttr]: doc.id } }) : ''}
+      ${est === 'Borrador' ? renderActionBtn({ icon: 'delete', title: 'Eliminar', variant: 'danger', attrs: { [delAttr]: doc.id } }) : ''}
     </div>
   `;
 }
@@ -61,7 +62,6 @@ export async function renderTesoreriaView() {
             <h2>Cuentas de Tesorería</h2>
             <span class="muted text-sm">Saldos actuales conciliados por partida doble.</span>
           </div>
-          <a href="/tesoreria/cuentas" data-link class="btn btn-sm btn-primary">Gestionar Cuentas</a>
         </div>
         <div id="tes-cuentas-table"></div>
       </div>
@@ -99,9 +99,6 @@ export async function renderTesoreriaView() {
       title: 'Tesorería',
       subtitle: 'Cuentas, recibos de cobro y órdenes de pago.',
       actions: [
-        { label: 'Flujo de Caja', href: '/tesoreria/flujo-caja' },
-        { label: `Cheques (${enCartera.length})`, href: '/tesoreria/cheques' },
-        { label: 'Cuentas', href: '/tesoreria/cuentas' },
         { label: '+ Nuevo Pago', href: '/tesoreria/pagos/nuevo' },
         { label: '+ Nuevo Cobro', href: '/tesoreria/cobros/nuevo', primary: true },
       ],
@@ -131,7 +128,7 @@ export async function renderTesoreriaView() {
                 {
                   label: 'Saldo Actual',
                   align: 'right',
-                  render: c => `<strong style="color:${Number(c.saldo_actual) >= 0 ? 'var(--color-primary)' : 'var(--color-accent)'};">${fmtMoney(c.saldo_actual)}</strong>`,
+                  render: c => `<strong class="${Number(c.saldo_actual) >= 0 ? 'text-primary' : 'text-accent'}">${fmtMoney(c.saldo_actual)}</strong>`,
                   sum: rows => `<strong>${fmtMoney(rows.reduce((s, r) => s + (Number(r.saldo_actual) || 0), 0))}</strong>`,
                 },
                 {
@@ -365,7 +362,7 @@ function mountMediosLines(container, cuentas, initialLines, { mode = 'cobro', ch
       if (!showChequeForm && !isEndoso) return '';
       if (showChequeForm) {
         return `
-          <div class="sx-2b6e94 mt-sm" style="padding:10px;border-radius:8px;border:1px solid var(--color-border);">
+          <div class="sx-2b6e94 mt-sm cheque-subpanel">
             <div class="text-xs muted mb-xs">Datos del Cheque (Medio #${idx + 1})</div>
             <div class="sx-372cd4">
               <input type="text" class="ml-ch-num w-130" data-idx="${idx}" value="${esc(l.ch_numero || '')}" placeholder="N° Cheque *" required />
@@ -391,7 +388,7 @@ function mountMediosLines(container, cuentas, initialLines, { mode = 'cobro', ch
         `;
       }
       return `
-        <div class="sx-2b6e94 mt-sm" style="padding:10px;border-radius:8px;border:1px solid var(--color-border);">
+        <div class="sx-2b6e94 mt-sm cheque-subpanel">
           <div class="sx-889c82">
             <span class="sx-e792ed">Cheque a endosar (Medio #${idx + 1}):</span>
             <select class="ml-ch-endoso sx-da5cd6" data-idx="${idx}" required>
@@ -660,50 +657,74 @@ export async function renderPagoFormView() {
   ]);
   const cuentasEgreso = planCuentas.filter(pc => pc.activo !== 0 && pc.imputable !== 0 && pc.tipo === 'egreso');
 
-  mountPageView(root, {
+  mountDetailView(root, {
     breadcrumb: { label: 'Volver a Pagos', href: '/tesoreria/pagos' },
     title: 'Nuevo Pago',
     subtitle: 'Registrar orden de pago a proveedor o gasto operativo.',
-    bodyHtml: `
-      <div class="card">
-        <form id="form-nuevo-pago" class="form-grid">
-          <label><span>Fecha *</span><input type="date" name="fecha" required value="${new Date().toISOString().slice(0, 10)}" /></label>
-          <label>
-            <span>Proveedor / Taller</span>
-            <select name="proveedor_id">
-              <option value="">-- Gasto operativo / Sin proveedor --</option>
-              ${proveedores.map(p => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}
-            </select>
-          </label>
-          <label><span>Categoría</span><input type="text" name="categoria_gasto" value="Proveedores" /></label>
-          <label>
-            <span>Cuenta Contable (Gasto)</span>
-            <select name="plan_cuenta_id">
-              <option value="">-- Automática --</option>
-              ${cuentasEgreso.map(pc => `<option value="${pc.id}">${esc(pc.codigo)} — ${esc(pc.nombre)}</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Punto de Venta</span>
-            <select name="punto_venta" id="pag-pv">${renderPuntoVentaOptions(puntosVenta, nextPagoSeq?.punto_venta)}</select>
-          </label>
-          <label><span>Comprobante</span><input type="text" name="numero" id="pag-num" value="${esc(nextPagoSeq?.numero || '')}" /></label>
-          <label class="full"><span>Concepto</span><input type="text" name="concepto" placeholder="Detalle del pago..." /></label>
-          <div class="full" id="pag-medios-box"></div>
-          <div class="full" id="pag-imputar-box"></div>
-          <div class="full card sx-12d3a3">
-            <div class="sx-fbf92c">
-              <strong>Retenciones Practicadas (Opcional)</strong>
-              <button type="button" class="btn btn-sm" id="btn-add-retencion">+ Agregar Retención</button>
+    badge: { text: 'Borrador', className: 'badge-muted' },
+    steps: [
+      { key: 'Borrador', label: 'Borrador' },
+      { key: 'Confirmado', label: 'Confirmado' },
+    ],
+    currentStep: 'Borrador',
+    kpis: [],
+    mainHtml: `
+      <form id="form-nuevo-pago" class="ve-doc-sheet">
+        <div class="ve-doc-sheet-title">Nueva Orden de Pago</div>
+        <div class="ve-doc-fields-grid">
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Fecha *</label>
+            <div class="ve-doc-field-ctrl"><input type="date" name="fecha" required value="${new Date().toISOString().slice(0, 10)}" /></div>
+          </div>
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Proveedor / Taller</label>
+            <div class="ve-doc-field-ctrl">
+              <select name="proveedor_id">
+                <option value="">-- Gasto operativo / Sin proveedor --</option>
+                ${proveedores.map(p => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}
+              </select>
             </div>
-            <div id="pag-retenciones-list" class="sx-685cf0"></div>
           </div>
-          <div class="full modal-footer">
-            <a href="/tesoreria/pagos" data-link class="btn">Cancelar</a>
-            <button type="submit" class="btn btn-primary">Registrar Pago</button>
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Categoría</label>
+            <div class="ve-doc-field-ctrl"><input type="text" name="categoria_gasto" value="Proveedores" /></div>
           </div>
-        </form>
-      </div>
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Cuenta Contable (Gasto)</label>
+            <div class="ve-doc-field-ctrl">
+              <select name="plan_cuenta_id">
+                <option value="">-- Automática --</option>
+                ${cuentasEgreso.map(pc => `<option value="${pc.id}">${esc(pc.codigo)} — ${esc(pc.nombre)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Punto de Venta</label>
+            <div class="ve-doc-field-ctrl"><select name="punto_venta" id="pag-pv">${renderPuntoVentaOptions(puntosVenta, nextPagoSeq?.punto_venta)}</select></div>
+          </div>
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Comprobante</label>
+            <div class="ve-doc-field-ctrl"><input type="text" name="numero" id="pag-num" value="${esc(nextPagoSeq?.numero || '')}" /></div>
+          </div>
+          <div class="ve-doc-field ve-doc-field-full">
+            <label class="ve-doc-field-label">Concepto</label>
+            <div class="ve-doc-field-ctrl"><input type="text" name="concepto" placeholder="Detalle del pago..." /></div>
+          </div>
+        </div>
+        <div class="mt-md" id="pag-medios-box"></div>
+        <div class="mt-md" id="pag-imputar-box"></div>
+        <div class="card mt-md sx-12d3a3">
+          <div class="sx-fbf92c">
+            <strong>Retenciones Practicadas (Opcional)</strong>
+            <button type="button" class="btn btn-sm" id="btn-add-retencion">+ Agregar Retención</button>
+          </div>
+          <div id="pag-retenciones-list" class="sx-685cf0"></div>
+        </div>
+        <div class="ve-doc-sheet-actions">
+          <a href="/tesoreria/pagos" data-link class="btn">Cancelar</a>
+          <button type="submit" class="btn btn-primary">Registrar Pago</button>
+        </div>
+      </form>
     `,
     onAfterMount: () => {
       const getPagoLineas = mountMediosLines(root.querySelector('#pag-medios-box'), cuentas, null, { mode: 'pago', chequesEnCartera });
@@ -927,35 +948,54 @@ export async function renderCobroFormView() {
     api('/api/secuencias/siguiente?tipo=cobro'),
   ]);
 
-  mountPageView(root, {
+  mountDetailView(root, {
     breadcrumb: { label: 'Volver a Cobros', href: '/tesoreria/cobros' },
     title: 'Nuevo Cobro',
     subtitle: 'Registrar recibo de cobro a cliente u otro ingreso.',
-    bodyHtml: `
-      <div class="card">
-        <form id="form-nuevo-cobro" class="form-grid">
-          <label><span>Fecha *</span><input type="date" name="fecha" required value="${new Date().toISOString().slice(0, 10)}" /></label>
-          <label>
-            <span>Cliente</span>
-            <select name="cliente_id">
-              <option value="">-- Otro ingreso / Sin cliente --</option>
-              ${clientes.map(c => `<option value="${c.id}">${esc(c.nombre)}</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Punto de Venta</span>
-            <select name="punto_venta" id="cob-pv">${renderPuntoVentaOptions(puntosVenta, nextCobroSeq?.punto_venta)}</select>
-          </label>
-          <label><span>Comprobante</span><input type="text" name="numero" id="cob-num" value="${esc(nextCobroSeq?.numero || '')}" /></label>
-          <label class="full"><span>Concepto</span><input type="text" name="concepto" placeholder="Detalle del cobro..." /></label>
-          <div class="full" id="cob-medios-box"></div>
-          <div class="full" id="cob-imputar-box"></div>
-          <div class="full modal-footer">
-            <a href="/tesoreria/cobros" data-link class="btn">Cancelar</a>
-            <button type="submit" class="btn btn-primary">Registrar Cobro</button>
+    badge: { text: 'Borrador', className: 'badge-muted' },
+    steps: [
+      { key: 'Borrador', label: 'Borrador' },
+      { key: 'Confirmado', label: 'Confirmado' },
+    ],
+    currentStep: 'Borrador',
+    kpis: [],
+    mainHtml: `
+      <form id="form-nuevo-cobro" class="ve-doc-sheet">
+        <div class="ve-doc-sheet-title">Nuevo Recibo de Cobro</div>
+        <div class="ve-doc-fields-grid">
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Fecha *</label>
+            <div class="ve-doc-field-ctrl"><input type="date" name="fecha" required value="${new Date().toISOString().slice(0, 10)}" /></div>
           </div>
-        </form>
-      </div>
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Cliente</label>
+            <div class="ve-doc-field-ctrl">
+              <select name="cliente_id">
+                <option value="">-- Otro ingreso / Sin cliente --</option>
+                ${clientes.map(c => `<option value="${c.id}">${esc(c.nombre)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Punto de Venta</label>
+            <div class="ve-doc-field-ctrl"><select name="punto_venta" id="cob-pv">${renderPuntoVentaOptions(puntosVenta, nextCobroSeq?.punto_venta)}</select></div>
+          </div>
+          <div class="ve-doc-field">
+            <label class="ve-doc-field-label">Comprobante</label>
+            <div class="ve-doc-field-ctrl"><input type="text" name="numero" id="cob-num" value="${esc(nextCobroSeq?.numero || '')}" /></div>
+          </div>
+          <div class="ve-doc-field ve-doc-field-full">
+            <label class="ve-doc-field-label">Concepto</label>
+            <div class="ve-doc-field-ctrl"><input type="text" name="concepto" placeholder="Detalle del cobro..." /></div>
+          </div>
+        </div>
+        <div class="mt-md" id="cob-medios-box"></div>
+        <div class="mt-md" id="cob-imputar-box"></div>
+        <div class="ve-doc-sheet-actions">
+          <a href="/tesoreria/cobros" data-link class="btn">Cancelar</a>
+          <button type="submit" class="btn btn-primary">Registrar Cobro</button>
+        </div>
+      </form>
     `,
     onAfterMount: () => {
       const getCobroLineas = mountMediosLines(root.querySelector('#cob-medios-box'), cuentas, null, { mode: 'cobro' });
@@ -1015,28 +1055,27 @@ function mountFacturasImputarBox(box, selectEl, dominio) {
       box.innerHTML = `
         <div class="card sx-12d3a3">
           <strong class="sx-292f4a">Imputar a Facturas Pendientes (Opcional)</strong>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th>Imputar</th><th>Fecha</th><th>Número</th><th class="num">Total</th><th class="num">Pendiente</th><th class="num">Monto a Imputar</th></tr></thead>
-              <tbody>
-                ${facturas.map(f => `
-                  <tr>
-                    <td><input type="checkbox" class="imp-chk" data-fid="${f.id}" /></td>
-                    <td>${fmtDate(f.fecha)}</td>
-                    <td><strong>${esc(f.numero || `#${f.id}`)}</strong></td>
-                    <td class="num">${fmtMoney(f.total)}</td>
-                    <td class="num">${fmtMoney(f.pendiente)}</td>
-                    <td class="num"><input type="number" step="0.01" min="0" max="${f.pendiente}" class="imp-monto sx-b00f41" data-fid="${f.id}" value="${f.pendiente.toFixed(2)}" disabled /></td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
+          <div id="imp-facturas-table"></div>
         </div>
       `;
+      renderDataTable(box.querySelector('#imp-facturas-table'), {
+        rows: facturas,
+        selectable: false,
+        sortable: false,
+        paginate: false,
+        emptyText: 'Sin facturas pendientes.',
+        columns: [
+          { label: 'Imputar', render: f => `<input type="checkbox" class="imp-chk" data-fid="${esc(f.id)}" />` },
+          { label: 'Fecha', render: f => fmtDate(f.fecha) },
+          { label: 'Número', render: f => `<strong>${esc(f.numero || `#${f.id}`)}</strong>` },
+          { label: 'Total', align: 'right', render: f => fmtMoney(f.total) },
+          { label: 'Pendiente', align: 'right', render: f => fmtMoney(f.pendiente) },
+          { label: 'Monto a Imputar', align: 'right', render: f => `<input type="number" step="0.01" min="0" max="${esc(f.pendiente)}" class="imp-monto sx-b00f41" data-fid="${esc(f.id)}" value="${Number(f.pendiente).toFixed(2)}" disabled />` },
+        ],
+      });
       box.querySelectorAll('.imp-chk').forEach(chk => {
         chk.addEventListener('change', () => {
-          const mIn = box.querySelector(`.imp-monto[data-fid="${chk.dataset.fid}"]`);
+          const mIn = box.querySelector(`.imp-monto[data-fid="${CSS.escape(chk.dataset.fid)}"]`);
           if (mIn) mIn.disabled = !chk.checked;
         });
       });
@@ -1048,7 +1087,7 @@ function mountFacturasImputarBox(box, selectEl, dominio) {
   return () => {
     const out = [];
     box.querySelectorAll('.imp-chk:checked').forEach(chk => {
-      const mIn = box.querySelector(`.imp-monto[data-fid="${chk.dataset.fid}"]`);
+      const mIn = box.querySelector(`.imp-monto[data-fid="${CSS.escape(chk.dataset.fid)}"]`);
       const m = Number(mIn?.value || 0);
       if (m > 0) out.push({ factura_id: Number(chk.dataset.fid), monto_imputado: m });
     });

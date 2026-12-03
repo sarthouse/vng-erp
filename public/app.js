@@ -1,4 +1,4 @@
-import { addRoute, initRouter } from './router.js';
+import { addRoute, initRouter, navigate } from './router.js';
 import { api, refreshKPIs, setOnUnauthorized, toast } from './lib/api.js';
 import { mountAppShell } from './lib/appShell.js';
 import { observeMoneyInputs } from './lib/format.js';
@@ -37,6 +37,7 @@ import { renderMeliView } from './views/comercial/meliView.js';
 import { renderComercialReglasView } from './views/comercial/comercialReglasView.js';
 import { renderCondicionesComercialesView } from './views/comercial/condicionesComercialesView.js';
 import { renderOrdenesCompraView } from './views/comercial/ordenesCompraView.js';
+import { renderOrdenCompraDetalleView } from './views/comercial/ordenCompraDetalleView.js';
 import { renderContactosView, renderContactoFormView } from './views/comercial/contactosView.js';
 import { renderCronogramaView } from './views/comercial/cronogramaView.js';
 
@@ -87,6 +88,8 @@ addRoute('/ventas', () => renderVentasView(), 'comercial.ver');
 addRoute('/woo', () => renderWooView(), 'comercial.ver');
 addRoute('/mercadolibre', () => renderMeliView(), 'comercial.ver');
 addRoute('/ordenes-compra', () => renderOrdenesCompraView(), 'comercial.ver');
+addRoute('/ordenes-compra/nueva', () => renderOrdenCompraDetalleView(), 'comercial.editar');
+addRoute('/ordenes-compra/:id', (_c, params) => renderOrdenCompraDetalleView(params), 'comercial.ver');
 addRoute('/ventas/reglas', () => renderComercialReglasView(), 'comercial.ver');
 addRoute('/condiciones-comerciales', () => renderCondicionesComercialesView(), 'comercial.ver');
 addRoute('/ventas/nueva', () => renderVentaFormView(), 'comercial.editar');
@@ -113,22 +116,22 @@ addRoute('/contabilidad/impuestos', () => renderImpuestosView(), 'contabilidad.v
 addRoute('/contabilidad/libros-fiscales', () => renderLibrosFiscalesView(), 'contabilidad.ver');
 addRoute('/contabilidad/posicion-iva', () => renderPosicionIvaView(), 'contabilidad.ver');
 addRoute('/contabilidad/activos-fijos', () => renderActivosFijosView(), 'contabilidad.ver');
-addRoute('/contabilidad/nomina', () => renderNominaView(), 'rrhh.ver');
-addRoute('/rrhh/liquidaciones', () => renderNominaView({ defaultTab: 'liquidaciones' }), 'rrhh.ver');
+addRoute('/contabilidad/nomina', () => renderNominaView({ section: 'liquidaciones' }), 'rrhh.ver');
+addRoute('/rrhh/liquidaciones', () => renderNominaView({ section: 'liquidaciones' }), 'rrhh.ver');
 addRoute('/rrhh/liquidaciones/nueva', () => renderLiquidacionDetalleView({ isNew: true }), 'rrhh.editar');
 addRoute('/rrhh/liquidaciones/:id', (_c, params) => renderLiquidacionDetalleView(params), 'rrhh.ver');
-addRoute('/rrhh/empleados', () => renderNominaView({ defaultTab: 'empleados' }), 'rrhh.ver');
+addRoute('/rrhh/empleados', () => renderNominaView({ section: 'empleados' }), 'rrhh.ver');
 addRoute('/rrhh/empleados/:id', (_c, params) => renderEmpleadoDetalleView(params), 'rrhh.ver');
-addRoute('/rrhh/licencias', () => renderNominaView({ defaultTab: 'licencias' }), 'rrhh.ver');
-addRoute('/rrhh/conceptos', () => renderNominaView({ defaultTab: 'conceptos' }), 'rrhh.ver');
+addRoute('/rrhh/licencias', () => renderNominaView({ section: 'licencias' }), 'rrhh.ver');
+addRoute('/rrhh/conceptos', () => renderNominaView({ section: 'conceptos' }), 'rrhh.ver');
 addRoute('/contabilidad/cierres', () => renderCierresYMonedasView(), 'contabilidad.ver');
 addRoute('/tesoreria/conciliacion', () => renderConciliacionBancariaView(), 'tesoreria.ver');
 
 addRoute('/inventario', () => renderInventarioView(), 'inventario.ver');
 addRoute('/inventario/flujo-stock', () => renderFlujoStockView(), 'inventario.ver');
-addRoute('/traslados', () => renderOperacionesStockView(), 'inventario.ver');
+addRoute('/traslados', () => navigate('/operaciones-stock?tipo=traslado'), 'inventario.ver');
 addRoute('/operaciones-stock', () => renderOperacionesStockView(), 'inventario.ver');
-addRoute('/remitos', () => renderOperacionesStockView(), 'inventario.ver');
+addRoute('/remitos', () => navigate('/operaciones-stock?tipo=remito_taller'), 'inventario.ver');
 addRoute('/operaciones-stock/nueva', () => renderOperacionStockFormView({ mode: 'operacion' }), 'inventario.editar');
 addRoute('/remitos/nuevo', () => renderOperacionStockFormView({ mode: 'remito' }), 'inventario.editar');
 addRoute('/operaciones-stock/:id', (_c, params) => renderOperacionStockDetalleView(params), 'inventario.ver');
@@ -146,8 +149,8 @@ addRoute('/ordenes', () => renderOrdenesView(), 'produccion.ver');
 addRoute('/ordenes/nueva', () => renderOrdenNuevaView(), 'produccion.editar');
 addRoute('/ordenes/:id', (_c, params) => renderOrdenDetalleView(params), 'produccion.ver');
 
-addRoute('/entregas', () => renderOperacionesStockView(), 'inventario.ver');
-addRoute('/entregas/nueva', () => renderOperacionStockFormView({ mode: 'operacion' }), 'inventario.editar');
+addRoute('/entregas', () => navigate('/operaciones-stock?tipo=entrega'), 'inventario.ver');
+addRoute('/entregas/nueva', () => navigate('/operaciones-stock/nueva'), 'inventario.editar');
 
 addRoute('/pendientes', () => renderPendientesView(), 'produccion.ver');
 addRoute('/configuracion', () => renderConfigView());

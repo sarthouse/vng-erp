@@ -1,0 +1,447 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { db, initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import { MODELS } from '../src/db/models.js';
+import { BaseRepository } from '../src/core/BaseRepository.js';
+import * as contactoSvc from '../src/services/comercial/contactoService.js';
+import { createContacto } from '../src/services/comercial/contactoService.js';
+import * as prodSvc from '../src/services/inventario/productoService.js';
+import { createPlantilla, getPlantillaById, updatePlantilla, listProductos } from '../src/services/inventario/productoService.js';
+import { getFlujoStockMatriz } from '../src/services/inventario/inventarioService.js';
+import * as ventaSvc from '../src/services/comercial/ventaService.js';
+import { createVenta, getVentaById } from '../src/services/comercial/ventaService.js';
+import * as compraSvc from '../src/services/comercial/compraService.js';
+import { createCompra, getCompraById } from '../src/services/comercial/compraService.js';
+import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
+import { getAsientoById } from '../src/services/finanzas/asientoService.js';
+import { getFacturaImputado } from '../src/services/finanzas/imputacionService.js';
+import { envioRepo, cuponRepo, recargoRepo, validarCupon } from '../src/services/comercial/comercialReglasService.js';
+import {
+  createTerminoPago,
+  createMetodoPago,
+  createListaPrecio,
+  addListaPrecioItem,
+  createProductoProveedor,
+  getContactoCondiciones,
+  resolverPrecioLista,
+  resolverPrecioCompra,
+} from '../src/services/comercial/condicionesComercialesService.js';
+import { createCobro } from '../src/services/finanzas/tesoreriaService.js';
+
+
+// === CMV y Notas de Crédito ===
+
+const productoRepo = new BaseRepository({ model: MODELS.productos });
+const ubicacionRepo = new BaseRepository({ model: MODELS.ubicaciones });
+const opStockRepo = new BaseRepository({ model: MODELS.operaciones_stock });
+const ventaRepo = new BaseRepository({ model: MODELS.ventas });
+
+function withIsolatedDb(fn) {
+  const dbName = `test_cmv_nc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  initDb(dbName);
+  try {
+    return runWithDatabase(dbName, () => fn());
+  } finally {
+    closeConnection(dbName);
+    for (const ext of ['', '-shm', '-wal']) {
+      fs.rmSync(`${getDbPath(dbName)}${ext}`, { force: true });
+    }
+  }
+}
+
+test('CMV automático al confirmar entrega de venta y reversión al anular', () => {
+  withIsolatedDb(() => {
+    const cliId = contactoSvc.createContacto({ nombre: 'Cliente CMV SA', cuit: '30-71111111-9', es_cliente: 1 });
+    const pltRes = prodSvc.createPlantilla({
+      nombre: 'Zapatilla CMV',
+      codigo: 'ZAP-CMV',
+      se_fabrica: false,
+      se_compra: true,
+      se_vende: true,
+      costo: 1200,
+      precio: 3000,
+      udm: 'pares',
+    });
+    const pltId = typeof pltRes === 'object' ? (pltRes.id ?? pltRes.plantilla_id) : pltRes;
+    const prod = productoRepo.query().where('plantilla_id', pltId).get();
+
+    // Ingresar stock inicial vía ajuste confirmado para tener existencia
+    const virtAjuste = ubicacionRepo.query().where('codigo', 'VIRT-AJUSTE').get().id;
+    const prodTerm = ubicacionRepo.query().where('codigo', 'PROD-TERM').get().id;
+    opStockSvc.createOperacionStock({
+      tipo: 'ajuste',
+      estado: 'Confirmado',
+      ubicacion_origen_id: virtAjuste,
+      ubicacion_destino_id: prodTerm,
+      motivo: 'Stock inicial CMV',
+      lineas: [{ producto_id: prod.id, cantidad: 10 }],
+    });
+
+    // Crear venta Confirmada (crea entrega Borrador) y luego entregarla
+    const ventaId = ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'interno',
+      tipo_comprobante: 'FC-X',
+      estado: 'Confirmada',
+      lineas: [{ producto_id: prod.id, cantidad: 4, precio_unitario: 3000, alicuota_iva: 0 }],
+    });
+
+    const opEntrega = opStockRepo.query()
+      .where('referencia_tipo', 'venta')
+      .where('referencia_id', ventaId)
+      .get();
+    assert.ok(opEntrega);
+    assert.equal(opEntrega.tipo, 'entrega');
+    assert.equal(opEntrega.estado, 'Borrador');
+
+    opStockSvc.confirmarOperacionStock(opEntrega.id);
+
+    const opAfter = opStockRepo.findById(opEntrega.id);
+    assert.ok(opAfter.cmv_asiento_id, 'Debe generar cmv_asiento_id en la operación de entrega');
+    const vtaAfter = ventaRepo.findById(ventaId);
+    assert.equal(vtaAfter.cmv_asiento_id, opAfter.cmv_asiento_id);
+
+    const cmvAsiento = getAsientoById(opAfter.cmv_asiento_id);
+    assert.equal(cmvAsiento.asiento.tipo_origen, 'operacion_stock_cmv');
+    const totalDebe = cmvAsiento.lineas.reduce((s, l) => s + Number(l.debe || 0), 0);
+    const totalHaber = cmvAsiento.lineas.reduce((s, l) => s + Number(l.haber || 0), 0);
+    assert.equal(totalDebe, 4800); // 4 * 1200
+    assert.equal(totalHaber, 4800);
+
+    // Anular entrega debe revertir el asiento de CMV
+    opStockSvc.anularOperacionStock(opEntrega.id);
+    const cmvOrigAfter = getAsientoById(opAfter.cmv_asiento_id);
+    assert.equal(cmvOrigAfter.asiento.estado, 'Revertido');
+    assert.ok(cmvOrigAfter.asiento.asiento_reversion_id, 'Debe existir contra-asiento de reversión de CMV');
+  });
+});
+
+test('Notas de Crédito vinculadas en Ventas y Compras: stock inverso, asiento invertido e imputación automática', () => {
+  withIsolatedDb(() => {
+    const cliId = contactoSvc.createContacto({ nombre: 'Cliente NC SA', cuit: '30-72222222-9', es_cliente: 1 });
+    const provId = contactoSvc.createContacto({ nombre: 'Proveedor NC SA', cuit: '30-73333333-9', es_proveedor: 1 });
+
+    const pltRes = prodSvc.createPlantilla({
+      nombre: 'Insumo NC',
+      codigo: 'INS-NC',
+      se_fabrica: false,
+      se_compra: true,
+      se_vende: true,
+      costo: 500,
+      precio: 1000,
+      udm: 'unidades',
+    });
+    const pltId = typeof pltRes === 'object' ? (pltRes.id ?? pltRes.plantilla_id) : pltRes;
+    const prod = productoRepo.query().where('plantilla_id', pltId).get();
+
+    // 1. Compra Confirmada con recepción inmediata (5 unidades a $500)
+    const cmpId = compraSvc.createCompra({
+      contacto_id: provId,
+      caracter: 'interno',
+      tipo_comprobante: 'FC-X',
+      estado: 'Confirmado',
+      recibir_inmediato: true,
+      lineas: [{ producto_id: prod.id, cantidad: 5, precio_unitario: 500, alicuota_iva: 0 }],
+    });
+    assert.equal(Number(productoRepo.findById(prod.id).stock), 5);
+
+    // Emitir NC parcial desde Compra (devuelve 2 unidades = $1000)
+    const ncCmpId = compraSvc.generarNotaCreditoDesdeCompra(cmpId, {
+      lineas: [{ producto_id: prod.id, cantidad: 2 }],
+    });
+    const ncCmp = compraSvc.getCompraById(ncCmpId);
+    assert.equal(ncCmp.compra.clase_documento, 'nota_credito');
+    assert.equal(ncCmp.compra.comprobante_origen_id, cmpId);
+    assert.equal(ncCmp.compra.tipo_comprobante, 'INT');
+    assert.equal(Number(productoRepo.findById(prod.id).stock), 3); // 5 - 2 = 3
+    assert.equal(getFacturaImputado('compras', cmpId), 1000);
+    assert.ok(ncCmp.compra.asiento_id);
+
+    // 2. Venta Entregada desde DEP-CENTRAL (3 unidades a $1000 = $3000)
+    const depCentralId = ubicacionRepo.query().where('codigo', 'DEP-CENTRAL').get().id;
+    const vtaId = ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'interno',
+      tipo_comprobante: 'FC-X',
+      ubicacion_id: depCentralId,
+      estado: 'Entregada',
+      lineas: [{ producto_id: prod.id, cantidad: 3, udm: 'unidades', precio_unitario: 1000, alicuota_iva: 0 }],
+    });
+    assert.equal(Number(productoRepo.findById(prod.id).stock), 0);
+
+    // Emitir NC parcial desde Venta (devuelve 1 unidad = $1000)
+    const ncVtaId = ventaSvc.generarNotaCreditoDesdeVenta(vtaId, {
+      lineas: [{ producto_id: prod.id, cantidad: 1 }],
+    });
+    const ncVta = ventaSvc.getVentaById(ncVtaId);
+    assert.equal(ncVta.venta.clase_documento, 'nota_credito');
+    assert.equal(ncVta.venta.comprobante_origen_id, vtaId);
+    assert.equal(ncVta.venta.tipo_comprobante, 'NC-X');
+    assert.equal(Number(productoRepo.findById(prod.id).stock), 1); // 0 + 1 = 1
+    assert.equal(getFacturaImputado('ventas', vtaId), 1000);
+    assert.ok(ncVta.venta.asiento_id);
+  });
+});
+
+
+// === Reglas Comerciales (Envíos, Cupones, Recargos) ===
+
+const TEST_DB_REGLAS = 'test_suite_comercial_reglas';
+
+function cleanupDb_REGLAS() {
+  closeConnection(TEST_DB_REGLAS);
+  for (const ext of ['', '-shm', '-wal']) {
+    const f = `./db/${TEST_DB_REGLAS}.sqlite${ext}`;
+    if (fs.existsSync(f)) fs.unlinkSync(f);
+  }
+}
+
+test('Envíos, Cupones y Recargos: facturan en venta_lineas sin mover stock ni salir en remito', (t) => {
+  cleanupDb_REGLAS();
+  initDb(TEST_DB_REGLAS);
+  t.after(() => cleanupDb_REGLAS());
+
+  runWithDatabase(TEST_DB_REGLAS, () => {
+    const cliId = contactoSvc.createContacto({ nombre: 'Cliente Woo Test', es_cliente: true, condicion_iva: 'Consumidor Final' });
+    const pltId = prodSvc.createPlantilla({ nombre: 'Zapatilla Urbana', tipo: 'almacenable', se_vende: 1, se_compra: 0 });
+    const prod = db.prepare('SELECT id FROM productos WHERE plantilla_id = ?').get(pltId);
+
+    envioRepo.create({ nombre: 'Correo Argentino', tipo_tarifa: 'fijo', precio: 500, alicuota_iva: 21, activo: 1 });
+    cuponRepo.create({ codigo: 'PROMO10', tipo: 'porcentaje', valor: 10, alicuota_iva: 21, usos_maximos: 5, activo: 1 });
+    recargoRepo.create({ nombre: '3 Cuotas', tipo: 'porcentaje', valor: 5, alicuota_iva: 21, activo: 1 });
+
+    const val = validarCupon({ codigo: 'promo10', subtotal: 1000 });
+    assert.equal(val.descuento, 100);
+
+    const vtaId = ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FA-B',
+      fecha: '2026-11-14',
+      cupon_codigo: 'PROMO10',
+      external_source: 'woocommerce',
+      external_id: 'WC-1001',
+      lineas: [
+        { producto_id: prod.id, tipo_linea: 'producto', descripcion: 'Zapatilla Urbana', cantidad: 1, precio_unitario: 1000, alicuota_iva: 21 },
+        { tipo_linea: 'envio', descripcion: 'Envío: Correo Argentino', cantidad: 1, precio_unitario: 500, alicuota_iva: 21 },
+        { tipo_linea: 'descuento', descripcion: 'Descuento Cupón PROMO10', cantidad: 1, precio_unitario: -100, alicuota_iva: 21 },
+        { tipo_linea: 'recargo', descripcion: 'Recargo: 3 Cuotas', cantidad: 1, precio_unitario: 70, alicuota_iva: 21 },
+      ],
+    });
+
+    const vta = ventaSvc.getVentaById(vtaId);
+    assert.equal(vta.venta.neto, 1470);
+    assert.equal(vta.venta.external_source, 'woocommerce');
+    assert.equal(vta.venta.external_id, 'WC-1001');
+    assert.equal(vta.lineas.length, 4);
+
+    // El cupón debe incrementar usos_actuales
+    const cup = db.prepare("SELECT usos_actuales FROM cupones WHERE codigo = 'PROMO10'").get();
+    assert.equal(cup.usos_actuales, 1);
+
+    // La operación de stock / remito solo debe contener el producto físico (1 línea)
+    const op = db.prepare("SELECT id FROM operaciones_stock WHERE referencia_tipo = 'venta' AND referencia_id = ?").get(vtaId);
+    assert.ok(op);
+    const opLineas = db.prepare('SELECT * FROM operacion_stock_lineas WHERE operacion_id = ?').all(op.id);
+    assert.equal(opLineas.length, 1);
+    assert.equal(opLineas[0].producto_id, prod.id);
+  });
+});
+
+
+// === Condiciones Comerciales ===
+
+const TEST_DB_COND = 'test_suite_condiciones_comerciales';
+
+test('Términos de pago (compra/venta), Métodos de pago, Tarifas por variante y Cuentas contables por plantilla', () => {
+  for (const ext of ['', '-shm', '-wal']) {
+    fs.rmSync(`${getDbPath(TEST_DB_COND)}${ext}`, { force: true });
+  }
+  initDb(TEST_DB_COND);
+  try {
+    runWithDatabase(TEST_DB_COND, () => {
+      const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const tpVentaId = createTerminoPago({ nombre: `Test Venta 45d ${uid}`, dias: 45 });
+      const tpCompraId = createTerminoPago({ nombre: `Test Compra 60d ${uid}`, dias: 60 });
+      const mpId = createMetodoPago({ nombre: `Transferencia VIP ${uid}`, tipo: 'banco', requiere_referencia: true });
+
+      const ctaVentaCustom = db.prepare("SELECT id FROM plan_cuentas WHERE tipo = 'ingreso' AND imputable = 1 ORDER BY id DESC LIMIT 1").get();
+      const ctaCompraCustom = db.prepare("SELECT id FROM plan_cuentas WHERE tipo = 'egreso' AND imputable = 1 ORDER BY id DESC LIMIT 1").get();
+
+      const ptId = createPlantilla({
+        nombre: `Zapato Clásico Test ${uid}`,
+        codigo: `ZCT-${uid}`,
+        tipo: 'almacenable',
+        se_vende: 1,
+        se_compra: 1,
+        precio: 1000,
+        costo: 400,
+        cuenta_venta_id: ctaVentaCustom?.id || null,
+        cuenta_compra_id: ctaCompraCustom?.id || null,
+      });
+      const prod = db.prepare('SELECT id FROM productos WHERE plantilla_id = ? LIMIT 1').get(ptId);
+      assert.ok(prod?.id);
+
+      const lpId = createListaPrecio({
+        nombre: `Lista Gremio Test ${uid}`,
+        descuento_pct: 10,
+        items: [
+          { producto_id: prod.id, precio_fijo: 750, cantidad_minima: 10 },
+        ],
+      });
+
+      const cliId = createContacto({
+        nombre: 'Cliente/Proveedor Gremio SRL',
+        es_cliente: 1,
+        es_proveedor: 1,
+        condicion_iva: 'Responsable Inscripto',
+        termino_pago_id: tpVentaId,
+        termino_pago_compra_id: tpCompraId,
+        metodo_pago_id: mpId,
+        lista_precio_id: lpId,
+      });
+
+      createProductoProveedor({
+        plantilla_id: ptId,
+        producto_id: prod.id,
+        contacto_id: cliId,
+        codigo_proveedor: 'PROV-ZCT-1',
+        precio: 350,
+        cantidad_minima: 1,
+        lead_time_dias: 7,
+      });
+      createProductoProveedor({
+        plantilla_id: ptId,
+        producto_id: prod.id,
+        contacto_id: cliId,
+        codigo_proveedor: 'PROV-ZCT-10',
+        precio: 310,
+        cantidad_minima: 10,
+        lead_time_dias: 5,
+      });
+
+      const cond = getContactoCondiciones(cliId);
+      assert.equal(cond.termino_pago_id, tpVentaId);
+      assert.equal(cond.termino_pago_compra_id, tpCompraId);
+      assert.equal(cond.metodo_pago_id, mpId);
+      assert.equal(cond.lista_precio_id, lpId);
+
+      // Resolución de precio venta: qty 2 aplica 10% global ($900), qty 10 aplica regla fija ($750)
+      assert.equal(resolverPrecioLista({ contacto_id: cliId, producto_id: prod.id, cantidad: 2 }).precio_unitario, 900);
+      assert.equal(resolverPrecioLista({ contacto_id: cliId, producto_id: prod.id, cantidad: 10 }).precio_unitario, 750);
+
+      // Resolución de precio compra por variante y cantidad mínima
+      assert.equal(resolverPrecioCompra({ contacto_id: cliId, producto_id: prod.id, cantidad: 3 }).precio_unitario, 350);
+      assert.equal(resolverPrecioCompra({ contacto_id: cliId, producto_id: prod.id, cantidad: 12 }).precio_unitario, 310);
+
+      // Venta sin fecha_vencimiento ni precio_unitario: hereda condiciones del contacto e imputa cuenta_venta_id
+      const ventaId = createVenta({
+        fecha: '2026-11-01',
+        contacto_id: cliId,
+        caracter: 'interno',
+        tipo_comprobante: 'FX',
+        estado: 'Confirmada',
+        lineas: [
+          { producto_id: prod.id, descripcion: 'Zapato Clásico', cantidad: 10, udm: 'pares' },
+        ],
+      });
+      const ventaData = getVentaById(ventaId);
+      assert.equal(ventaData.venta.termino_pago_id, tpVentaId);
+      assert.equal(ventaData.venta.metodo_pago_id, mpId);
+      assert.equal(ventaData.venta.lista_precio_id, lpId);
+      assert.equal(ventaData.venta.fecha_vencimiento, '2026-12-16'); // 2026-11-01 + 45 días
+      assert.equal(ventaData.lineas[0].precio_unitario, 750);
+      assert.equal(ventaData.venta.total, 7500);
+      if (ctaVentaCustom?.id) {
+        const vtaAsientoHaber = db.prepare(`
+          SELECT al.plan_cuenta_id FROM asiento_lineas al
+          JOIN asientos a ON a.id = al.asiento_id
+          WHERE a.tipo_origen = 'venta' AND a.origen_id = ? AND al.haber > 0
+        `).get(ventaId);
+        assert.equal(vtaAsientoHaber.plan_cuenta_id, ctaVentaCustom.id);
+      }
+
+      // Compra sin fecha_vencimiento ni precio_unitario: hereda termino_pago_compra_id (60d) y tarifa proveedor ($310)
+      const compraId = createCompra({
+        fecha: '2026-11-01',
+        contacto_id: cliId,
+        caracter: 'interno',
+        tipo_comprobante: 'FX',
+        estado: 'Confirmado',
+        lineas: [
+          { producto_id: prod.id, descripcion: 'Zapato Clásico', cantidad: 10, udm: 'pares', alicuota_iva: 0 },
+        ],
+      });
+      const compraData = getCompraById(compraId);
+      assert.equal(compraData.compra.termino_pago_id, tpCompraId);
+      assert.equal(compraData.compra.metodo_pago_id, mpId);
+      assert.equal(compraData.compra.fecha_vencimiento, '2026-12-31'); // 2026-11-01 + 60 días
+      assert.equal(compraData.lineas[0].precio_unitario, 310);
+      assert.equal(compraData.compra.total, 3100);
+      if (ctaCompraCustom?.id) {
+        assert.equal(compraData.lineas[0].plan_cuenta_id, ctaCompraCustom.id);
+      }
+
+      // Cobro con metodo_pago_id
+      const ctaBanco = db.prepare("SELECT id FROM cuentas WHERE tipo = 'banco' LIMIT 1").get();
+      const cobroId = createCobro({
+        fecha: '2026-11-05',
+        contacto_id: cliId,
+        venta_id: ventaId,
+        cuenta_id: ctaBanco.id,
+        metodo_pago_id: mpId,
+        metodo: 'Transferencia',
+        monto: 7500,
+      });
+      const cobroRow = db.prepare('SELECT metodo_pago_id, metodo FROM cobros WHERE id = ?').get(cobroId);
+      assert.equal(cobroRow.metodo_pago_id, mpId);
+      assert.equal(cobroRow.metodo, 'Transferencia');
+
+      // Impuestos 1-N de venta y compra en plantillas y propagación a productos
+      const impIva105 = db.prepare("SELECT id FROM impuestos_config WHERE tipo = 'iva' AND alicuota_defecto = 10.5 LIMIT 1").get();
+      const impIva27 = db.prepare("SELECT id FROM impuestos_config WHERE tipo = 'iva' AND alicuota_defecto = 27 LIMIT 1").get();
+      const impPerc = db.prepare("SELECT id FROM impuestos_config WHERE tipo = 'percepcion' LIMIT 1").get();
+
+      if (impIva105 && impIva27) {
+        const ventaTaxIds = impPerc ? [impIva105.id, impPerc.id] : [impIva105.id];
+        const compraTaxIds = [impIva27.id];
+        updatePlantilla(ptId, {
+          impuestos_venta_ids: ventaTaxIds,
+          impuestos_compra_ids: compraTaxIds,
+        });
+        const ptLoaded = getPlantillaById(ptId);
+        assert.deepEqual(ptLoaded.plantilla.impuestos_venta_ids, ventaTaxIds);
+        assert.deepEqual(ptLoaded.plantilla.impuestos_compra_ids, compraTaxIds);
+        assert.equal(ptLoaded.plantilla.alicuota_iva, 10.5);
+        assert.equal(ptLoaded.plantilla.alicuota_iva_compra, 27);
+
+        const prods = listProductos({ plantilla_id: ptId });
+        assert.ok(prods.length >= 1);
+        assert.deepEqual(prods[0].impuestos_venta_ids, ventaTaxIds);
+        assert.deepEqual(prods[0].impuestos_compra_ids, compraTaxIds);
+        assert.equal(prods[0].alicuota_iva, 10.5);
+        assert.equal(prods[0].alicuota_iva_compra, 27);
+      }
+
+      // Flujo y Proyección de Stock (Matriz MRP + Serie para Gráfico)
+      const flujoStock = getFlujoStockMatriz({
+        granularidad: 'semana',
+        hist_periodos: 2,
+        proy_periodos: 4,
+        producto_id: prod.id,
+      });
+      assert.ok(Array.isArray(flujoStock.periods));
+      assert.equal(flujoStock.periods.length, 7); // 2 hist + 1 actual + 4 proy
+      assert.ok(Array.isArray(flujoStock.rows));
+      assert.ok(Array.isArray(flujoStock.product_rows));
+      assert.equal(flujoStock.product_rows.length, 1);
+      assert.equal(flujoStock.chart_series.length, 7);
+    });
+  } finally {
+    closeConnection(TEST_DB_COND);
+    for (const ext of ['', '-shm', '-wal']) {
+      fs.rmSync(`${getDbPath(TEST_DB_COND)}${ext}`, { force: true });
+    }
+  }
+});

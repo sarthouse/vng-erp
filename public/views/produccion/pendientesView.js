@@ -1,5 +1,5 @@
 import { api, refreshKPIs, toast } from '../../lib/api.js';
-import { esc, badgeForEstado, fmtNum } from '../../lib/format.js';
+import { esc, badgeForEstado, fmtNum, renderActionBtn } from '../../lib/format.js';
 import { renderDataTable, renderKpiStrip } from '../../lib/engine/index.js';
 import { showConfirmModal } from '../../lib/engine/index.js';
 
@@ -86,8 +86,8 @@ export async function renderPendientesView() {
         label: 'Acciones',
         render: e => `
           <div class="actions">
-            <button type="button" class="btn btn-sm btn-primary" data-conf-ent="${e.id}">Confirmar Entrega</button>
-            <a href="/operaciones-stock/${e.id}" data-link class="btn btn-sm">Abrir</a>
+            ${renderActionBtn({ icon: 'confirm', title: 'Confirmar entrega', variant: 'primary', attrs: { 'data-conf-ent': e.id } })}
+            ${renderActionBtn({ icon: 'view', title: 'Abrir operación', href: `/operaciones-stock/${e.id}` })}
           </div>
         `,
       },
@@ -105,7 +105,7 @@ export async function renderPendientesView() {
       { label: 'Entrega Obj.', key: 'fecha_objetivo' },
       {
         label: 'Acciones',
-        render: o => `<a href="/ordenes/${o.id}" data-link class="btn btn-sm">Abrir Orden</a>`,
+        render: o => renderActionBtn({ icon: 'view', title: 'Abrir orden', href: `/ordenes/${o.id}` }),
       },
     ],
   });

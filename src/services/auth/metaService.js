@@ -20,7 +20,7 @@ function getDbUploadsDir() {
 }
 
 export const VALID_ENTIDADES = new Set([
-  'compra', 'venta', 'movimiento', 'pago', 'cobro', 'orden', 'operacion_stock',
+  'compra', 'venta', 'movimiento', 'pago', 'cobro', 'orden', 'orden_compra', 'operacion_stock',
   'receta', 'pedido', 'presupuesto', 'contacto', 'plantilla', 'tarea',
 ]);
 
@@ -102,8 +102,46 @@ export function deleteAdjunto(adjuntoId) {
 }
 
 export function getMetaBundle(tipo, id) {
-  return {
-    notas: listNotas(tipo, id),
-    adjuntos: listAdjuntos(tipo, id),
-  };
+  return defaultMetaService.getMetaBundle(tipo, id);
 }
+
+export class MetaService {
+  constructor(deps = {}) {
+    this.notaRepo = deps.notaRepo || notaRepo;
+    this.adjuntoRepo = deps.adjuntoRepo || adjuntoRepo;
+  }
+
+  listNotas(tipo, id) {
+    assertTipo(tipo);
+    return this.notaRepo.findWhere({ entidad_tipo: tipo, entidad_id: Number(id) }, { orderBy: 'id DESC' });
+  }
+
+  addNota({ tipo, id, contenido, user }) {
+    assertTipo(tipo);
+    const text = String(contenido || '').trim();
+    if (!text) throw new Error('La nota no puede estar vacía');
+    return this.notaRepo.create({
+      entidad_tipo: tipo,
+      entidad_id: Number(id),
+      contenido: text,
+    }, user);
+  }
+
+  deleteNota(notaId) {
+    this.notaRepo.delete(Number(notaId));
+  }
+
+  listAdjuntos(tipo, id) {
+    assertTipo(tipo);
+    return this.adjuntoRepo.findWhere({ entidad_tipo: tipo, entidad_id: Number(id) }, { orderBy: 'id DESC' });
+  }
+
+  getMetaBundle(tipo, id) {
+    return {
+      notas: this.listNotas(tipo, id),
+      adjuntos: this.listAdjuntos(tipo, id),
+    };
+  }
+}
+
+export const defaultMetaService = new MetaService();

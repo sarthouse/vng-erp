@@ -131,8 +131,40 @@ function syncProductoVariantesJoin(productoId, combo) {
   }
 }
 
-export function syncVariantesForPlantilla(plantillaId, defaults = {}) {
-  const plantilla = plantillaRepo.findById(plantillaId);
+export class ProductoService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    plantillaRepo: plRepo = plantillaRepo,
+    productoRepo: pRepo = productoRepo,
+    historialPreciosRepo: hpRepo = historialPreciosRepo,
+    plantillaImpuestoRepo: piRepo = plantillaImpuestoRepo,
+    impuestoConfigRepo: icRepo = impuestoConfigRepo,
+    categoriaRepo: cRepo = categoriaRepo,
+    unidadRepo: uRepo = unidadRepo,
+    varianteRepo: vaRepo = varianteRepo,
+    productoVarianteRepo: pvRepo = productoVarianteRepo,
+    recetaRepo: rRepo = recetaRepo,
+    vPlantillaRepo: vpRepo = vPlantillaRepo,
+    vProductoRepo: vprRepo = vProductoRepo,
+  } = {}) {
+    this.plantillaRepo = plRepo;
+    this.productoRepo = pRepo;
+    this.historialPreciosRepo = hpRepo;
+    this.plantillaImpuestoRepo = piRepo;
+    this.impuestoConfigRepo = icRepo;
+    this.categoriaRepo = cRepo;
+    this.unidadRepo = uRepo;
+    this.varianteRepo = vaRepo;
+    this.productoVarianteRepo = pvRepo;
+    this.recetaRepo = rRepo;
+    this.vPlantillaRepo = vpRepo;
+    this.vProductoRepo = vprRepo;
+  }
+
+  syncVariantesForPlantilla(plantillaId, defaults = {}) {
+    const plantilla = this.plantillaRepo.findById(plantillaId);
   if (!plantilla) return [];
 
   const atributos = parseJson(plantilla.atributos_json, []);
@@ -188,7 +220,7 @@ export function syncVariantesForPlantilla(plantillaId, defaults = {}) {
     .all();
 }
 
-export function listPlantillas({ se_fabrica, se_compra, se_vende, tipo, categoria, search } = {}) {
+  listPlantillas({ se_fabrica, se_compra, se_vende, tipo, categoria, search } = {}) {
   const rows = vPlantillaRepo.query('pt')
     .select(
       'pt.*',
@@ -226,7 +258,7 @@ export function listPlantillas({ se_fabrica, se_compra, se_vende, tipo, categori
   });
 }
 
-export function getPlantillaById(id) {
+  getPlantillaById(id) {
   const plantilla = vPlantillaRepo.query('pt')
     .select('pt.*', "COALESCE(c.nombre, '') as proveedor_nombre")
     .leftJoin('contactos', 'c', 'c.id', 'pt.proveedor_id')
@@ -260,7 +292,7 @@ export function getPlantillaById(id) {
   };
 }
 
-export function createPlantilla(b) {
+  createPlantilla(b) {
   const nombre = (b.nombre || '').trim();
   if (!nombre) throw new Error('El nombre de la plantilla es obligatorio');
   const atributos = Array.isArray(b.atributos) ? b.atributos : [];
@@ -313,7 +345,7 @@ export function createPlantilla(b) {
 
     syncPlantillaImpuestosJoin(id, impVentaIds, impCompraIds);
 
-    syncVariantesForPlantilla(id, {
+    this.syncVariantesForPlantilla(id, {
       costo: b.costo || 0,
       precio: b.precio || 0,
       minimo_compra: b.minimo_compra || 0,
@@ -325,7 +357,7 @@ export function createPlantilla(b) {
   });
 }
 
-export function updatePlantilla(id, b) {
+  updatePlantilla(id, b) {
   const existing = plantillaRepo.findById(id);
   if (!existing) return false;
 
@@ -376,16 +408,16 @@ export function updatePlantilla(id, b) {
   return plantillaRepo.transaction(() => {
     plantillaRepo.update(id, payload);
     syncPlantillaImpuestosJoin(id, impVentaIds, impCompraIds);
-    syncVariantesForPlantilla(id);
+    this.syncVariantesForPlantilla(id);
     return true;
   });
 }
 
-export function deletePlantilla(id) {
-  return plantillaRepo.delete(id);
-}
+  deletePlantilla(id) {
+    return this.plantillaRepo.delete(id);
+  }
 
-export function listProductos({ plantilla_id, se_compra, se_fabrica, se_vende, tipo } = {}) {
+  listProductos({ plantilla_id, se_compra, se_fabrica, se_vende, tipo } = {}) {
   const rows = vProductoRepo.query('p')
     .select(
       'p.*',
@@ -425,7 +457,7 @@ export function listProductos({ plantilla_id, se_compra, se_fabrica, se_vende, t
   });
 }
 
-export function registrarHistorialCostoPrecio({
+  registrarHistorialCostoPrecio({
   producto_id,
   plantilla_id,
   costo_anterior,
@@ -459,43 +491,57 @@ export function registrarHistorialCostoPrecio({
   });
 }
 
-export function listHistorialPrecios({ plantilla_id, producto_id, limit = 100 } = {}) {
-  const qb = historialPreciosRepo.query('h')
-    .select('h.*', 'p.nombre as producto_nombre', 'p.sku as producto_sku')
-    .leftJoin('productos', 'p', 'p.id', 'h.producto_id')
-    .orderBy('h.id', 'DESC')
-    .limit(Number(limit) || 100);
-  if (plantilla_id) qb.where('h.plantilla_id', Number(plantilla_id));
-  if (producto_id) qb.where('h.producto_id', Number(producto_id));
-  return qb.all();
+  listHistorialPrecios({ plantilla_id, producto_id, limit = 100 } = {}) {
+    const qb = this.historialPreciosRepo.query('h')
+      .select('h.*', 'p.nombre as producto_nombre', 'p.sku as producto_sku')
+      .leftJoin('productos', 'p', 'p.id', 'h.producto_id')
+      .orderBy('h.id', 'DESC')
+      .limit(Number(limit) || 100);
+    if (plantilla_id) qb.where('h.plantilla_id', Number(plantilla_id));
+    if (producto_id) qb.where('h.producto_id', Number(producto_id));
+    return qb.all();
+  }
+
+  updateProducto(id, b, meta = {}) {
+    const existing = this.productoRepo.findById(id);
+    if (!existing) return false;
+    const nextCosto = b.costo !== undefined ? Number(b.costo) : (existing.costo ?? 0);
+    const nextPrecio = b.precio !== undefined ? Number(b.precio) : (existing.precio ?? 0);
+    this.productoRepo.update(id, {
+      sku: b.sku !== undefined ? String(b.sku).trim() : existing.sku,
+      codigo_barras: b.codigo_barras !== undefined ? String(b.codigo_barras).trim() : (existing.codigo_barras || ''),
+      costo: nextCosto,
+      precio: nextPrecio,
+      minimo_compra: b.minimo_compra !== undefined ? Number(b.minimo_compra) : existing.minimo_compra,
+      stock_minimo: b.stock_minimo !== undefined ? Number(b.stock_minimo) : existing.stock_minimo,
+      ...(b.custom_fields !== undefined ? { custom_fields: b.custom_fields } : {}),
+    });
+    this.registrarHistorialCostoPrecio({
+      producto_id: existing.id,
+      plantilla_id: existing.plantilla_id,
+      costo_anterior: existing.costo ?? 0,
+      costo_nuevo: nextCosto,
+      precio_anterior: existing.precio ?? 0,
+      precio_nuevo: nextPrecio,
+      origen: meta.origen || 'manual',
+      referencia_tipo: meta.referencia_tipo || '',
+      referencia_id: meta.referencia_id || null,
+      observacion: meta.observacion || '',
+      user: meta.user || null,
+    });
+    return true;
+  }
 }
 
-export function updateProducto(id, b, meta = {}) {
-  const existing = productoRepo.findById(id);
-  if (!existing) return false;
-  const nextCosto = b.costo !== undefined ? Number(b.costo) : (existing.costo ?? 0);
-  const nextPrecio = b.precio !== undefined ? Number(b.precio) : (existing.precio ?? 0);
-  productoRepo.update(id, {
-    sku: b.sku !== undefined ? String(b.sku).trim() : existing.sku,
-    codigo_barras: b.codigo_barras !== undefined ? String(b.codigo_barras).trim() : (existing.codigo_barras || ''),
-    costo: nextCosto,
-    precio: nextPrecio,
-    minimo_compra: b.minimo_compra !== undefined ? Number(b.minimo_compra) : existing.minimo_compra,
-    stock_minimo: b.stock_minimo !== undefined ? Number(b.stock_minimo) : existing.stock_minimo,
-    ...(b.custom_fields !== undefined ? { custom_fields: b.custom_fields } : {}),
-  });
-  registrarHistorialCostoPrecio({
-    producto_id: existing.id,
-    plantilla_id: existing.plantilla_id,
-    costo_anterior: existing.costo ?? 0,
-    costo_nuevo: nextCosto,
-    precio_anterior: existing.precio ?? 0,
-    precio_nuevo: nextPrecio,
-    origen: meta.origen || 'manual',
-    referencia_tipo: meta.referencia_tipo || '',
-    referencia_id: meta.referencia_id || null,
-    observacion: meta.observacion || '',
-    user: meta.user || null,
-  });
-  return true;
-}
+export const defaultProductoService = new ProductoService();
+
+export const syncVariantesForPlantilla = (...args) => defaultProductoService.syncVariantesForPlantilla(...args);
+export const listPlantillas = (...args) => defaultProductoService.listPlantillas(...args);
+export const getPlantillaById = (...args) => defaultProductoService.getPlantillaById(...args);
+export const createPlantilla = (...args) => defaultProductoService.createPlantilla(...args);
+export const updatePlantilla = (...args) => defaultProductoService.updatePlantilla(...args);
+export const deletePlantilla = (...args) => defaultProductoService.deletePlantilla(...args);
+export const listProductos = (...args) => defaultProductoService.listProductos(...args);
+export const registrarHistorialCostoPrecio = (...args) => defaultProductoService.registrarHistorialCostoPrecio(...args);
+export const listHistorialPrecios = (...args) => defaultProductoService.listHistorialPrecios(...args);
+export const updateProducto = (...args) => defaultProductoService.updateProducto(...args);

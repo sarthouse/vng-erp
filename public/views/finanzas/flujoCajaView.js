@@ -1,5 +1,5 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney } from '../../lib/format.js';
+import { esc, fmtMoney, renderActionBtn } from '../../lib/format.js';
 import {
   mountPageView,
   renderMatrixTable,
@@ -178,8 +178,6 @@ export async function renderFlujoCajaView() {
       title: 'Flujo de Caja',
       subtitle: 'Evolución continua de saldos, cobros, pagos comprometidos, cheques en cartera y gastos recurrentes.',
       actions: [
-        { label: 'Cuentas', href: '/tesoreria/cuentas' },
-        { label: 'Cheques', href: '/tesoreria/cheques' },
         { label: '+ Nuevo Pago', href: '/tesoreria/pagos/nuevo' },
         { label: '+ Nuevo Cobro', href: '/tesoreria/cobros/nuevo', primary: true },
       ],
@@ -264,8 +262,12 @@ export async function renderFlujoCajaView() {
                   label: 'Acciones',
                   render: p => `
                     <div class="actions">
-                      <button type="button" class="btn btn-sm" data-toggle-proy="${p.id}" data-activo="${p.activo !== 0 ? 1 : 0}">${p.activo !== 0 ? 'Pausar' : 'Activar'}</button>
-                      <button type="button" class="btn btn-sm btn-danger" data-del-proy="${p.id}">Eliminar</button>
+                      ${renderActionBtn({
+                        icon: p.activo !== 0 ? 'close' : 'confirm',
+                        title: p.activo !== 0 ? 'Pausar proyección' : 'Activar proyección',
+                        attrs: { 'data-toggle-proy': p.id, 'data-activo': p.activo !== 0 ? 1 : 0 },
+                      })}
+                      ${renderActionBtn({ icon: 'delete', title: 'Eliminar proyección', variant: 'danger', attrs: { 'data-del-proy': p.id } })}
                     </div>
                   `,
                 },

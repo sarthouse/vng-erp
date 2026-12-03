@@ -1,3 +1,5 @@
+import { esc } from './format.js';
+
 export const NAV_GROUPS = [
   {
     key: 'produccion',
@@ -196,8 +198,8 @@ function initCommandPalette() {
 
     list.innerHTML = currentItems.map((r, i) => `
       <button type="button" class="cmd-palette-item ${i === activeIdx ? 'is-active' : ''}" data-cmd-idx="${i}">
-        <span>${r.label}</span>
-        <span class="cmd-palette-group">${r.group}</span>
+        <span>${esc(r.label)}</span>
+        <span class="cmd-palette-group">${esc(r.group)}</span>
       </button>
     `).join('');
 

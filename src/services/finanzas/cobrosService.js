@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_COBRO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 const COBRO_SM = createStateMachine({
@@ -26,8 +26,34 @@ const metodoPagoRepo = new BaseRepository({ table: 'metodos_pago' });
 const ventaRepo = new BaseRepository({ model: MODELS.ventas });
 const imputacionRepo = new BaseRepository({ table: 'imputaciones' });
 
-export function listCobros({ cuenta_id, contacto_id, cliente_id } = {}) {
-  const qb = cobroRepo.query('co')
+export class CobrosService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    cobroRepo: coRepo = cobroRepo,
+    cobroLineaRepo: colRepo = cobroLineaRepo,
+    cuentaRepo: cRepo = cuentaRepo,
+    asientoRepo: aRepo = asientoRepo,
+    metodoPagoRepo: mpRepo = metodoPagoRepo,
+    ventaRepo: vRepo = ventaRepo,
+    imputacionRepo: iRepo = imputacionRepo,
+    asientoService = defaultAsientoService,
+    chequeService = null,
+  } = {}) {
+    this.cobroRepo = coRepo;
+    this.cobroLineaRepo = colRepo;
+    this.cuentaRepo = cRepo;
+    this.asientoRepo = aRepo;
+    this.metodoPagoRepo = mpRepo;
+    this.ventaRepo = vRepo;
+    this.imputacionRepo = iRepo;
+    this.asientoService = asientoService;
+    this.chequeService = chequeService;
+  }
+
+  listCobros({ cuenta_id, contacto_id, cliente_id } = {}) {
+    const qb = this.cobroRepo.query('co')
     .select("co.*, COALESCE(c.nombre, '') as cuenta_nombre, COALESCE(ct.nombre, '') as cliente_nombre, COALESCE(ct.nombre, '') as contacto_nombre")
     .leftJoin('cuentas', 'c', 'c.id', 'co.cuenta_id')
     .leftJoin('contactos', 'ct', 'ct.id', 'co.contacto_id');
@@ -40,7 +66,7 @@ export function listCobros({ cuenta_id, contacto_id, cliente_id } = {}) {
   return rows.map(r => ({ ...r, asiento_id: asientoByOrigen.get(Number(r.id)) || null }));
 }
 
-export function getCobroById(id) {
+  getCobroById(id) {
   const cobro = cobroRepo.query('co')
     .select(
       'co.*',
@@ -71,7 +97,7 @@ export function getCobroById(id) {
   return { cobro, lineas };
 }
 
-function aplicarAsientoEImputacionesCobro(cobroId, {
+  _aplicarAsientoEImputacionesCobro(cobroId, {
   fecha, contactoId, concepto, monto, ventaId = null, imputaciones = null,
   asientoLineas = [], cuentasAfectadas = new Set(), hasChequeOrCuenta = false,
 }) {
@@ -130,7 +156,7 @@ function aplicarAsientoEImputacionesCobro(cobroId, {
   }
 }
 
-export function createCobro(b, user = null) {
+  createCobro(b, user = null) {
   const lineas = sanitizeTesoreriaLineas(b);
   const monto = Number(lineas.reduce((s, l) => s + l.monto, 0).toFixed(2));
   if (monto <= 0 || lineas.length === 0) throw new Error('El monto del cobro debe ser mayor a 0');
@@ -207,7 +233,7 @@ export function createCobro(b, user = null) {
     }
 
     if ((b.estado || 'Confirmado') === 'Confirmado') {
-      aplicarAsientoEImputacionesCobro(cobroId, {
+      this._aplicarAsientoEImputacionesCobro(cobroId, {
         fecha,
         contactoId,
         concepto,
@@ -223,8 +249,8 @@ export function createCobro(b, user = null) {
   });
 }
 
-export function confirmarCobro(id, b = {}, user = null) {
-  const ex = cobroRepo.findById(id);
+  confirmarCobro(id, b = {}, user = null) {
+    const ex = this.cobroRepo.findById(id);
   if (!ex) return false;
   COBRO_SM.assertTransition(ex.estado, 'Confirmado');
   const lineas = cobroLineaRepo.findWhere({ cobro_id: Number(id) });
@@ -251,7 +277,7 @@ export function confirmarCobro(id, b = {}, user = null) {
 
   return cobroRepo.transaction(() => {
     cobroRepo.update(id, { estado: 'Confirmado' }, user);
-    aplicarAsientoEImputacionesCobro(Number(id), {
+    this._aplicarAsientoEImputacionesCobro(Number(id), {
       fecha: b.fecha || ex.fecha,
       contactoId: ex.contacto_id,
       concepto: ex.concepto,
@@ -266,47 +292,58 @@ export function confirmarCobro(id, b = {}, user = null) {
   });
 }
 
-export function deleteCobro(id) {
-  const ex = cobroRepo.findById(id);
-  if (!ex) return false;
-  if (ex.estado !== 'Borrador') {
-    throw new Error('No se puede eliminar un cobro confirmado o anulado; usá Anular para revertir con contra-asiento.');
-  }
-  const lineas = cobroLineaRepo.findWhere({ cobro_id: Number(id) });
-  const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
-  if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
-  cobroRepo.transaction(() => {
-    imputacionRepo.query().where('dominio', 'ventas').where('comprobante_tipo', 'cobro').where('comprobante_id', Number(id)).delete();
-    cobroRepo.delete(id);
-    for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
-  });
-  return true;
-}
-
-export function anularCobro(id, user = null) {
-  const ex = cobroRepo.findById(id);
-  if (!ex) return false;
-  COBRO_SM.assertTransition(ex.estado || 'Confirmado', 'Anulado');
-  const lineas = cobroLineaRepo.findWhere({ cobro_id: Number(id) });
-  const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
-  if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
-  return cobroRepo.transaction(() => {
-    const asientos = asientoRepo.query()
-      .where('tipo_origen', 'cobro')
-      .where('origen_id', Number(id))
-      .where('estado', 'Confirmado')
-      .all();
-    for (const a of asientos) {
-      try { defaultAsientoService.revertirAsiento(a.id, { motivo: 'Anulación de cobro' }); }
-      catch { /* ignore */ }
+  deleteCobro(id) {
+    const ex = this.cobroRepo.findById(id);
+    if (!ex) return false;
+    if (ex.estado !== ESTADOS_COBRO.BORRADOR) {
+      throw new Error('No se puede eliminar un cobro confirmado o anulado; usá Anular para revertir con contra-asiento.');
     }
-    imputacionRepo.query().where('dominio', 'ventas').where('comprobante_tipo', 'cobro').where('comprobante_id', Number(id)).delete();
-    cobroRepo.update(id, { estado: 'Anulado' }, user);
-    for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
+    const lineas = this.cobroLineaRepo.findWhere({ cobro_id: Number(id) });
+    const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
+    if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
+    this.cobroRepo.transaction(() => {
+      this.imputacionRepo.query().where('dominio', 'ventas').where('comprobante_tipo', 'cobro').where('comprobante_id', Number(id)).delete();
+      this.cobroRepo.delete(id);
+      for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
+    });
     return true;
-  });
+  }
+
+  anularCobro(id, user = null) {
+    const ex = this.cobroRepo.findById(id);
+    if (!ex) return false;
+    COBRO_SM.assertTransition(ex.estado || 'Confirmado', 'Anulado');
+    const lineas = this.cobroLineaRepo.findWhere({ cobro_id: Number(id) });
+    const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
+    if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
+    return this.cobroRepo.transaction(() => {
+      const asientos = this.asientoRepo.query()
+        .where('tipo_origen', 'cobro')
+        .where('origen_id', Number(id))
+        .where('estado', 'Confirmado')
+        .all();
+      for (const a of asientos) {
+        try { this.asientoService.revertirAsiento(a.id, { motivo: 'Anulación de cobro' }); }
+        catch { /* ignore */ }
+      }
+      this.imputacionRepo.query().where('dominio', 'ventas').where('comprobante_tipo', 'cobro').where('comprobante_id', Number(id)).delete();
+      this.cobroRepo.update(id, { estado: 'Anulado' }, user);
+      for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
+      return true;
+    });
+  }
+
+  archivarCobro(id, archivado = true, user = null) {
+    return this.cobroRepo.setArchivado(id, archivado, user);
+  }
 }
 
-export function archivarCobro(id, archivado = true, user = null) {
-  return cobroRepo.setArchivado(id, archivado, user);
-}
+export const defaultCobrosService = new CobrosService();
+
+export const listCobros = (...args) => defaultCobrosService.listCobros(...args);
+export const getCobroById = (...args) => defaultCobrosService.getCobroById(...args);
+export const createCobro = (...args) => defaultCobrosService.createCobro(...args);
+export const confirmarCobro = (...args) => defaultCobrosService.confirmarCobro(...args);
+export const deleteCobro = (...args) => defaultCobrosService.deleteCobro(...args);
+export const anularCobro = (...args) => defaultCobrosService.anularCobro(...args);
+export const archivarCobro = (...args) => defaultCobrosService.archivarCobro(...args);

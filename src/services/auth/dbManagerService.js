@@ -100,3 +100,44 @@ export function deleteDatabase(name) {
   }
   return { ok: true };
 }
+
+export class DbManagerService {
+  constructor(deps = {}) {
+    this.fs = deps.fs || fs;
+    this.dbDir = deps.dbDir || DB_DIR;
+    this.defaultDb = deps.defaultDb || ENV.DEFAULT_DB;
+    this.masterKey = deps.masterKey ?? ENV.DB_MASTER_KEY;
+    this.getCurrentDbName = deps.getCurrentDbName || getCurrentDbName;
+  }
+
+  verifyMasterKey(inputKey) {
+    const expected = String(this.masterKey || '');
+    const provided = String(inputKey || '');
+    if (!expected || !provided) return false;
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(provided, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  listDatabases() {
+    this.fs.mkdirSync(this.dbDir, { recursive: true });
+    const current = this.getCurrentDbName();
+    return this.fs.readdirSync(this.dbDir)
+      .filter(f => f.endsWith('.sqlite'))
+      .sort((a, b) => a.localeCompare(b))
+      .map(file => {
+        const name = file.slice(0, -'.sqlite'.length);
+        const stat = this.fs.statSync(path.join(this.dbDir, file));
+        return {
+          name,
+          sizeBytes: stat.size,
+          updatedAt: stat.mtime.toISOString(),
+          isActive: name === current,
+          isDefault: name === this.defaultDb,
+        };
+      });
+  }
+}
+
+export const defaultDbManagerService = new DbManagerService();

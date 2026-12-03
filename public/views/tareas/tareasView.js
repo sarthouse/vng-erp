@@ -1,5 +1,5 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, mountRichEditor } from '../../lib/format.js';
+import { esc, fmtMonthYearAr, mountRichEditor, renderActionBtn } from '../../lib/format.js';
 import {
   createModal,
   showConfirmModal,
@@ -170,7 +170,7 @@ export async function renderTareasView() {
           ${t.fecha_vencimiento ? `<span class="${isOverdue(t) ? 'is-overdue-text' : 'muted'} sx-3bc422">${esc(t.fecha_vencimiento)}</span>` : ''}
         </div>
         <div class="sx-43ec83">${esc(t.titulo)}</div>
-        <div class="muted sx-80442b"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sx-9d078c"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>${esc(t.responsable_nombre || 'Sin asignar')}</div>
+        <div class="muted sx-80442b"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" class="sx-9d078c"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>${esc(t.responsable_nombre || 'Sin asignar')}</div>
       `,
       onMove: async (id, nextEstado, row) => {
         try {
@@ -227,7 +227,7 @@ export async function renderTareasView() {
     const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const startOffset = (firstDay.getUTCDay() + 6) % 7;
     const hoy = new Date().toISOString().slice(0, 10);
-    const monthLabel = firstDay.toLocaleDateString('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const monthLabel = fmtMonthYearAr(firstDay);
 
     const cells = [];
     for (let i = 0; i < startOffset; i++) cells.push(null);
@@ -259,7 +259,7 @@ export async function renderTareasView() {
                 </div>
                 <div class="cal-cell-items">
                   ${c.dayTasks.map(t => `
-                    <button type="button" class="cal-task-pill ${isOverdue(t) ? 'is-overdue' : ''}" data-id="${t.id}" style="border-left:3px solid ${ESTADO_COLOR[t.estado] || '#2563eb'};">
+                    <button type="button" class="cal-task-pill ${isOverdue(t) ? 'is-overdue' : ''}" data-id="${t.id}" data-estado="${esc(t.estado || 'Pendiente')}">
                       ${esc(t.titulo)}
                     </button>
                   `).join('')}
@@ -325,8 +325,8 @@ export async function renderTareasView() {
           label: 'Acciones',
           render: t => `
             <div class="actions">
-              <button type="button" class="btn btn-sm" data-edit="${t.id}">Editar</button>
-              <button type="button" class="btn btn-sm btn-danger" data-del="${t.id}">Borrar</button>
+              ${renderActionBtn({ icon: 'edit', title: 'Editar tarea', attrs: { 'data-edit': t.id } })}
+              ${renderActionBtn({ icon: 'delete', title: 'Eliminar tarea', variant: 'danger', attrs: { 'data-del': t.id } })}
             </div>
           `,
         },

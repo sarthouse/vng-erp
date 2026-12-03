@@ -221,3 +221,39 @@ export function getPapelTrabajoF931(liquidacionId) {
     total_sindicato: aportes.sindicato,
   };
 }
+
+export class LibroSueldosDigitalService {
+  constructor(deps = {}) {
+    this.empresaRepo = deps.empresaRepo || empresaRepo;
+    this.getLiquidacionById = deps.getLiquidacionById || getLiquidacionById;
+    this.listConceptos = deps.listConceptos || listConceptos;
+  }
+
+  exportarConceptosLsdTxt() {
+    const conceptos = this.listConceptos({ soloActivos: true });
+    return conceptos.map(c => [
+      padLeftZero(c.codigo_afip_lsd || '110000', 6),
+      padRightSpace(c.codigo_interno, 10),
+      padRightSpace(c.descripcion, 150),
+      c.aporta_sipa ? '1' : '0',
+      c.aporta_inssjp ? '1' : '0',
+      c.aporta_os ? '1' : '0',
+      c.aporta_fsr ? '1' : '0',
+      c.aporta_renatea ? '1' : '0',
+      c.aporta_diferencial ? '1' : '0',
+      c.contrib_sipa ? '1' : '0',
+      c.contrib_inssjp ? '1' : '0',
+      c.contrib_os ? '1' : '0',
+      c.contrib_fsr ? '1' : '0',
+      c.contrib_renatea ? '1' : '0',
+      c.contrib_art ? '1' : '0',
+      c.tipo_concepto === 'Descuento' ? '1' : '0',
+    ].join('')).join('\r\n');
+  }
+
+  getPapelTrabajoF931(liquidacionId) {
+    return getPapelTrabajoF931(liquidacionId);
+  }
+}
+
+export const defaultLibroSueldosDigitalService = new LibroSueldosDigitalService();

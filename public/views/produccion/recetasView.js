@@ -1,8 +1,7 @@
 import { api, toast } from '../../lib/api.js';
 import { navigate } from '../../router.js';
-import { esc, fmtMoney } from '../../lib/format.js';
-import { renderDataTable } from '../../lib/engine/index.js';
-import { showConfirmModal } from '../../lib/engine/index.js';
+import { esc, fmtMoney, renderActionBtn } from '../../lib/format.js';
+import { renderDataTable, renderFilterBar, showConfirmModal, mountDetailView, mountFormFields } from '../../lib/engine/index.js';
 
 export async function renderRecetasView() {
   const root = document.getElementById('app-view');
@@ -36,13 +35,7 @@ export async function renderRecetasView() {
       </div>
 
       <div class="card">
-        <div class="toolbar">
-          <input type="search" id="rec-search" placeholder="Buscar receta o producto..." value="${esc(search)}" />
-          <select id="rec-filter-plantilla">
-            <option value="">Todos los productos</option>
-            ${plantillas.map(p => `<option value="${p.id}" ${String(p.id) === String(filterPlantilla) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
-          </select>
-        </div>
+        <div id="rec-filterbar"></div>
 
         <div id="recetas-table-wrap"></div>
       </div>
@@ -100,26 +93,41 @@ export async function renderRecetasView() {
           label: 'Acciones',
           render: r => `
             <div class="actions">
-              <a href="/recetas/${r.id}" data-link class="btn btn-sm">Editar</a>
-              ${!r.activa ? `<button class="btn btn-sm btn-secondary" data-activate="${r.id}">Activar</button>` : ''}
-              <button class="btn btn-sm btn-danger" data-del="${r.id}">Borrar</button>
+              ${renderActionBtn({ icon: 'edit', title: 'Editar receta', href: `/recetas/${r.id}` })}
+              ${!r.activa ? renderActionBtn({ icon: 'confirm', title: 'Activar receta', variant: 'success', attrs: { 'data-activate': r.id } }) : ''}
+              ${!r.activa ? renderActionBtn({ icon: 'delete', title: 'Eliminar receta', variant: 'danger', attrs: { 'data-del': r.id } }) : ''}
             </div>
           `,
         },
       ],
     });
 
-    root.querySelector('#rec-search').addEventListener('input', (e) => {
-      search = e.target.value;
-      draw();
-      const inp = root.querySelector('#rec-search');
-      inp.focus();
-      inp.setSelectionRange(inp.value.length, inp.value.length);
-    });
-
-    root.querySelector('#rec-filter-plantilla').addEventListener('change', (e) => {
-      filterPlantilla = e.target.value;
-      draw();
+    renderFilterBar(root.querySelector('#rec-filterbar'), {
+      searchValue: search,
+      searchPlaceholder: 'Buscar receta o producto...',
+      filters: [
+        {
+          name: 'plantilla',
+          value: filterPlantilla,
+          options: [
+            { value: '', label: 'Todos los productos' },
+            ...plantillas.map(p => ({ value: String(p.id), label: p.nombre })),
+          ],
+        },
+      ],
+      onChange: (st) => {
+        const hadFocus = document.activeElement?.classList?.contains('ve-search');
+        search = st.search;
+        filterPlantilla = st.plantilla ?? '';
+        draw();
+        if (hadFocus) {
+          const inp = root.querySelector('#rec-filterbar .ve-search');
+          if (inp) {
+            inp.focus();
+            try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch { /* ignore */ }
+          }
+        }
+      },
     });
 
     root.querySelectorAll('[data-activate]').forEach(btn => {
@@ -163,85 +171,96 @@ export async function renderRecetaNuevaView() {
   const params = new URLSearchParams(window.location.search);
   const prePlantillaId = params.get('plantilla_id') || (plantillas[0]?.id ?? '');
 
-  const buildVarOptions = (pltId) => {
-    const vars = productos.filter(p => String(p.plantilla_id) === String(pltId));
-    return `<option value="">Todas las variantes de la plantilla</option>` +
-      vars.map(v => `<option value="${v.id}">${esc(v.nombre || v.combinacion_json)}</option>`).join('');
+  const buildVarOpts = (pltId) => [
+    { value: '', label: 'Todas las variantes de la plantilla' },
+    ...productos
+      .filter(p => String(p.plantilla_id) === String(pltId))
+      .map(v => ({ value: String(v.id), label: v.nombre || v.combinacion_json || `#${v.id}` })),
+  ];
+
+  const state = {
+    plantilla_id: prePlantillaId ? String(prePlantillaId) : '',
+    producto_id: '',
+    nombre: '',
+    referencia: '',
+    activa: true,
+    notas: '',
   };
 
-  root.innerHTML = `
-    <div class="page-header">
-      <div>
-        <h1>Nueva Receta Técnica</h1>
-        <p class="muted">Luego de crear la receta podrás cargarle los insumos y variantes.</p>
-      </div>
-      <div class="actions">
-        <a href="/recetas" data-link class="btn">← Volver a Recetas</a>
-      </div>
-    </div>
+  const fields = [
+    {
+      name: 'plantilla_id',
+      label: 'Producto',
+      type: 'select',
+      required: true,
+      options: [
+        { value: '', label: 'Seleccionar producto...' },
+        ...plantillas.map(p => ({ value: String(p.id), label: p.nombre })),
+      ],
+    },
+    {
+      name: 'producto_id',
+      label: 'Variante específica',
+      type: 'select',
+      options: buildVarOpts(prePlantillaId),
+    },
+    { name: 'nombre', label: 'Nombre de la Receta', type: 'text', required: true, placeholder: 'Ej: Receta Base / Invierno' },
+    { name: 'referencia', label: 'Referencia / Código', type: 'text', placeholder: 'Ej: BOM-001' },
+    { name: 'activa', label: 'Marcar como receta activa del producto', type: 'checkbox' },
+    { name: 'notas', label: 'Notas', type: 'textarea', rows: 3, full: true, placeholder: 'Observaciones técnicas de esta versión de receta...' },
+  ];
 
-    <div class="card">
-      <form id="form-nueva-receta" class="form-grid">
-        <label>
-          <span>Producto *</span>
-          <select name="plantilla_id" id="new-rec-plt-select" required>
-            <option value="">Seleccionar producto...</option>
-            ${plantillas.map(p => `<option value="${p.id}" ${String(p.id) === String(prePlantillaId) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
-          </select>
-        </label>
-        <label>
-          <span>Variante específica</span>
-          <select name="producto_id" id="new-rec-prod-select">
-            ${buildVarOptions(prePlantillaId)}
-          </select>
-        </label>
-        <label>
-          <span>Nombre de la Receta *</span>
-          <input type="text" name="nombre" required placeholder="Ej: Receta Base / Invierno" />
-        </label>
-        <label>
-          <span>Referencia / Código</span>
-          <input type="text" name="referencia" placeholder="Ej: BOM-001" />
-        </label>
-        <label class="checkbox-field sx-b2a07a">
-          <input type="checkbox" name="activa" checked />
-          <span>Marcar como receta activa del producto</span>
-        </label>
-        <label class="full">
-          <span>Notas</span>
-          <textarea name="notas" rows="3" placeholder="Observaciones técnicas de esta versión de receta..."></textarea>
-        </label>
-        <div class="full modal-footer">
-          <a href="/recetas" data-link class="btn">Cancelar</a>
-          <button type="submit" class="btn btn-primary">Crear y Cargar Insumos</button>
-        </div>
-      </form>
-    </div>
-  `;
-
-  root.querySelector('#new-rec-plt-select').addEventListener('change', (e) => {
-    root.querySelector('#new-rec-prod-select').innerHTML = buildVarOptions(e.target.value);
+  mountDetailView(root, {
+    breadcrumb: { label: 'Recetas', href: '/recetas' },
+    title: 'Nueva Receta Técnica',
+    subtitle: 'Luego de crear la receta podrás cargarle los insumos y variantes.',
+    kpis: [],
+    tabs: [],
+    actions: [
+      {
+        label: 'Crear y Cargar Insumos',
+        primary: true,
+        onClick: async () => {
+          if (!state.plantilla_id || !String(state.nombre || '').trim()) {
+            toast('Seleccioná el producto e ingresá el nombre de la receta', true);
+            return;
+          }
+          try {
+            const res = await api('/api/recetas', {
+              method: 'POST',
+              body: JSON.stringify({
+                plantilla_id: Number(state.plantilla_id),
+                producto_id: state.producto_id ? Number(state.producto_id) : null,
+                nombre: state.nombre,
+                referencia: state.referencia,
+                activa: Boolean(state.activa),
+                notas: state.notas,
+              }),
+            });
+            toast('Receta creada');
+            navigate(`/recetas/${res.id}`);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        },
+      },
+    ],
+    mainHtml: '<div class="ve-doc-sheet"><div id="receta-nueva-fields" class="form-grid"></div></div>',
   });
 
-  root.querySelector('#form-nueva-receta').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const res = await api('/api/recetas', {
-        method: 'POST',
-        body: JSON.stringify({
-          plantilla_id: Number(fd.get('plantilla_id')),
-          producto_id: fd.get('producto_id') ? Number(fd.get('producto_id')) : null,
-          nombre: fd.get('nombre'),
-          referencia: fd.get('referencia'),
-          activa: fd.get('activa') === 'on',
-          notas: fd.get('notas'),
-        }),
-      });
-      toast('Receta creada');
-      navigate(`/recetas/${res.id}`);
-    } catch (err) {
-      toast(err.message, true);
-    }
+  const host = root.querySelector('#receta-nueva-fields');
+  mountFormFields(host, fields, state, {
+    onChange: (name, val) => {
+      if (name === 'plantilla_id') {
+        state.producto_id = '';
+        const prodSel = host.querySelector('select[name="producto_id"]');
+        if (prodSel) {
+          prodSel.innerHTML = buildVarOpts(val)
+            .map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`)
+            .join('');
+          prodSel.value = '';
+        }
+      }
+    },
   });
 }

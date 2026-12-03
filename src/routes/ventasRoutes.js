@@ -286,6 +286,13 @@ export async function handleVentasRoutes(req, res, pathname, user) {
     return true;
   }
   const ppDelMatch = pathname.match(/^\/api\/producto-proveedores\/(\d+)$/);
+  if (ppDelMatch && req.method === 'PUT') {
+    try {
+      if (!condSvc.updateProductoProveedor(Number(ppDelMatch[1]), await parseBody(req))) json(res, 404, { error: 'Tarifa no encontrada' });
+      else json(res, 200, { ok: true });
+    } catch (e) { json(res, 400, { error: e.message }); }
+    return true;
+  }
   if (ppDelMatch && req.method === 'DELETE') {
     if (!condSvc.deleteProductoProveedor(Number(ppDelMatch[1]))) json(res, 404, { error: 'Tarifa no encontrada' });
     else json(res, 200, { ok: true });

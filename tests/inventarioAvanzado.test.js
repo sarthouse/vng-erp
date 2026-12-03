@@ -9,6 +9,10 @@ import * as prodSvc from '../src/services/inventario/productoService.js';
 import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
 import * as invSvc from '../src/services/inventario/inventarioService.js';
 import { getFlujoStockMatriz } from '../src/services/inventario/stockProyeccionHelper.js';
+import * as contactoSvc from '../src/services/comercial/contactoService.js';
+import * as ventaSvc from '../src/services/comercial/ventaService.js';
+import * as recetaSvc from '../src/services/produccion/recetaService.js';
+import * as produccionSvc from '../src/services/produccion/produccionService.js';
 
 const productoRepo = new BaseRepository({ model: MODELS.productos });
 const ubicacionRepo = new BaseRepository({ model: MODELS.ubicaciones });
@@ -23,7 +27,9 @@ function withIsolatedDb(fn) {
     return runWithDatabase(dbName, () => fn());
   } finally {
     closeConnection(dbName);
-    fs.rmSync(getDbPath(dbName), { force: true });
+    for (const ext of ['', '-shm', '-wal']) {
+      try { fs.rmSync(`${getDbPath(dbName)}${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
+    }
   }
 }
 
@@ -162,5 +168,198 @@ test('stockProyeccionHelper getFlujoStockMatriz calcula stock actual, ingresos e
     assert.ok(Array.isArray(matriz.rows));
     const stockIniRow = matriz.rows.find(r => r.id === 'stock_inicial');
     assert.ok(stockIniRow);
+  });
+});
+
+test('Reservas reales (cantidad_reservada): Venta Confirmada -> Confirmar Entrega y OP + remito_taller sin doble reserva', () => {
+  withIsolatedDb(() => {
+    const dep = ubicacionRepo.query().where('codigo', 'DEP-CENTRAL').get()
+      || ubicacionRepo.query().where('tipo', 'interna').get();
+    const cliId = contactoSvc.createContacto({ nombre: 'Cliente Reserva SA', es_cliente: 1, condicion_iva: 'Consumidor Final' });
+    const pltId = prodSvc.createPlantilla({
+      nombre: 'Producto Reservable',
+      codigo: 'RES-01',
+      tipo: 'almacenable',
+      se_fabrica: 0,
+      se_compra: 1,
+      se_vende: 1,
+      precio: 1000,
+    });
+    const prod = productoRepo.query().where('plantilla_id', pltId).get();
+
+    // Ingresar 20 unidades físicas en DEP-CENTRAL
+    opStockSvc.createOperacionStock({
+      fecha: '2026-12-01',
+      tipo: 'recepcion',
+      ubicacion_destino_id: dep.id,
+      estado: 'Confirmado',
+      lineas: [{ producto_id: prod.id, cantidad: 20 }],
+    });
+
+    // 1. Venta Confirmada (genera entrega en Borrador por 6 unidades)
+    const ventaId = ventaSvc.createVenta({
+      contacto_id: cliId,
+      fecha: '2026-12-02',
+      estado: 'Confirmada',
+      tipo_comprobante: 'FX',
+      caracter: 'interno',
+      lineas: [{ producto_id: prod.id, cantidad: 6, udm: 'unidades', precio_unitario: 1000, alicuota_iva: 0 }],
+    });
+    let resItem = invSvc.getInventarioResumen().find(r => r.id === prod.id);
+    assert.equal(resItem.stock_fisico, 20);
+    assert.equal(resItem.stock_reservado, 6);
+    assert.equal(resItem.stock_disponible, 14);
+
+    // 2. Confirmar la entrega -> baja físico a 14, libera reservado a 0, disponible queda 14
+    const entregaOp = opStockSvc.operacionStockRepo.query().where('referencia_tipo', 'venta').where('referencia_id', ventaId).get();
+    assert.ok(entregaOp);
+    opStockSvc.confirmarOperacionStock(entregaOp.id);
+    resItem = invSvc.getInventarioResumen().find(r => r.id === prod.id);
+    assert.equal(resItem.stock_fisico, 14);
+    assert.equal(resItem.stock_reservado, 0);
+    assert.equal(resItem.stock_disponible, 14);
+
+    // 3. OP + remito_taller en Borrador: no debe duplicar reserva
+    const insPltId = prodSvc.createPlantilla({ nombre: 'Insumo OP', codigo: 'INS-OP', tipo: 'almacenable', se_compra: 1, se_fabrica: 0, se_vende: 0 });
+    const insProd = productoRepo.query().where('plantilla_id', insPltId).get();
+    opStockSvc.createOperacionStock({
+      fecha: '2026-12-01',
+      tipo: 'recepcion',
+      ubicacion_destino_id: dep.id,
+      estado: 'Confirmado',
+      lineas: [{ producto_id: insProd.id, cantidad: 50 }],
+    });
+
+    const fabPltId = prodSvc.createPlantilla({ nombre: 'Calzado OP', codigo: 'CAL-OP', tipo: 'almacenable', se_fabrica: 1, se_compra: 0, se_vende: 1 });
+    const fabProd = productoRepo.query().where('plantilla_id', fabPltId).get();
+    const recId = recetaSvc.createReceta({ plantilla_id: fabPltId, nombre: 'Receta OP', activa: 1 });
+    recetaSvc.addRecetaEtapa(recId, { nombre: 'Armado', orden: 1, dias_estimados: 1 });
+    recetaSvc.addRecetaLinea(recId, { producto_id: insProd.id, coeficiente: 2, udm_receta: 'unidades' });
+
+    const ordenId = produccionSvc.createOrden({
+      plantilla_id: fabPltId,
+      receta_id: recId,
+      fecha_inicio: '2026-12-02',
+      lineas: [{ producto_id: fabProd.id, cantidad: 5 }],
+    });
+    const insRes = invSvc.getInventarioResumen().find(r => r.id === insProd.id);
+    // 5 pares * 2 = 10 reservados (aunque exista remito_taller en Borrador, no se duplica)
+    assert.equal(insRes.stock_fisico, 50);
+    assert.equal(insRes.stock_reservado, 10);
+    assert.equal(insRes.stock_disponible, 40);
+
+    // Cancelar orden -> libera reserva a 0
+    produccionSvc.cancelarOrden(ordenId);
+    const insAfterCancel = invSvc.getInventarioResumen().find(r => r.id === insProd.id);
+    assert.equal(insAfterCancel.stock_reservado, 0);
+    assert.equal(insAfterCancel.stock_disponible, 50);
+  });
+});
+
+test('Asistente de Ajustes de Stock: motivo obligatorio, lote con vencimiento, ajuste +/- y stock insuficiente por lote', () => {
+  withIsolatedDb(() => {
+    const depCentral = ubicacionRepo.findBy('codigo', 'DEP-CENTRAL');
+    assert.ok(depCentral);
+
+    const pltId = prodSvc.createPlantilla({
+      nombre: 'Insumo Químico Lote Ajuste',
+      codigo: 'QUI-AJU',
+      tipo: 'almacenable',
+      categoria: 'Otros insumos',
+      udm: 'kg',
+      requiere_lote: 1,
+      costo: 100,
+      precio: 150,
+    });
+    const prod = productoRepo.findWhere({ plantilla_id: pltId })[0];
+    assert.ok(prod);
+
+    // 1. Exige motivo obligatorio
+    assert.throws(() => {
+      opStockSvc.createOperacionStock({
+        tipo: 'ajuste',
+        ubicacion_id: depCentral.id,
+        direccion: '+',
+        motivo: '',
+        lineas: [{ producto_id: prod.id, cantidad: 10, udm: 'kg', lote: 'L-AJU-1' }],
+      });
+    }, /motivo/i);
+
+    // 2. Exige lote cuando requiere_lote === 1
+    assert.throws(() => {
+      opStockSvc.createOperacionStock({
+        tipo: 'ajuste',
+        ubicacion_id: depCentral.id,
+        direccion: '+',
+        motivo: 'Carga inicial',
+        lineas: [{ producto_id: prod.id, cantidad: 10, udm: 'kg', lote: '' }],
+      });
+    }, /lote/i);
+
+    // 3. Ajuste positivo con lote y fecha_vencimiento actualiza stock_quants y lotes
+    opStockSvc.createOperacionStock({
+      tipo: 'ajuste',
+      ubicacion_id: depCentral.id,
+      direccion: '+',
+      motivo: 'Carga inicial de inventario',
+      estado: 'Confirmado',
+      lineas: [{
+        producto_id: prod.id,
+        cantidad: 25,
+        udm: 'kg',
+        lote: 'L-AJU-01',
+        fecha_vencimiento: '2027-06-30',
+      }],
+    });
+
+    const loteRow = loteRepo.findWhere({ producto_id: prod.id, codigo: 'L-AJU-01' })[0];
+    assert.ok(loteRow);
+    assert.equal(loteRow.fecha_vencimiento, '2027-06-30');
+
+    const qPos = stockQuantRepo.findWhere({
+      ubicacion_id: depCentral.id,
+      producto_id: prod.id,
+      lote_id: loteRow.id,
+    })[0];
+    assert.equal(Number(qPos.cantidad), 25);
+
+    // 4. Ajuste negativo válido descuenta del lote correcto
+    opStockSvc.createOperacionStock({
+      tipo: 'ajuste',
+      ubicacion_id: depCentral.id,
+      direccion: '-',
+      motivo: 'Merma por humedad',
+      estado: 'Confirmado',
+      lineas: [{
+        producto_id: prod.id,
+        cantidad: 5,
+        udm: 'kg',
+        lote_id: loteRow.id,
+        lote: 'L-AJU-01',
+      }],
+    });
+
+    const qAfterNeg = stockQuantRepo.findById(qPos.id);
+    assert.equal(Number(qAfterNeg.cantidad), 20);
+
+    // 5. Ajuste negativo que excede el disponible del lote lanza error de stock insuficiente
+    assert.throws(() => {
+      opStockSvc.createOperacionStock({
+        tipo: 'ajuste',
+        ubicacion_id: depCentral.id,
+        direccion: '-',
+        motivo: 'Ajuste excesivo',
+        estado: 'Confirmado',
+        lineas: [{
+          producto_id: prod.id,
+          cantidad: 30,
+          udm: 'kg',
+          lote_id: loteRow.id,
+          lote: 'L-AJU-01',
+        }],
+      });
+    }, /Stock insuficiente/i);
+
+    assert.equal(Number(stockQuantRepo.findById(qPos.id).cantidad), 20);
   });
 });

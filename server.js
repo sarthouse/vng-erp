@@ -7,6 +7,7 @@ import { DB_DIR, resolveRequestDatabase, runWithDatabase, closeAllConnections } 
 import { parseCookies, unsignValue } from './src/services/auth/authService.js';
 import { applySecurityHeaders } from './src/middlewares/security.js';
 import { handleApi, json } from './src/routes/api.js';
+import { UPLOADS_IMAGES_DIR } from './src/services/config/uploadService.js';
 import { createLogger } from './src/core/logger.js';
 import { startWooPollingWorker } from './src/services/comercial/wooService.js';
 import { startMeliPollingWorker } from './src/services/comercial/meliService.js';
@@ -27,6 +28,9 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
 };
 
@@ -54,6 +58,31 @@ const server = http.createServer(async (req, res) => {
         else httpLog.info(`${req.method} ${pathname}`, meta);
       });
       return await runWithDatabase(selectedDb, () => handleApi(req, res, pathname));
+    }
+
+    if (pathname.startsWith('/uploads/imagenes/') && (req.method === 'GET' || req.method === 'HEAD')) {
+      const rel = pathname.slice('/uploads/imagenes/'.length);
+      if (!rel || rel.includes('..') || rel.includes('/') || rel.includes('\\')) {
+        res.writeHead(403);
+        return res.end('Forbidden');
+      }
+      const imgPath = path.join(UPLOADS_IMAGES_DIR, rel);
+      const resolvedDir = path.resolve(UPLOADS_IMAGES_DIR) + path.sep;
+      if (!path.resolve(imgPath).startsWith(resolvedDir)) {
+        res.writeHead(403);
+        return res.end('Forbidden');
+      }
+      if (!fs.existsSync(imgPath) || !fs.statSync(imgPath).isFile()) {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      const imgExt = path.extname(imgPath).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[imgExt] || 'application/octet-stream',
+        'Cache-Control': 'public, max-age=86400',
+      });
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(imgPath).pipe(res);
     }
 
     let filePath = path.join(PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);

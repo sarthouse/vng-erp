@@ -1,11 +1,8 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtNum, badgeForEstado, renderPuntoVentaOptions, bindPuntoVentaSeq, bindNumeroPadding, isDocHidden, renderDocEstadoBadges, buildArchivarBulkActions } from '../../lib/format.js';
-import { renderMetaPanel } from '../../lib/metaPanel.js';
-import { renderSpreadsheetTable } from '../../lib/engine/index.js';
+import { esc, fmtNum, badgeForEstado, renderPuntoVentaOptions, bindPuntoVentaSeq, bindNumeroPadding, isDocHidden, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
+import { renderSpreadsheetTable, renderKpiStrip, renderFilterBar, renderDataTable, mountViewSchema, showConfirmModal } from '../../lib/engine/index.js';
 import { printRemito } from '../../lib/print/index.js';
-import { mountCombobox, quickCreateProducto, quickCreateProveedor } from '../../lib/autocomplete.js';
-import { renderKpiStrip, renderFilterBar, renderDataTable, mountDetailView } from '../../lib/engine/index.js';
-import { showConfirmModal } from '../../lib/engine/index.js';
+import { mountCombobox, quickCreateProducto, quickCreateProveedor, toProductoOption } from '../../lib/autocomplete.js';
 import { navigate } from '../../router.js';
 
 const TIPO_LABELS = {
@@ -89,7 +86,7 @@ export async function renderOperacionesStockView() {
   ]);
 
   let search = '';
-  let filterTipo = '';
+  let filterTipo = new URLSearchParams(window.location.search).get('tipo') || '';
   let filterEstado = '';
   let filterContacto = '';
   let filterDesde = '';
@@ -279,11 +276,11 @@ export async function renderOperacionesStockView() {
           label: 'Acciones',
           render: o => `
             <div class="actions">
-              ${o.estado === 'Borrador' ? `<button type="button" class="btn btn-sm btn-primary" data-conf-op="${o.id}">Confirmar</button>` : ''}
-              ${o.estado === 'Confirmado' ? `<button type="button" class="btn btn-sm" data-anul-op="${o.id}">Anular</button>` : ''}
-              <a href="/operaciones-stock/${o.id}" data-link class="btn btn-sm">Abrir</a>
-              <button type="button" class="btn btn-sm" data-print-op="${o.id}">Imprimir</button>
-              ${o.estado === 'Borrador' ? `<button type="button" class="btn btn-sm btn-danger" data-del-op="${o.id}">Eliminar</button>` : ''}
+              ${o.estado === 'Borrador' ? renderActionBtn({ icon: 'confirm', title: 'Confirmar operación', variant: 'primary', attrs: { 'data-conf-op': o.id } }) : ''}
+              ${o.estado === 'Confirmado' ? renderActionBtn({ icon: 'cancel', title: 'Anular operación', attrs: { 'data-anul-op': o.id } }) : ''}
+              ${renderActionBtn({ icon: 'view', title: 'Abrir operación', href: `/operaciones-stock/${o.id}` })}
+              ${renderActionBtn({ icon: 'print', title: 'Imprimir remito', attrs: { 'data-print-op': o.id } })}
+              ${o.estado === 'Borrador' ? renderActionBtn({ icon: 'delete', title: 'Eliminar operación', variant: 'danger', attrs: { 'data-del-op': o.id } }) : ''}
             </div>
           `,
         },
@@ -418,100 +415,131 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
     const contactoReq = t === 'entrega' || t === 'recepcion';
     const contactoLabel = t === 'traslado' ? 'Destinatario' : t === 'entrega' ? 'Cliente *' : 'Proveedor *';
 
-    root.innerHTML = `
-      <div class="page-header">
-        <div>
-          <div class="mb-xs"><a href="/operaciones-stock" data-link class="muted text-md">← Volver a Operaciones</a></div>
-          <h1>Nueva Operación de Stock</h1>
-        </div>
-      </div>
+    mountViewSchema(root, {
+      entity: 'operaciones_stock',
+      breadcrumb: { label: 'Volver a Operaciones', href: '/operaciones-stock' },
+      title: mode === 'remito' ? 'Nuevo Remito de Stock' : 'Nueva Operación de Stock',
+      subtitle: 'Registrá traslados, entregas, recepciones o ajustes de inventario.',
+      badge: { text: 'Borrador', className: 'badge-muted' },
+      statusbar: {
+        steps: [
+          { key: 'Borrador', label: 'Borrador' },
+          { key: 'Confirmado', label: 'Confirmado' },
+        ],
+        currentStep: 'Borrador',
+      },
+      kpis: [],
+      sheet: {
+        footerHtml: `
+        <form id="form-op-stock" class="ve-doc-sheet">
+          <div class="ve-doc-sheet-title">${mode === 'remito' ? 'Nuevo Remito' : 'Nueva Operación de Stock'}</div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Tipo *</label>
+              <div class="ve-doc-field-ctrl">
+                <select id="op-tipo" name="tipo">
+                  <option value="traslado" ${t === 'traslado' ? 'selected' : ''}>Traslado</option>
+                  <option value="entrega" ${t === 'entrega' ? 'selected' : ''}>Entrega</option>
+                  <option value="recepcion" ${t === 'recepcion' ? 'selected' : ''}>Recepción</option>
+                  <option value="ajuste" ${t === 'ajuste' ? 'selected' : ''}>Ajuste</option>
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha *</label>
+              <div class="ve-doc-field-ctrl"><input type="date" id="op-fecha" name="fecha" required value="${esc(formState.fecha)}" /></div>
+            </div>
 
-      <div class="card">
-        <div class="card-header"><h2>Datos de la Operación</h2></div>
-        <form id="form-op-stock" class="form-grid">
-          <label>
-            <span>Tipo *</span>
-            <select id="op-tipo" name="tipo">
-              <option value="traslado" ${t === 'traslado' ? 'selected' : ''}>Traslado</option>
-              <option value="entrega" ${t === 'entrega' ? 'selected' : ''}>Entrega</option>
-              <option value="recepcion" ${t === 'recepcion' ? 'selected' : ''}>Recepción</option>
-              <option value="ajuste" ${t === 'ajuste' ? 'selected' : ''}>Ajuste</option>
-            </select>
-          </label>
-          <label><span>Fecha *</span><input type="date" id="op-fecha" name="fecha" required value="${esc(formState.fecha)}" /></label>
+            ${t === 'traslado' ? `
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">Origen *</label>
+                <div class="ve-doc-field-ctrl"><div id="op-origen-combo"></div></div>
+              </div>
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">Destino *</label>
+                <div class="ve-doc-field-ctrl"><div id="op-destino-combo"></div></div>
+              </div>
+            ` : ''}
 
-          ${t === 'traslado' ? `
-            <label>
-              <span>Origen *</span>
-              <div id="op-origen-combo"></div>
-            </label>
-            <label>
-              <span>Destino *</span>
-              <div id="op-destino-combo"></div>
-            </label>
-          ` : ''}
+            ${t === 'ajuste' ? `
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">Dirección *</label>
+                <div class="ve-doc-field-ctrl">
+                  <select id="op-ajuste-dir" name="ajuste_dir">
+                    <option value="1" ${formState.ajuste_dir === '1' ? 'selected' : ''}>+ Ingreso</option>
+                    <option value="-1" ${formState.ajuste_dir === '-1' ? 'selected' : ''}>- Egreso</option>
+                  </select>
+                </div>
+              </div>
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">Ubicación *</label>
+                <div class="ve-doc-field-ctrl"><div id="op-ubicacion-combo"></div></div>
+              </div>
+            ` : ''}
 
-          ${t === 'ajuste' ? `
-            <label>
-              <span>Dirección *</span>
-              <select id="op-ajuste-dir" name="ajuste_dir">
-                <option value="1" ${formState.ajuste_dir === '1' ? 'selected' : ''}>+ Ingreso</option>
-                <option value="-1" ${formState.ajuste_dir === '-1' ? 'selected' : ''}>- Egreso</option>
-              </select>
-            </label>
-            <label>
-              <span>Ubicación *</span>
-              <div id="op-ubicacion-combo"></div>
-            </label>
-          ` : ''}
+            ${usaContacto ? `
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">${contactoLabel}</label>
+                <div class="ve-doc-field-ctrl"><div id="op-contacto-combo"></div></div>
+              </div>
+            ` : ''}
 
-          ${usaContacto ? `
-            <label>
-              <span>${contactoLabel}</span>
-              <div id="op-contacto-combo"></div>
-            </label>
-          ` : ''}
+            ${t === 'traslado' ? `
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">Punto de Venta</label>
+                <div class="ve-doc-field-ctrl"><select name="punto_venta" id="op-rem-pv">${renderPuntoVentaOptions(puntosVenta, nextRemitoSeq?.punto_venta)}</select></div>
+              </div>
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">Número</label>
+                <div class="ve-doc-field-ctrl"><input type="text" id="op-numero" name="numero" value="${esc(formState.numero || '')}" placeholder="Automático" /></div>
+              </div>
+            ` : ''}
 
-          ${t === 'traslado' ? `
-            <label>
-              <span>Punto de Venta</span>
-              <select name="punto_venta" id="op-rem-pv">${renderPuntoVentaOptions(puntosVenta, nextRemitoSeq?.punto_venta)}</select>
-            </label>
-            <label><span>Número</span><input type="text" id="op-numero" name="numero" value="${esc(formState.numero || '')}" placeholder="Automático" /></label>
-          ` : ''}
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Motivo</label>
+              <div class="ve-doc-field-ctrl"><input type="text" id="op-motivo" name="motivo" value="${esc(formState.motivo)}" placeholder="Ej: Conteo físico / Envío a taller" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Observaciones</label>
+              <div class="ve-doc-field-ctrl"><input type="text" id="op-obs" name="observaciones" value="${esc(formState.observaciones)}" placeholder="Opcional" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Transporte</label>
+              <div class="ve-doc-field-ctrl">
+                <input type="text" id="op-envio" name="envio" list="op-envio-list" value="${esc(formState.envio)}" placeholder="Ej: Andreani, Correo Argentino..." />
+                <datalist id="op-envio-list">
+                  <option value="Retiro en Local"></option>
+                  <option value="Flete Propio"></option>
+                  <option value="Andreani"></option>
+                  <option value="Correo Argentino"></option>
+                  <option value="OCA"></option>
+                  <option value="Expreso"></option>
+                </datalist>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Código de Seguimiento</label>
+              <div class="ve-doc-field-ctrl"><input type="text" id="op-seg" name="codigo_seguimiento" value="${esc(formState.codigo_seguimiento)}" placeholder="Ej: AR123456789" /></div>
+            </div>
+          </div>
 
-          <label><span>Motivo</span><input type="text" id="op-motivo" name="motivo" value="${esc(formState.motivo)}" placeholder="Ej: Conteo físico / Envío a taller" /></label>
-          <label><span>Observaciones</span><input type="text" id="op-obs" name="observaciones" value="${esc(formState.observaciones)}" placeholder="Opcional" /></label>
-          <label>
-            <span>Transporte</span>
-            <input type="text" id="op-envio" name="envio" list="op-envio-list" value="${esc(formState.envio)}" placeholder="Ej: Andreani, Correo Argentino, Retiro en local..." />
-            <datalist id="op-envio-list">
-              <option value="Retiro en Local"></option>
-              <option value="Flete Propio"></option>
-              <option value="Andreani"></option>
-              <option value="Correo Argentino"></option>
-              <option value="OCA"></option>
-              <option value="Expreso"></option>
-            </datalist>
-          </label>
-          <label><span>Código de Seguimiento</span><input type="text" id="op-seg" name="codigo_seguimiento" value="${esc(formState.codigo_seguimiento)}" placeholder="Ej: AR123456789" /></label>
-
-          <div class="full">
+          <div class="mt-md">
             <div class="sx-fbf92c mb-sm">
               <strong>Detalle (${lineas.length})</strong>
-              <span class="text-sm-muted">Click en celda para editar · Tab/Enter navega · Ctrl+V pega desde Excel</span>
+              <span class="text-sm-muted">Click en celda para editar · Buscá por nombre, SKU o código de barras · Ctrl+V pega desde Excel</span>
             </div>
             <div id="op-lines-sheet"></div>
           </div>
 
-          <div class="full modal-footer">
+          <div class="ve-doc-sheet-actions">
             <a href="/operaciones-stock" data-link class="btn">Cancelar</a>
             <button type="button" id="btn-op-draft" class="btn">Guardar Borrador</button>
             <button type="submit" class="btn btn-primary">Confirmar Operación</button>
           </div>
         </form>
-      </div>
-    `;
+      `,
+      },
+      onAfterMount: () => {
 
     const syncFormMeta = () => {
       formState.fecha = root.querySelector('#op-fecha')?.value || formState.fecha;
@@ -620,12 +648,7 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
       draw();
     });
 
-    const prodItems = () => productos.map(p => ({
-      value: String(p.id),
-      label: p.nombre,
-      sublabel: `Stock: ${p.stock} ${p.udm || ''}`,
-      raw: p,
-    }));
+    const prodItems = () => productos.map(p => toProductoOption(p));
 
     const renderLinesSheet = () => {
       const sheetHost = root.querySelector('#op-lines-sheet');
@@ -747,6 +770,8 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
       e.preventDefault();
       submitOp('Confirmado');
     });
+      },
+    });
   };
   draw();
 }
@@ -772,36 +797,44 @@ export async function renderOperacionStockDetalleView({ id }) {
   const tipoLabel = TIPO_LABELS[op.tipo] || op.tipo || 'Operación';
 
   const datosHtml = `
-    <div class="card">
-      <div class="card-header"><h2>Datos de la Operación</h2></div>
-      <div class="form-grid">
-        <label><span>Fecha</span><input type="text" readonly value="${esc(op.fecha || '')}" /></label>
-        <label><span>Origen → Destino</span><input type="text" readonly value="${esc(`${op.origen_nombre || '-'} → ${op.destino_nombre || '-'}`)}" /></label>
-        <label>
-          <span>Contacto</span>
-          ${op.contacto_id
-            ? `<div class="sx-e1deb8"><a href="/contactos/${op.contacto_id}" data-link class="link-primary"><strong>${esc(op.contacto_nombre || op.contacto_razon_social || '-')}</strong></a></div>`
-            : `<input type="text" readonly value="-" />`}
-        </label>
-        <label>
-          <span>Documento Origen</span>
-          ${refLink
-            ? `<div class="sx-e1deb8"><a href="${refLink}" data-link class="link-primary"><strong>${esc(`${op.referencia_tipo} #${op.referencia_id}`)}</strong></a></div>`
-            : `<input type="text" readonly value="${esc(op.referencia_tipo ? `${op.referencia_tipo} #${op.referencia_id}` : '-')}" />`}
-        </label>
-        <label><span>Motivo</span><input type="text" readonly value="${esc(op.motivo || '-')}" /></label>
-        <label><span>Observaciones</span><input type="text" readonly value="${esc(op.observaciones || '-')}" /></label>
-        <label>
-          <span>Transporte</span>
-          <input type="text" id="opd-envio" value="${esc(op.envio || '')}" placeholder="Ej: Andreani, Correo Argentino..." />
-        </label>
-        <label>
-          <span>Código de Seguimiento</span>
-          <div class="flex-row-md">
+    <div class="ve-doc-sheet mb-md">
+      <div class="ve-doc-sheet-title">${esc(op.numero || '#' + op.id)} — ${esc(tipoLabel)}</div>
+      <div class="ve-doc-fields-grid">
+        <div class="ve-doc-field">
+          <span class="ve-doc-field-label">Fecha</span>
+          <div class="ve-doc-field-ctrl">${esc(op.fecha || '-')}</div>
+        </div>
+        <div class="ve-doc-field">
+          <span class="ve-doc-field-label">Origen → Destino</span>
+          <div class="ve-doc-field-ctrl">${esc(`${op.origen_nombre || '-'} → ${op.destino_nombre || '-'}`)}</div>
+        </div>
+        <div class="ve-doc-field">
+          <span class="ve-doc-field-label">Contacto</span>
+          <div class="ve-doc-field-ctrl">${op.contacto_id ? `<a href="/contactos/${op.contacto_id}" data-link class="link-primary"><strong>${esc(op.contacto_nombre || op.contacto_razon_social || '-')}</strong></a>` : '<span class="muted">-</span>'}</div>
+        </div>
+        <div class="ve-doc-field">
+          <span class="ve-doc-field-label">Documento Origen</span>
+          <div class="ve-doc-field-ctrl">${refLink ? `<a href="${esc(refLink)}" data-link class="link-primary"><strong>${esc(`${op.referencia_tipo} #${op.referencia_id}`)}</strong></a>` : esc(op.referencia_tipo ? `${op.referencia_tipo} #${op.referencia_id}` : '-')}</div>
+        </div>
+        <div class="ve-doc-field">
+          <span class="ve-doc-field-label">Motivo</span>
+          <div class="ve-doc-field-ctrl">${esc(op.motivo || '-')}</div>
+        </div>
+        <div class="ve-doc-field">
+          <span class="ve-doc-field-label">Observaciones</span>
+          <div class="ve-doc-field-ctrl">${esc(op.observaciones || '-')}</div>
+        </div>
+        <div class="ve-doc-field">
+          <label class="ve-doc-field-label">Transporte</label>
+          <div class="ve-doc-field-ctrl"><input type="text" id="opd-envio" value="${esc(op.envio || '')}" placeholder="Ej: Andreani, Correo Argentino..." /></div>
+        </div>
+        <div class="ve-doc-field">
+          <label class="ve-doc-field-label">Código de Seguimiento</label>
+          <div class="ve-doc-field-ctrl flex-row-md">
             <input type="text" id="opd-seg" value="${esc(op.codigo_seguimiento || '')}" placeholder="Ej: AR123456789" class="sx-da5cd6" />
             <button type="button" id="btn-opd-save-envio" class="btn btn-sm">Guardar envío</button>
           </div>
-        </label>
+        </div>
       </div>
     </div>
   `;
@@ -821,34 +854,7 @@ export async function renderOperacionStockDetalleView({ id }) {
           ${isBorrador ? `<span class="muted text-sm">Podés ajustar la cantidad a procesar hoy; si es menor al total pedido se generará automáticamente un documento en Borrador por el saldo pendiente.</span>` : ''}
         </div>
       </div>
-      ${isBorrador ? `<div id="opd-lines-sheet"></div>` : `
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Producto</th>
-              <th>SKU</th>
-              <th>Lote</th>
-              <th class="num">Cantidad</th>
-              <th>Unidad</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${lineas.length === 0 ? `<tr><td colspan="5" class="muted">Sin líneas registradas.</td></tr>` : lineas.map(l => `
-              <tr>
-                <td><strong>${esc(l.item_nombre || l.descripcion || '-')}</strong></td>
-                <td class="muted">${esc(l.sku || '-')}</td>
-                <td>
-                  ${l.lote_codigo || l.lote ? `<span class="badge badge-muted">${esc(l.lote_codigo || l.lote)}</span>` : '<span class="muted">-</span>'}
-                </td>
-                <td class="num"><strong>${fmtNum(l.cantidad)}</strong></td>
-                <td>${esc(l.udm || 'unidades')}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
-      `}
+      ${isBorrador ? `<div id="opd-lines-sheet"></div>` : `<div id="opd-lines-readonly"></div>`}
     </div>
   `;
 
@@ -917,7 +923,8 @@ export async function renderOperacionStockDetalleView({ id }) {
     smartButtons.push({ label: `${op.referencia_tipo} #${op.referencia_id}`, count: '↗', href: refLink });
   }
 
-  mountDetailView(root, {
+  mountViewSchema(root, {
+    entity: 'operaciones_stock',
     breadcrumb: { label: 'Volver a Operaciones', href: '/operaciones-stock' },
     title: `${op.numero || '#' + op.id} — ${tipoLabel}`,
     subtitle: `${esc(op.origen_nombre || '-')} → ${esc(op.destino_nombre || '-')} · Fecha: ${esc(op.fecha || '-')}`,
@@ -925,30 +932,34 @@ export async function renderOperacionStockDetalleView({ id }) {
       text: op.estado,
       className: op.estado === 'Confirmado' ? 'badge-ok' : op.estado === 'Anulado' ? 'badge-danger' : 'badge-muted',
     },
-    actions,
-    steps: [
-      { key: 'Borrador', label: 'Borrador' },
-      { key: 'Confirmado', label: 'Confirmado' },
-      ...(op.estado === 'Anulado' ? [{ key: 'Anulado', label: 'Anulado' }] : []),
-    ],
-    currentStep: op.estado,
+    statusbar: {
+      actions,
+      steps: [
+        { key: 'Borrador', label: 'Borrador' },
+        { key: 'Confirmado', label: 'Confirmado' },
+        ...(op.estado === 'Anulado' ? [{ key: 'Anulado', label: 'Anulado' }] : []),
+      ],
+      currentStep: op.estado,
+    },
     smartButtons,
-    kpis: [
-      { label: 'Tipo', value: esc(tipoLabel) },
-      { label: 'Fecha', value: esc(op.fecha || '-') },
-      { label: 'Ítems', value: String(lineas.length) },
-      { label: 'Total Unidades', value: fmtNum(totalUnidades) },
-    ],
-    tabs: [
-      {
-        id: 'items',
-        label: 'Ítems',
-        badge: lineas.length,
-        html: itemsHtml,
-        onMount: (container) => {
-          if (!isBorrador) return;
-          const sheetHost = container.querySelector('#opd-lines-sheet');
-          if (!sheetHost) return;
+    kpis: [],
+    record: op,
+    sheet: {
+      footerHtml: datosHtml,
+      tabs: [
+        { id: 'items', label: 'Ítems', badge: lineas.length, html: itemsHtml },
+      ],
+    },
+    meta: {
+      entidadTipo: 'operacion_stock',
+      entidadId: id,
+      titulo: `Operación ${op.numero || '#' + id}`,
+      record: op,
+    },
+    onAfterMount: (container) => {
+      if (isBorrador) {
+        const sheetHost = container.querySelector('#opd-lines-sheet');
+        if (sheetHost) {
           renderSpreadsheetTable(sheetHost, {
             rows: lineas,
             emptyText: 'Sin líneas registradas.',
@@ -964,21 +975,22 @@ export async function renderOperacionStockDetalleView({ id }) {
             ],
             onCellChange: () => {},
           });
-        },
-      },
-      { id: 'datos', label: 'Datos y Envío', html: datosHtml },
-    ],
-    defaultTab: 'items',
-    sidebarHtml: '<div id="opd-meta-panel"></div>',
-    onMountSidebar: (sidebarEl) => {
-      renderMetaPanel(sidebarEl.querySelector('#opd-meta-panel'), {
-        entidadTipo: 'operacion_stock',
-        entidadId: id,
-        titulo: `Operación ${op.numero || '#' + id}`,
-        record: op,
-      });
-    },
-    onAfterMount: (container) => {
+        }
+      } else {
+        renderDataTable(container.querySelector('#opd-lines-readonly'), {
+          rows: lineas,
+          selectable: false,
+          paginate: false,
+          emptyText: 'Sin líneas registradas.',
+          columns: [
+            { label: 'Producto', render: l => `<strong>${esc(l.item_nombre || l.descripcion || '-')}</strong>` },
+            { label: 'SKU', render: l => `<span class="muted">${esc(l.sku || '-')}</span>` },
+            { label: 'Lote', render: l => (l.lote_codigo || l.lote) ? `<span class="badge badge-muted">${esc(l.lote_codigo || l.lote)}</span>` : '<span class="muted">-</span>' },
+            { label: 'Cantidad', align: 'right', render: l => `<strong>${fmtNum(l.cantidad)}</strong>` },
+            { label: 'Unidad', render: l => esc(l.udm || 'unidades') },
+          ],
+        });
+      }
       container.querySelector('#btn-opd-save-envio')?.addEventListener('click', async () => {
         try {
           const envio = container.querySelector('#opd-envio')?.value || '';

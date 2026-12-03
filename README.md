@@ -20,9 +20,9 @@
   <p>
     <a href="#-qu%C3%A9-es-vanguard">¿Qué es Vanguard?</a> •
     <a href="#-m%C3%B3dulos-principales">Módulos</a> •
-    <a href="#-inicio-r%C3%A1pido">Inicio Rápido</a> •
-    <a href="#%EF%B8%8F-arquitectura-y-estructura">Arquitectura</a> •
-    <a href="#-documentaci%C3%B3n-t%C3%A9cnica">Documentación</a>
+    <a href="#-stack-t%C3%A9cnico">Stack Técnico</a> •
+    <a href="#-inicio-r%C3%A1pido-y-comandos">Inicio Rápido</a> •
+    <a href="#-mapa-de-documentaci%C3%B3n">Documentación</a>
   </p>
 </div>
 
@@ -30,14 +30,14 @@
 
 ## 💡 ¿Qué es Vanguard?
 
-**Vanguard** unifica en una sola plataforma la **producción en taller (MES)**, el **stock**, las **ventas y compras**, la **contabilidad**, los **sueldos** y la **facturación electrónica ante ARCA (ex AFIP)**.
+**Vanguard Production (`vng-prod`)** unifica en una sola plataforma la **producción en taller (MES)**, el **stock**, las **ventas y compras**, la **contabilidad**, los **sueldos** y la **facturación electrónica ante ARCA (ex AFIP)**.
 
 Está pensado para PyMEs industriales y comerciales de Argentina que necesitan un sistema rápido en red local, sin depender de la nube ni pagar licencias por usuario.
 
 | Pilar | Qué significa en la práctica |
 | :--- | :--- |
 | ⚡ **Sin dependencias pesadas** | Funciona con **Node.js puro** y **SQLite nativo** (`node:sqlite`), sin frameworks externos ni motores de base de datos aparte. |
-| 🔒 **Cero Exposición** | Corre en un servidor de oficina o red local. Incluso la sincronización con **WooCommerce** se hace de forma saliente, sin abrir puertos a internet. |
+| 🔒 **Cero Exposición** | Corre en un servidor de oficina o red local. Incluso la sincronización con **WooCommerce** y **Mercado Libre** se hace de forma saliente, sin abrir puertos a internet. |
 | 🇦🇷 **100% Adaptado a Argentina** | Facturación electrónica (CAE), códigos QR fiscales, retenciones/percepciones, Libro IVA Digital, Libro de Sueldos Digital y recibos LCT. |
 | 📒 **Contabilidad Automática** | Cada venta, compra, cobro, pago o entrega de mercadería genera sus asientos de partida doble y trazabilidad de stock sin carga manual doble. |
 
@@ -48,119 +48,101 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 ### 1. 🏭 Manufactura y Producción (MES)
 - **Recetas y Fichas Técnicas:** Estructuras multinivel con insumos, mano de obra, etapas productivas, mermas e historial de costos.
 - **Curvas de Talles y Variantes:** Gestión matricial de combinaciones (talle, color, material) sobre plantillas de producto.
-- **Órdenes de Producción por Etapas:** Seguimiento en taller con consumo de materiales, avances parciales, control de calidad y generación automática de Órdenes de Compra ante faltantes.
+- **Órdenes de Producción por Etapas:** Seguimiento en taller externo/interno con consumo de materiales, avances parciales, mermas y generación automática de Órdenes de Compra ante faltantes.
 
 ### 2. 📦 Inventario y Trazabilidad Física
 - **Stock Inmutable (`stock_quants`):** Las existencias se calculan únicamente a partir de movimientos registrados (`movimientos_stock`), sin edición directa de saldos.
-- **Multi-Depósito:** Depósitos físicos, ubicaciones de producción, clientes, proveedores y ajustes.
-- **Lotes y Backorders:** Trazabilidad por lote, reservas de mercadería, recepciones parciales con generación de backorders y proyección de faltantes.
+- **Multi-Depósito:** Depósitos físicos (`DEP-CENTRAL`, `TALLER-EXT`, `PROD-TERM`) y ubicaciones virtuales para trazabilidad completa.
+- **Lotes y Backorders:** Trazabilidad por lote, recepciones parciales con generación automática de backorders y proyección de flujo de stock.
 
-### 3. 🛒 Circuito Comercial y E-Commerce
+### 3. 🛒 Circuito Comercial y E-Commerce (WooCommerce & Mercado Libre)
 - **Ventas y Compras:** Presupuestos, Órdenes de Compra, Facturas, Remitos (`R` con CAI y `X`) y Notas de Crédito vinculadas con devolución automática de stock e imputación en cuenta corriente.
-- **Costo de Mercadería Vendida (CMV):** Asientos automáticos de CMV al confirmar o anular entregas.
-- **Listas de Precios:** Tarifas por cliente/proveedor, descuentos, recargos, fletes y medios de pago.
-- **Integración WooCommerce:** Sincronización bidireccional mediante worker saliente (sin exponer el servidor), mapeo por `woo_id`, extracción configurable de DNI (`meta_key_dni`) y publicación de stock y precios normal/oferta.
+- **Costo de Mercadería Vendida (CMV):** Asientos automáticos de CMV al confirmar o anular entregas de venta.
+- **Listas de Precios y Condiciones:** Tarifas por cliente/proveedor, términos de pago, descuentos, recargos, cupones y fletes.
+- **Integración WooCommerce y Mercado Libre:** Sincronización saliente bidireccional (sin exponer el servidor) de catálogo, órdenes, clientes, precios y actualización automática de stock post-commit.
 
 ### 4. 💰 Contabilidad, Tesorería, Activos Fijos y Nómina
 - **Contabilidad de Partida Doble:** Plan de cuentas configurable (RI, Monotributo, Exento), asientos desacoplados por eventos de dominio, imputaciones N-a-N, diferencia de cambio multimoneda, conciliación bancaria y cierre de ejercicio.
-- **Tesorería y Cartera de Cheques:** Cajas, bancos, transferencias, cobros, pagos y ciclo completo de cheques físicos/eCheqs (en cartera, depositados, endosados, rechazados y propios diferidos) con flujo de caja proyectado.
+- **Tesorería y Cartera de Cheques:** Cajas, bancos, billeteras, transferencias, cobros/pagos multimétodo y ciclo completo de cheques físicos/eCheqs (en cartera, depositados, endosados, rechazados y propios diferidos) con flujo de caja proyectado.
 - **Activos Fijos (Bienes de Uso):** Alta patrimonial, cálculo y asiento consolidado de amortizaciones mensuales y baja de bienes.
-- **Nómina y Sueldos (Argentina):** Padrón de empleados, liquidación mensual con topes previsionales, devengamiento contable por sector (Producción vs. Administración), recibos legales (Art. 140 LCT) y exportación TXT para **Libro de Sueldos Digital (ARCA)** y papel de trabajo **F.931**.
+- **Nómina y Sueldos (Argentina):** Padrón de empleados, licencias, liquidación mensual con topes previsionales, devengamiento contable por sector, recibos legales (Art. 140 LCT) y exportación TXT para **Libro de Sueldos Digital (ARCA)** y **F.931**.
 
 ### 5. 🧾 Localización Fiscal Argentina (ARCA / AFIP)
-- **Facturación Electrónica (`WSAA` / `WSFEv1` / `WSCDC`):** Firma criptográfica CMS/PKCS#7, caché de tickets de acceso, solicitud de CAE, validación de matriz Emisor × Receptor, leyendas RG 5003/21 y código QR fiscal.
+- **Facturación Electrónica (`WSAA` / `WSFEv1` / `WSCDC`):** Firma criptográfica CMS/PKCS#7, caché de tickets de acceso, solicitud de CAE, validación Emisor × Receptor (`fiscalRules.js`), leyendas RG 5003/21 y código QR fiscal.
 - **Impuestos y Libros Digitales:** Cálculo de retenciones y percepciones (IIBB / Ganancias / IVA), certificados de retención en PDF y exportación para **Libro IVA Digital**, **SICORE** y **SIFERE**.
 
 ### 6. 📄 Motor PDF Nativo e Intercambio de Datos
-- **Generación PDF sin librerías externas:** Motor propio (`PdfDocument`) con soporte `A4`/`A5`, modo económico, paginación multipágina, códigos QR y encabezados/pies institucionales unificados.
-- **Importación y Exportación:** Carga masiva atómica desde CSV, intercambio JSON round-trip entre bases y exportación directa desde grillas.
+- **Generación PDF sin librerías externas:** Motor propio (`PdfDocument`) con soporte `A4`/`A5`/`ticket80`/`ticket58`, paginación multipágina, códigos QR y encabezados institucionales unificados.
+- **Importación y Exportación:** Carga masiva atómica desde CSV, intercambio JSON round-trip entre bases (`jsonExchangeService`) y exportación CSV desde grillas.
 
 ---
 
-## 🚀 Inicio Rápido
+## 🛠️ Stack Técnico
 
-### Requisitos
-- **Node.js `22.5+`** (recomendado **Node.js 24 LTS**) con soporte nativo para `node:sqlite`.
-- No requiere instalar PostgreSQL, MySQL ni dependencias `npm` externas.
+| Capa / Aspecto | Tecnología / Criterio |
+|---|---|
+| **Runtime** | Node.js ESM (`22.5+` / `24 LTS`), **cero dependencias externas** (`package.json` sin `dependencies`) |
+| **Base de datos** | SQLite nativo (`node:sqlite`, modo `WAL`), una base por archivo en `./db/<nombre>.sqlite` |
+| **Backend** | `node:http` nativo + router propio (`src/routes/api.js`), `AsyncLocalStorage` multi-base y servicios POO con DI |
+| **Frontend** | SPA Vanilla ESM servida desde `public/` (router propio + motores declarativos en `public/lib/engine/`) |
+| **Impresión PDF** | Generador PDF 1.4 nativo (`src/services/print/pdfBuilder.js`) + QR fiscal, sin librerías externas |
+| **Integraciones** | ARCA/AFIP (`WSAA`/`WSFEv1`/`Padrón A5`/`WSCDC`), WooCommerce y Mercado Libre (workers salientes) |
 
-### Puesta en marcha
+---
 
-1. **Clonar el repositorio:**
-   ```bash
-   git clone https://github.com/sarthouse/vng-prod.git
-   cd vng-prod
-   ```
+## 🚀 Inicio Rápido y Comandos
 
-2. **Configurar las variables de entorno:**
-   ```bash
-   cp .env.example .env
-   ```
-   Editá `.env` y definí valores seguros para `SECRET_TOKEN` y `DB_MASTER_KEY`.
+```powershell
+# 1. Configurar entorno
+Copy-Item .env.example .env
 
-3. **Iniciar el servidor:**
-   ```bash
-   npm start
-   ```
-   Por defecto quedará disponible en **`http://localhost:3000`**.
+# 2. Iniciar servidor (default http://localhost:3000)
+npm start
 
-4. **Ejecutar la suite de tests:**
-   ```bash
-   npm test
-   ```
+# 3. Suite completa de tests (node:test)
+node --test
+
+# 4. Validación de sintaxis y auditoría de reglas
+node --check <archivo.js>
+node scripts/auditRules.mjs
+```
+
+> **Nota Windows / PowerShell:** si `npm test` está bloqueado por política de ejecución, usar `node --test`.
 
 <details>
 <summary>⚙️ Variables de entorno principales (<code>.env.example</code>)</summary>
 
-| Variable | Descripción | Valor por defecto |
-| :--- | :--- | :--- |
+| Variable | Descripción | Default |
+|---|---|---|
 | `PORT` | Puerto HTTP del servidor | `3000` |
-| `ALLOWED_HOSTS` | Hosts permitidos separados por coma (`*` en desarrollo) | `localhost,127.0.0.1` |
-| `SECRET_TOKEN` | Secreto HMAC para firmar cookies de sesión y tokens internos | *(obligatorio cambiar)* |
-| `DB_MASTER_KEY` | Clave maestra para administrar instancias de base de datos | *(obligatorio cambiar)* |
-| `DEFAULT_DB` | Nombre de la base SQLite por defecto en `./db/<nombre>.sqlite` | `database` |
-| `COOKIE_SECURE` | Activar en `true` si corre detrás de HTTPS | `false` |
-| `LOG_LEVEL` | Nivel de logs (`info`, `warn`, `error`, `debug`) | `info` |
+| `ALLOWED_HOSTS` | Hosts permitidos separados por coma (`*` en dev) | `localhost,127.0.0.1` |
+| `SECRET_TOKEN` | Secreto HMAC para firma de cookies (`calc_sid`, `calc_db`) | *(obligatorio cambiar)* |
+| `DB_MASTER_KEY` | Clave maestra para gestión de bases de datos (`/databases`) | *(obligatorio cambiar)* |
+| `DEFAULT_DB` | Base SQLite por defecto en `./db/<nombre>.sqlite` | `database` |
+| `COOKIE_SECURE` | Activar `true` detrás de HTTPS | `false` |
+| `LOG_LEVEL` | Nivel de log (`info`, `warn`, `error`, `debug`) | `info` |
+| `LOG_CONSOLE` | Salida de logs a consola | `true` |
+| `LOG_TO_FILE` | Persistencia de logs en archivos (`app-*.log`, `error-*.log`) | `true` |
+| `LOG_DIR` | Carpeta de logs | `./logs` |
 
 </details>
 
 ---
 
-## 🏗️ Arquitectura y Estructura
+## 📚 Mapa de Documentación
 
-Vanguard sigue una arquitectura **Orientada a Objetos (POO)** con separación estricta de responsabilidades entre rutas HTTP, servicios de dominio, eventos y persistencia:
+> **Principio rector:** [`DEVELOPMENT_RULES.md`](DEVELOPMENT_RULES.md) es la **única fuente de verdad (SSOT)** para las reglas de código, POO, ORM, ACID y frontend. Los documentos en `docs/` cubren arquitectura visual, flujos funcionales, especificaciones técnicas y roadmap sin duplicar reglas.
 
-```text
-vng-prod/
-├── server.js                 # Servidor HTTP nativo, workers en segundo plano y ciclo de vida
-├── src/
-│   ├── core/                 # Núcleo ORM (BaseRepository, QueryBuilder), StateMachine, EventBus, Logger
-│   ├── db/                   # SSOT de esquema (models.js), migraciones idempotentes (schema.js) y seed.js
-│   ├── routes/               # Enrutamiento HTTP, autenticación por cookie firmada y control RBAC
-│   └── services/             # Lógica de dominio desacoplada por módulo
-│       ├── afip/             # Criptografía CMS, WSAA/WSFEv1, Libro IVA Digital y Libro Sueldos Digital
-│       ├── auth/             # Autenticación, sesiones y permisos
-│       ├── comercial/        # Ventas, Compras, Órdenes de Compra, Precios, WooCommerce e Import/Export
-│       ├── config/           # Configuración de empresa, puntos de venta y secuencias documentales
-│       ├── finanzas/         # Contabilidad, Tesorería, Cheques, Activos Fijos y Nómina
-│       ├── inventario/       # Operaciones de stock, reservas, lotes y proyecciones
-│       ├── print/            # Motor PDF nativo, codificador QR y plantillas estandarizadas
-│       ├── produccion/       # Recetas, curvas, presupuestos y órdenes de producción
-│       ├── rrhh/             # Padrón de empleados y liquidación de sueldos
-│       └── tareas/           # Gestión operativa de tareas internas
-├── public/                   # Frontend SPA Vanilla JS (grillas tipo hoja de cálculo, vistas y estilos)
-├── utils/                    # Utilidades compartidas
-└── tests/                    # Suite automatizada con node:test (tests unitarios, integración y arquitectura)
-```
-
----
-
-## 📚 Documentación Técnica
-
-- [**Arquitectura y Flujos**](ARQUITECTURA_Y_FLUJOS.md) — Detalle de flujos operativos, eventos de dominio y modelo de datos.
-- [**Reglas de Desarrollo**](DEVELOPMENT_RULES.md) — Convenciones de código, patrones de repositorio y buenas prácticas del proyecto.
+| Documento | Contenido |
+|---|---|
+| [`DEVELOPMENT_RULES.md`](DEVELOPMENT_RULES.md) | Reglas estrictas de desarrollo: SSOT, ORM, ACID, SOLID/POO, Seed, Verificación y Frontend |
+| [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md) | Arquitectura en capas, ciclo de vida transaccional (`SAVEPOINT` + `domainBus`), SPA y CSS modular |
+| [`docs/FLUJOS_FUNCIONALES.md`](docs/FLUJOS_FUNCIONALES.md) | Diagramas end-to-end (`stateDiagram-v2` / `flowchart`), Matriz de Impacto y catálogo `domainBus` |
+| [`docs/SPECS_TECNICAS.md`](docs/SPECS_TECNICAS.md) | `erDiagram` por dominios (`MODELS`), catálogo de endpoints `/api/*`, Fiscal AR y contratos de motores UI |
+| [`docs/ROADMAP_Y_SPECS_PENDIENTES.md`](docs/ROADMAP_Y_SPECS_PENDIENTES.md) | Especificaciones técnicas accionables para próximas implementaciones |
 
 ---
 
 ## 📄 Licencia
 
-Este proyecto se distribuye bajo la licencia **GNU General Public License v3.0 (GPL-3.0)**. Consultá el archivo [LICENSE](LICENSE) para más detalles.
+Distribuido bajo licencia **GNU General Public License v3.0 (GPL-3.0)**. Ver [LICENSE](LICENSE).

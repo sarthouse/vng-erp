@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_COBRO, ESTADOS_PAGO, ESTADOS_ORDEN, ESTADOS_CHEQUE } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { listProductos } from '../inventario/productoService.js';
 import { listOrdenes } from '../produccion/produccionService.js';
@@ -73,8 +74,8 @@ function getPeriodoInfo(isoDate, granularidad = 'semana') {
 
 export function getFlujoCaja({ desde, hasta, cuenta_id, granularidad = 'semana' } = {}) {
   const cuentas = listCuentas();
-  const cobros = listCobros({ cuenta_id }).filter(c => c.estado === 'Confirmado');
-  const pagos = listPagos({ cuenta_id }).filter(p => p.estado === 'Confirmado');
+  const cobros = listCobros({ cuenta_id }).filter(c => c.estado === ESTADOS_COBRO.CONFIRMADO);
+  const pagos = listPagos({ cuenta_id }).filter(p => p.estado === ESTADOS_PAGO.CONFIRMADO);
 
   const transfQb = asientoLineaRepo.query('al')
     .select("al.id, a.fecha, a.numero, al.cuenta_id, COALESCE(c.nombre, '') as cuenta_nombre, a.concepto, al.debe, al.haber")
@@ -248,7 +249,7 @@ export function getDashboardSummary() {
     .slice(0, 10);
 
   const ordenes_activas_list = listOrdenes()
-    .filter(o => o.estado !== 'Completada' && o.estado !== 'Cancelada')
+    .filter(o => o.estado !== ESTADOS_ORDEN.COMPLETADA && o.estado !== ESTADOS_ORDEN.CANCELADA)
     .slice(0, 8)
     .map(o => ({
       id: o.id,
@@ -453,8 +454,8 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
     .select("ch.*, COALESCE(co.nombre, '') as contacto_nombre")
     .leftJoin('contactos', 'co', 'co.id', 'ch.contacto_origen_id')
     .all()
-    .filter(ch => (ch.origen === 'terceros' && ['En Cartera', 'Depositado'].includes(ch.estado))
-      || (ch.origen === 'propio' && ch.estado === 'Emitido'));
+    .filter(ch => (ch.origen === 'terceros' && [ESTADOS_CHEQUE.EN_CARTERA, ESTADOS_CHEQUE.DEPOSITADO].includes(ch.estado))
+      || (ch.origen === 'propio' && ch.estado === ESTADOS_CHEQUE.EMITIDO));
   for (const ch of chequesActivos) {
     const fechaCh = (ch.fecha_pago || ch.fecha_emision || hoy).trim();
     if (fechaCh > limite) continue;
@@ -813,3 +814,28 @@ export function getFlujoMatriz({
     })),
   };
 }
+
+export class TesoreriaService {
+  constructor(deps = {}) {
+    this.compraRepo = deps.compraRepo || compraRepo;
+    this.ventaRepo = deps.ventaRepo || ventaRepo;
+    this.ordenRepo = deps.ordenRepo || ordenRepo;
+    this.productoRepo = deps.productoRepo || productoRepo;
+    this.chequeRepo = deps.chequeRepo || chequeRepo;
+    this.proyeccionRepo = deps.proyeccionRepo || proyeccionRepo;
+  }
+
+  listProyecciones() {
+    return this.proyeccionRepo.findAll({ orderBy: 'fecha_inicio ASC, id ASC' });
+  }
+
+  getFlujoCajaProyectado(params) {
+    return getFlujoCajaProyectado(params);
+  }
+
+  getResumenOperativo(params) {
+    return getResumenOperativo(params);
+  }
+}
+
+export const defaultTesoreriaService = new TesoreriaService();

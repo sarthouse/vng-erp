@@ -3,8 +3,42 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { QueryBuilder } from '../src/core/QueryBuilder.js';
 import { ContactoService } from '../src/services/comercial/contactoService.js';
+import { VentaService } from '../src/services/comercial/ventaService.js';
+import { CompraService } from '../src/services/comercial/compraService.js';
+import { OrdenCompraService } from '../src/services/comercial/ordenCompraService.js';
+import { OperacionStockService } from '../src/services/inventario/operacionStockService.js';
+import { ProductoService } from '../src/services/inventario/productoService.js';
+import { CuentasService } from '../src/services/finanzas/cuentasService.js';
+import { CobrosService } from '../src/services/finanzas/cobrosService.js';
+import { PagosService } from '../src/services/finanzas/pagosService.js';
+import { ImputacionService } from '../src/services/finanzas/imputacionService.js';
+import { ActivoFijoService } from '../src/services/finanzas/activoFijoService.js';
+import { ProduccionService } from '../src/services/produccion/produccionService.js';
+import { PedidoService } from '../src/services/produccion/pedidoService.js';
+import { PresupuestoService } from '../src/services/produccion/presupuestoService.js';
+import { NominaService } from '../src/services/rrhh/nominaService.js';
 import { AsientoService } from '../src/services/finanzas/asientoService.js';
 import { InventarioBaseService } from '../src/services/inventario/inventarioService.js';
+import { StockQuantRepository } from '../src/services/inventario/stockQuantHelper.js';
+import { AfipService } from '../src/services/afip/afipService.js';
+import { LibroIvaService } from '../src/services/afip/libroIvaService.js';
+import { LibroSueldosDigitalService } from '../src/services/afip/libroSueldosDigitalService.js';
+import { AuthService } from '../src/services/auth/authService.js';
+import { DbManagerService } from '../src/services/auth/dbManagerService.js';
+import { MetaService } from '../src/services/auth/metaService.js';
+import { ComercialReglasService } from '../src/services/comercial/comercialReglasService.js';
+import { CondicionesComercialesService } from '../src/services/comercial/condicionesComercialesService.js';
+import { MeliService } from '../src/services/comercial/meliService.js';
+import { WooService } from '../src/services/comercial/wooService.js';
+import { ConfigService } from '../src/services/config/configService.js';
+import { CustomFieldService } from '../src/services/config/customFieldService.js';
+import { ImportService } from '../src/services/config/importService.js';
+import { JsonExchangeService } from '../src/services/config/jsonExchangeService.js';
+import { ContabilidadAvanzadaService } from '../src/services/finanzas/contabilidadAvanzadaService.js';
+import { TesoreriaService } from '../src/services/finanzas/tesoreriaService.js';
+import { CurvaService } from '../src/services/produccion/curvaService.js';
+import { RecetaService } from '../src/services/produccion/recetaService.js';
+import { TareaService } from '../src/services/tareas/tareaService.js';
 
 /**
  * Repositorio en memoria (Liskov Substitution + Dependency Inversion):
@@ -254,4 +288,328 @@ test('SOLID (DIP & LSP): InventarioBaseService valida ubicaciones, protección d
   const lote2 = svc.resolveOrCreateLote({ producto_id: 10, lote: 'L-001' });
   assert.equal(lote1.id, lote2.id);
   assert.equal(loteRepo.findAll().length, 1);
+});
+
+test('SOLID (DIP): VentaService funciona con repositorios inyectados sin SQLite', () => {
+  const deletedIds = [];
+  const emitted = [];
+
+  const mockVentaRepo = {
+    transaction(fn) {
+      return fn();
+    },
+    delete(id) {
+      deletedIds.push(id);
+    },
+    setArchivado(id, archivado) {
+      return { id, archivado };
+    },
+  };
+
+  const mockBus = {
+    emit(event, payload) {
+      emitted.push({ event, payload });
+    },
+  };
+
+  const service = new VentaService({
+    ventaRepo: mockVentaRepo,
+    bus: mockBus,
+    registerSubscribers: () => {},
+  });
+
+  service.getVentaById = (id) => ({
+    venta: { id, estado: 'Borrador' },
+    lineas: [],
+    impuestos: [],
+  });
+
+  service.deleteVenta(42, { id: 1 });
+  assert.deepEqual(deletedIds, [42]);
+  assert.equal(emitted.length, 1);
+  assert.equal(emitted[0].event, 'venta.anulada');
+  assert.equal(emitted[0].payload.id, 42);
+
+  service.getVentaById = (id) => ({
+    venta: { id, estado: 'Confirmada' },
+    lineas: [],
+    impuestos: [],
+  });
+  assert.throws(() => service.deleteVenta(42), /No se puede eliminar una venta confirmada/);
+
+  assert.equal(VentaService.mapTipoComprobanteNc('FA-A'), 'NC-A');
+  assert.equal(VentaService.mapTipoComprobanteNc('FA-B'), 'NC-B');
+});
+
+test('SOLID (DIP): CompraService funciona con repositorios inyectados sin SQLite', () => {
+  const deletedIds = [];
+  const emitted = [];
+
+  const mockCompraRepo = {
+    transaction(fn) { return fn(); },
+    delete(id) { deletedIds.push(id); },
+    update() {},
+    setArchivado(id, archivado) { return { id, archivado }; },
+  };
+  const mockBus = {
+    emit(event, payload) { emitted.push({ event, payload }); },
+  };
+
+  const svc = new CompraService({
+    compraRepo: mockCompraRepo,
+    bus: mockBus,
+    registerSubscribers: () => {},
+  });
+
+  svc.getCompraById = (id) => ({
+    compra: { id, estado: 'Borrador' },
+    lineas: [],
+    impuestos: [],
+  });
+  svc.deleteCompra(15, { id: 1 });
+  assert.deepEqual(deletedIds, [15]);
+  assert.equal(emitted[0].event, 'compra.anulada');
+
+  svc.getCompraById = (id) => ({
+    compra: { id, estado: 'Confirmado' },
+    lineas: [],
+    impuestos: [],
+  });
+  assert.throws(() => svc.deleteCompra(15), /Solo se pueden eliminar compras en estado Borrador/);
+  assert.equal(CompraService.mapTipoComprobanteNcCompra('FA-A'), 'NC-A');
+});
+
+test('SOLID (DIP): OrdenCompraService convierte OC a Compra inyectando CompraService sin SQLite', () => {
+  const updated = [];
+  const createdCompras = [];
+
+  const mockOcRepo = {
+    transaction(fn) { return fn(); },
+    findById(id) { return { id, estado: 'Borrador' }; },
+    update(id, patch) { updated.push({ id, patch }); },
+    delete(id) { return id === 7; },
+  };
+  const mockCompraService = {
+    createCompra(payload) {
+      createdCompras.push(payload);
+      return 99;
+    },
+  };
+
+  const svc = new OrdenCompraService({
+    ocRepo: mockOcRepo,
+    compraService: mockCompraService,
+  });
+
+  svc.getOrdenCompraById = (id) => ({
+    orden: { id, numero: 'OC-0001', proveedor_id: 5, estado: 'Enviada' },
+    lineas: [{ producto_id: 10, descripcion: 'Cuero', cantidad: 4, udm: 'm2', precio_unitario: 1000, descuento_pct: 10, alicuota_iva: 21 }],
+  });
+
+  const res = svc.convertirOrdenCompraACompra(7, { numero: '0001-00000123' });
+  assert.equal(res.ok, true);
+  assert.equal(res.compra_id, 99);
+  assert.equal(createdCompras[0].lineas[0].precio_unitario, 900);
+  assert.deepEqual(updated[0], { id: 7, patch: { estado: 'Facturada', compra_id: 99 } });
+
+  assert.equal(svc.deleteOrdenCompra(7), true);
+});
+
+test('SOLID (DIP): OperacionStockService valida inmutabilidad y borrado en memoria sin SQLite', () => {
+  const deletedIds = [];
+  const mockOsRepo = {
+    findById(id) {
+      return id === 1 ? { id: 1, estado: 'Borrador' } : { id: 2, estado: 'Confirmado' };
+    },
+    delete(id) {
+      deletedIds.push(id);
+      return true;
+    },
+    setArchivado(id, archivado) {
+      return { id, archivado };
+    },
+  };
+
+  const svc = new OperacionStockService({ operacionStockRepo: mockOsRepo });
+  assert.equal(svc.deleteOperacionStock(1), true);
+  assert.deepEqual(deletedIds, [1]);
+  assert.throws(() => svc.deleteOperacionStock(2), /inmutables/);
+});
+
+test('SOLID (DIP): ProductoService actualiza producto y registra historial sin SQLite', () => {
+  const updates = [];
+  const historial = [];
+
+  const mockProductoRepo = {
+    findById(id) {
+      return { id, plantilla_id: 3, sku: 'SKU-1', codigo_barras: '', costo: 100, precio: 200, minimo_compra: 1, stock_minimo: 2 };
+    },
+    update(id, patch) {
+      updates.push({ id, patch });
+      return true;
+    },
+  };
+  const mockHistorialRepo = {
+    create(entry) {
+      historial.push(entry);
+      return 1;
+    },
+  };
+
+  const svc = new ProductoService({
+    productoRepo: mockProductoRepo,
+    historialPreciosRepo: mockHistorialRepo,
+  });
+
+  // Asegurar que registrarHistorialCostoPrecio use this.historialPreciosRepo:
+  svc.registrarHistorialCostoPrecio = (entry) => mockHistorialRepo.create(entry);
+
+  assert.equal(svc.updateProducto(10, { costo: 150, precio: 250 }, { origen: 'manual' }), true);
+  assert.equal(updates[0].patch.costo, 150);
+  assert.equal(historial.length, 1);
+  assert.equal(historial[0].costo_anterior, 100);
+  assert.equal(historial[0].costo_nuevo, 150);
+});
+
+test('SOLID (DIP): Finanzas (Cuentas, Cobros, Pagos, Imputacion, ActivoFijo) validan reglas en memoria sin SQLite', () => {
+  // CuentasService
+  const cuentasSvc = new CuentasService({
+    cuentaRepo: {
+      findById: (id) => ({ id, nombre: 'Caja', tipo: 'efectivo' }),
+      delete: (id) => id === 1,
+    },
+  });
+  assert.equal(cuentasSvc.deleteCuenta(1), true);
+  assert.throws(() => cuentasSvc.validateCuentaMetodoLineas(cuentasSvc.cuentaRepo, [{ cuenta_id: 1, metodo: 'Cheque' }]), /solo admite: Efectivo/);
+
+  // CobrosService
+  const cobrosSvc = new CobrosService({
+    cobroRepo: { findById: (id) => ({ id, estado: 'Confirmado' }) },
+  });
+  assert.throws(() => cobrosSvc.deleteCobro(1), /No se puede eliminar un cobro confirmado/);
+
+  // PagosService
+  const pagosSvc = new PagosService({
+    pagoRepo: { findById: (id) => ({ id, estado: 'Confirmado' }) },
+  });
+  assert.throws(() => pagosSvc.deletePago(1), /No se puede eliminar un pago confirmado/);
+
+  // ImputacionService
+  const deletedImps = [];
+  const impSvc = new ImputacionService({
+    impRepo: { delete: (id) => { deletedImps.push(id); return true; } },
+  });
+  assert.equal(impSvc.impRepo.delete(5), true);
+  assert.deepEqual(deletedImps, [5]);
+
+  // ActivoFijoService
+  const afSvc = new ActivoFijoService({
+    activoRepo: { find: (id) => ({ id, estado: 'Activo', amortizacion_acumulada: 100 }) },
+    amortRepo: { exists: () => false },
+  });
+  assert.throws(() => afSvc.deleteActivoFijo(1), /ya tiene amortizaciones/);
+});
+
+test('SOLID (DIP): Producción (Produccion, Pedido, Presupuesto) y Nómina validan reglas en memoria sin SQLite', () => {
+  // ProduccionService
+  const prodSvc = new ProduccionService({
+    ordenRepo: { findById: (id) => ({ id, estado: 'En Proceso' }) },
+  });
+  assert.throws(() => prodSvc.deleteOrden(1), /No se puede eliminar una orden en proceso/);
+
+  // PedidoService
+  const deletedPedidos = [];
+  const pedidoSvc = new PedidoService({
+    pedidoRepo: { delete: (id) => { deletedPedidos.push(id); return true; } },
+  });
+  assert.equal(pedidoSvc.deletePedido(12), true);
+  assert.deepEqual(deletedPedidos, [12]);
+
+  // PresupuestoService
+  const presSvc = new PresupuestoService({
+    presupuestoRepo: { findWhere: ({ estado } = {}) => [{ id: 1, estado: estado || 'Borrador' }] },
+  });
+  assert.equal(presSvc.listPresupuestos({ estado: 'Confirmado' })[0].estado, 'Confirmado');
+
+  // NominaService
+  const nomSvc = new NominaService({
+    liquidacionRepo: { findById: (id) => ({ id, estado: 'Confirmada' }) },
+  });
+  assert.throws(() => nomSvc.deleteLiquidacion(1), /Confirmada o Anulada/);
+
+  // StockQuantRepository incluye cantidad_reservada en su whitelist de columnas
+  const sqRepo = new StockQuantRepository();
+  assert.ok(sqRepo.columns.includes('cantidad_reservada'));
+});
+
+test('SOLID (DIP): Los 19 servicios migrados a POO+DI operan con mocks en memoria sin SQLite', () => {
+  // AFIP / Libro IVA / LSD
+  const afipSvc = new AfipService({ afipXmlLogRepo: { findById: (id) => ({ id, resultado: 'A' }) } });
+  assert.equal(afipSvc.getAfipXmlLogById(7).resultado, 'A');
+
+  const ivaSvc = new LibroIvaService({ jurisdiccionRepo: { findAll: () => [{ codigo: '901', nombre: 'CABA' }] } });
+  assert.equal(ivaSvc.listJurisdicciones()[0].codigo, '901');
+
+  const lsdSvc = new LibroSueldosDigitalService({
+    listConceptos: () => [{ codigo_afip_lsd: '110000', codigo_interno: 'BASICO', descripcion: 'Sueldo', tipo_concepto: 'Remunerativo' }],
+  });
+  assert.ok(lsdSvc.exportarConceptosLsdTxt().includes('110000BASICO'));
+
+  // Auth / DbManager / Meta
+  const authSvc = new AuthService({ usuarioRepo: { count: () => 0 } });
+  assert.equal(authSvc.needsInitialSetup(), true);
+
+  const dbMgrSvc = new DbManagerService({ masterKey: 'secret-key' });
+  assert.equal(dbMgrSvc.verifyMasterKey('secret-key'), true);
+  assert.equal(dbMgrSvc.verifyMasterKey('wrong'), false);
+
+  const metaSvc = new MetaService({ notaRepo: { findWhere: () => [{ id: 1, contenido: 'Nota mock' }] }, adjuntoRepo: { findWhere: () => [] } });
+  assert.equal(metaSvc.getMetaBundle('venta', 1).notas[0].contenido, 'Nota mock');
+
+  // Comercial Reglas / Condiciones / MeLi / Woo
+  const reglasSvc = new ComercialReglasService({
+    cuponRepo: { findAll: () => [{ id: 3, codigo: 'PROMO10', tipo: 'porcentaje', valor: 10, activo: 1 }] },
+  });
+  assert.equal(reglasSvc.validarCupon({ codigo: 'PROMO10', subtotal: 1000 }).descuento, 100);
+
+  const condSvc = new CondicionesComercialesService({
+    terminoPagoRepo: { findAll: () => [{ id: 1, nombre: 'Contado', activo: 1 }, { id: 2, nombre: 'Inactivo', activo: 0 }] },
+  });
+  assert.equal(condSvc.listTerminosPago({ solo_activos: true }).length, 1);
+
+  const meliSvc = new MeliService({ meliLogRepo: { query: () => ({ orderBy: () => ({ limit: () => ({ all: () => [{ id: 1 }] }) }) }) } });
+  assert.equal(meliSvc.listMeliSyncLogs().length, 1);
+
+  const wooSvc = new WooService({ wooSyncLogRepo: { query: () => ({ orderBy: () => ({ limit: () => ({ all: () => [{ id: 2 }] }) }) }) } });
+  assert.equal(wooSvc.listWooSyncLogs().length, 1);
+
+  // Config / CustomFields / Import / JsonExchange
+  const cfgSvc = new ConfigService({ empresaRepo: { findById: () => ({ razon_social: 'Mock SA' }) } });
+  assert.equal(cfgSvc.getEmpresaConfig().razon_social, 'Mock SA');
+
+  const cfSvc = new CustomFieldService({ customFieldDefRepo: { delete: (id) => id === 9 } });
+  assert.equal(cfSvc.deleteCustomFieldDef(9), true);
+
+  const impSvc = new ImportService({ importContactos: (rows) => ({ created: rows.length, updated: 0, errors: [] }) });
+  assert.equal(impSvc.importContactos([{}]).created, 1);
+
+  const jxSvc = new JsonExchangeService({ exportEntityJson: (m) => ({ entity: m, items: [] }) });
+  assert.equal(jxSvc.exportEntityJson('contactos').entity, 'contactos');
+
+  // ContabilidadAvanzada / Tesoreria
+  const caSvc = new ContabilidadAvanzadaService({ cotizRepo: { findAll: () => [{ moneda: 'USD', valor: 1000 }] } });
+  assert.equal(caSvc.listCotizaciones()[0].valor, 1000);
+
+  const tesSvc = new TesoreriaService({ proyeccionRepo: { findAll: () => [{ id: 1, concepto: 'Alquiler' }] } });
+  assert.equal(tesSvc.listProyecciones()[0].concepto, 'Alquiler');
+
+  // Curva / Receta / Tarea
+  const curvaSvc = new CurvaService({ computeCurvaSummary: (id) => ({ presupuesto_id: id, totalPares: 10 }) });
+  assert.equal(curvaSvc.computeCurvaSummary(5).totalPares, 10);
+
+  const recSvc = new RecetaService({ getActiveRecetaForPlantilla: (id) => ({ id: 88, plantilla_id: id }) });
+  assert.equal(recSvc.getActiveRecetaForPlantilla(3).id, 88);
+
+  const tareaSvc = new TareaService({ tareaRepo: { delete: (id) => id === 4 } });
+  assert.equal(tareaSvc.deleteTarea(4), true);
 });

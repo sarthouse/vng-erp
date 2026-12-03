@@ -1,8 +1,9 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_OP_STOCK } from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
-import { registrarMovimientoStock, resolveOrCreateLote } from './inventarioService.js';
+import { registrarMovimientoStock, resolveOrCreateLote, reconciliarReservasStock } from './inventarioService.js';
+import { stockQuantRepo } from './stockQuantHelper.js';
 import { convertUnitFromDb, resolveNumeroDocumento } from '../config/configService.js';
 
 export const OP_STOCK_SM = createStateMachine({
@@ -45,6 +46,7 @@ function sanitizeLineas(lineas) {
     producto_id: l.producto_id ? Number(l.producto_id) : null,
     lote_id: l.lote_id ? Number(l.lote_id) : null,
     lote: String(l.lote || '').trim(),
+    fecha_vencimiento: String(l.fecha_vencimiento || '').trim(),
     descripcion: (l.descripcion || '').trim(),
     cantidad: Number(l.cantidad) || 0,
     udm: (l.udm || 'unidades').trim(),
@@ -64,7 +66,7 @@ function applyOperacionMovements(op, lineas, reverse = false, user = null) {
       .innerJoin('v_plantillas', 'pt', 'pt.id', 'p.plantilla_id')
       .where('p.id', Number(l.producto_id))
       .get();
-    if (!reverse && op.tipo !== 'ajuste' && prod?.requiere_lote === 1 && !l.lote_id && !(l.lote || '').trim()) {
+    if (!reverse && prod?.requiere_lote === 1 && !l.lote_id && !(l.lote || '').trim()) {
       throw new Error(`El producto "${prod.nombre}" requiere especificar un lote.`);
     }
     const qtyStock = prod
@@ -87,8 +89,65 @@ function applyOperacionMovements(op, lineas, reverse = false, user = null) {
   }
 }
 
-export function listOperacionesStock({ tipo, estado, contacto_id } = {}) {
-  const q = operacionStockRepo.query('os')
+function assertStockDisponiblePorLote({ tipo, ubicacion_origen_id, lineas }) {
+  if (!['entrega', 'remito_taller', 'traslado', 'ajuste'].includes(tipo) || !ubicacion_origen_id) return;
+  const ubicOrig = ubicacionRepo.findById(ubicacion_origen_id);
+  if (!ubicOrig || (ubicOrig.tipo !== 'interna' && ubicOrig.tipo !== 'dedicada')) return;
+
+  for (const line of lineas) {
+    const prod = productoRepo.findById(line.producto_id);
+    if (!prod) continue;
+    const reqLote = Number(prod.requiere_lote) === 1;
+    if (!reqLote && tipo !== 'ajuste') continue;
+
+    const loteLabel = String(line.lote || '').trim();
+    if (reqLote && !line.lote_id && !loteLabel) {
+      throw new Error(`El producto "${prod.nombre || '#' + line.producto_id}" requiere lote para confirmar la salida`);
+    }
+    const qtyBase = convertUnitFromDb(line.cantidad, line.udm || prod.udm, prod.udm);
+    const q = stockQuantRepo.query()
+      .select('id, cantidad, lote_id, lote')
+      .where('ubicacion_id', ubicacion_origen_id)
+      .where('producto_id', line.producto_id);
+    if (reqLote) {
+      if (line.lote_id) q.where('lote_id', line.lote_id);
+      else q.where('lote', loteLabel);
+    } else if (line.lote_id) {
+      q.where('lote_id', line.lote_id);
+    }
+    const rows = q.all();
+    const disponible = rows.reduce((s, r) => s + Number(r.cantidad || 0), 0);
+    if (disponible + 0.0001 < qtyBase) {
+      const loteTxt = reqLote ? ` (lote ${loteLabel || '#' + line.lote_id})` : '';
+      throw new Error(
+        `Stock insuficiente en "${ubicOrig.nombre}" para "${prod.nombre || '#' + line.producto_id}"${loteTxt}: disponible ${disponible}, requerido ${qtyBase}`
+      );
+    }
+  }
+}
+
+export class OperacionStockService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    operacionStockRepo: osRepo = operacionStockRepo,
+    lineaRepo: lRepo = lineaRepo,
+    ubicacionRepo: uRepo = ubicacionRepo,
+    productoRepo: pRepo = productoRepo,
+    notaRepo: nRepo = notaRepo,
+    bus = domainBus,
+  } = {}) {
+    this.operacionStockRepo = osRepo;
+    this.lineaRepo = lRepo;
+    this.ubicacionRepo = uRepo;
+    this.productoRepo = pRepo;
+    this.notaRepo = nRepo;
+    this.domainBus = bus;
+  }
+
+  listOperacionesStock({ tipo, estado, contacto_id } = {}) {
+    const q = this.operacionStockRepo.query('os')
     .select(
       'os.*',
       "COALESCE(uo.nombre, '') as origen_nombre",
@@ -107,7 +166,7 @@ export function listOperacionesStock({ tipo, estado, contacto_id } = {}) {
   return q.orderBy('os.fecha', 'DESC').orderBy('os.id', 'DESC').all();
 }
 
-export function getOperacionStockById(id) {
+  getOperacionStockById(id) {
   const operacion = operacionStockRepo.query('os')
     .select(
       'os.*',
@@ -159,12 +218,22 @@ export function getOperacionStockById(id) {
   return { operacion, lineas };
 }
 
-export function createOperacionStock(b, user = null) {
+  createOperacionStock(b, user = null) {
   const tipo = VALID_TIPOS.has(b.tipo) ? b.tipo : 'traslado';
-  const estado = b.estado === 'Borrador' ? 'Borrador' : 'Confirmado';
+  const estado = b.estado === ESTADOS_OP_STOCK.BORRADOR ? ESTADOS_OP_STOCK.BORRADOR : ESTADOS_OP_STOCK.CONFIRMADO;
 
   let origId = b.ubicacion_origen_id ? Number(b.ubicacion_origen_id) : null;
   let destId = b.ubicacion_destino_id ? Number(b.ubicacion_destino_id) : null;
+  if (tipo === 'ajuste') {
+    const motivoTrim = (b.motivo || '').trim();
+    if (!motivoTrim) throw new Error('Debe indicar un motivo para el ajuste de stock.');
+    if (!origId && !destId && b.ubicacion_id) {
+      const virtAjuste = getUbicacionIdByCodigo('VIRT-AJUSTE');
+      const isSalida = b.direccion === '-' || b.direccion === 'salida' || Number(b.direccion) === -1;
+      origId = isSalida ? Number(b.ubicacion_id) : virtAjuste;
+      destId = isSalida ? virtAjuste : Number(b.ubicacion_id);
+    }
+  }
   if (!origId) {
     if (tipo === 'recepcion') origId = getUbicacionIdByCodigo('VIRT-PROV');
     else if (tipo === 'remito_taller' || tipo === 'traslado') origId = getUbicacionIdByCodigo('DEP-CENTRAL');
@@ -204,7 +273,12 @@ export function createOperacionStock(b, user = null) {
     }, user);
 
     for (const l of lineas) {
-      const loteRow = resolveOrCreateLote({ producto_id: l.producto_id, lote: l.lote, lote_id: l.lote_id });
+      const loteRow = resolveOrCreateLote({
+        producto_id: l.producto_id,
+        lote: l.lote,
+        lote_id: l.lote_id,
+        fecha_vencimiento: l.fecha_vencimiento || '',
+      });
       const resolvedLoteId = loteRow?.id || l.lote_id || null;
       const resolvedLoteCod = loteRow?.codigo || l.lote || '';
       l.lote_id = resolvedLoteId;
@@ -221,6 +295,7 @@ export function createOperacionStock(b, user = null) {
     }
 
     if (estado === 'Confirmado') {
+      assertStockDisponiblePorLote({ tipo, ubicacion_origen_id: origId, lineas });
       applyOperacionMovements({
         id, numero, fecha, tipo,
         ubicacion_origen_id: origId,
@@ -247,30 +322,31 @@ export function createOperacionStock(b, user = null) {
         user,
       });
     }
+    reconciliarReservasStock();
     return id;
   });
 }
 
-export function updateOperacionStockMeta(id, b = {}, user = null) {
-  const op = operacionStockRepo.findById(id);
-  if (!op) return false;
-  const patch = {};
-  if (b.envio !== undefined) patch.envio = String(b.envio || '').trim();
-  if (b.codigo_seguimiento !== undefined) patch.codigo_seguimiento = String(b.codigo_seguimiento || '').trim();
-  if (b.observaciones !== undefined) patch.observaciones = String(b.observaciones || '').trim();
-  if (Object.keys(patch).length > 0) {
-    operacionStockRepo.update(id, patch, user);
+  updateOperacionStockMeta(id, b = {}, user = null) {
+    const op = this.operacionStockRepo.findById(id);
+    if (!op) return false;
+    const patch = {};
+    if (b.envio !== undefined) patch.envio = String(b.envio || '').trim();
+    if (b.codigo_seguimiento !== undefined) patch.codigo_seguimiento = String(b.codigo_seguimiento || '').trim();
+    if (b.observaciones !== undefined) patch.observaciones = String(b.observaciones || '').trim();
+    if (Object.keys(patch).length > 0) {
+      this.operacionStockRepo.update(id, patch, user);
+    }
+    return true;
   }
-  return true;
-}
 
-export function confirmarOperacionStock(id, b = {}, user = null) {
-  // Soportar firma legacy confirmarOperacionStock(id, user) cuando el 2do arg es user
-  if (b && !user && (b.username !== undefined || b.es_admin !== undefined || b.permisos !== undefined)) {
-    user = b;
-    b = {};
-  }
-  const ex = getOperacionStockById(id);
+  confirmarOperacionStock(id, b = {}, user = null) {
+    // Soportar firma legacy confirmarOperacionStock(id, user) cuando el 2do arg es user
+    if (b && !user && (b.username !== undefined || b.es_admin !== undefined || b.permisos !== undefined)) {
+      user = b;
+      b = {};
+    }
+    const ex = this.getOperacionStockById(id);
   if (!ex) return false;
   OP_STOCK_SM.assertTransition(ex.operacion.estado, 'Confirmado');
 
@@ -334,6 +410,12 @@ export function confirmarOperacionStock(id, b = {}, user = null) {
       throw new Error('Debés confirmar una cantidad mayor a 0 en al menos un ítem');
     }
 
+    assertStockDisponiblePorLote({
+      tipo: ex.operacion.tipo,
+      ubicacion_origen_id: ex.operacion.ubicacion_origen_id,
+      lineas: confirmedLines,
+    });
+
     operacionStockRepo.update(id, { estado: 'Confirmado' }, user);
     applyOperacionMovements(ex.operacion, confirmedLines, false, user);
 
@@ -352,7 +434,7 @@ export function confirmarOperacionStock(id, b = {}, user = null) {
 
     let backorderId = null;
     if (backorderLines.length > 0 && b?.generar_backorder !== false) {
-      backorderId = createOperacionStock({
+      backorderId = this.createOperacionStock({
         fecha: ex.operacion.fecha,
         tipo: ex.operacion.tipo,
         ubicacion_origen_id: ex.operacion.ubicacion_origen_id,
@@ -369,6 +451,7 @@ export function confirmarOperacionStock(id, b = {}, user = null) {
       }, user);
     }
 
+    reconciliarReservasStock();
     if (backorderId) {
       return { ok: true, backorder_id: backorderId };
     }
@@ -376,34 +459,49 @@ export function confirmarOperacionStock(id, b = {}, user = null) {
   });
 }
 
-export function anularOperacionStock(id, user = null) {
-  const ex = getOperacionStockById(id);
-  if (!ex) return false;
-  OP_STOCK_SM.assertTransition(ex.operacion.estado, 'Anulado');
-  return operacionStockRepo.transaction(() => {
-    operacionStockRepo.update(id, { estado: 'Anulado' }, user);
-    applyOperacionMovements(ex.operacion, ex.lineas, true, user);
-    if (ex.operacion.cmv_asiento_id || (ex.operacion.tipo === 'entrega' && ex.operacion.referencia_tipo === 'venta')) {
-      domainBus.emit('entrega_venta.anulada', { operacion: ex.operacion, user });
-    }
-    domainBus.emit('operacion_stock.confirmada', {
-      operacion: ex.operacion,
-      lineas: ex.lineas,
-      user,
+  anularOperacionStock(id, user = null) {
+    const ex = this.getOperacionStockById(id);
+    if (!ex) return false;
+    OP_STOCK_SM.assertTransition(ex.operacion.estado, 'Anulado');
+    return this.operacionStockRepo.transaction(() => {
+      this.operacionStockRepo.update(id, { estado: 'Anulado' }, user);
+      applyOperacionMovements(ex.operacion, ex.lineas, true, user);
+      if (ex.operacion.cmv_asiento_id || (ex.operacion.tipo === 'entrega' && ex.operacion.referencia_tipo === 'venta')) {
+        this.domainBus.emit('entrega_venta.anulada', { operacion: ex.operacion, user });
+      }
+      this.domainBus.emit('operacion_stock.confirmada', {
+        operacion: ex.operacion,
+        lineas: ex.lineas,
+        user,
+      });
+      reconciliarReservasStock();
+      return true;
     });
-    return true;
-  });
-}
-
-export function deleteOperacionStock(id) {
-  const ex = operacionStockRepo.findById(id);
-  if (!ex) return false;
-  if (ex.estado !== 'Borrador') {
-    throw new Error('Los documentos confirmados o anulados son inmutables. Usá Anular para revertir stock.');
   }
-  return operacionStockRepo.delete(id);
+
+  deleteOperacionStock(id) {
+    const ex = this.operacionStockRepo.findById(id);
+    if (!ex) return false;
+    if (ex.estado !== ESTADOS_OP_STOCK.BORRADOR) {
+      throw new Error('Los documentos confirmados o anulados son inmutables. Usá Anular para revertir stock.');
+    }
+    const ok = this.operacionStockRepo.delete(id);
+    reconciliarReservasStock();
+    return ok;
+  }
+
+  archivarOperacionStock(id, archivado = true, user = null) {
+    return this.operacionStockRepo.setArchivado(id, archivado, user);
+  }
 }
 
-export function archivarOperacionStock(id, archivado = true, user = null) {
-  return operacionStockRepo.setArchivado(id, archivado, user);
-}
+export const defaultOperacionStockService = new OperacionStockService();
+
+export const listOperacionesStock = (...args) => defaultOperacionStockService.listOperacionesStock(...args);
+export const getOperacionStockById = (...args) => defaultOperacionStockService.getOperacionStockById(...args);
+export const createOperacionStock = (...args) => defaultOperacionStockService.createOperacionStock(...args);
+export const updateOperacionStockMeta = (...args) => defaultOperacionStockService.updateOperacionStockMeta(...args);
+export const confirmarOperacionStock = (...args) => defaultOperacionStockService.confirmarOperacionStock(...args);
+export const anularOperacionStock = (...args) => defaultOperacionStockService.anularOperacionStock(...args);
+export const deleteOperacionStock = (...args) => defaultOperacionStockService.deleteOperacionStock(...args);
+export const archivarOperacionStock = (...args) => defaultOperacionStockService.archivarOperacionStock(...args);

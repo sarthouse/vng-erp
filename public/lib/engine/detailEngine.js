@@ -24,15 +24,41 @@ export function mountDetailView(container, {
   sidebarHtml = '',
   sidebarPosition = 'right',
   onMountSidebar = null,
+  meta = null,
   onAfterMount = null,
 } = {}) {
   if (!container) return;
 
+  const resolvedTabs = [...(tabs || [])];
+  if (meta && resolvedTabs.length > 0 && !resolvedTabs.some(t => t.id === 'auditoria')) {
+    resolvedTabs.push({
+      id: 'auditoria',
+      label: 'Auditoría y Notas',
+      html: '<div id="ve-audit-meta-host"></div>',
+      onMount: (panelEl) => {
+        const host = panelEl?.querySelector('#ve-audit-meta-host') || panelEl;
+        if (!host) return;
+        if (typeof meta.render === 'function') {
+          meta.render(host);
+        } else if ((meta.entidadTipo || meta.tipo) && (meta.entidadId || meta.id)) {
+          import('../metaPanel.js').then(({ renderMetaPanel }) => {
+            renderMetaPanel(host, {
+              entidadTipo: meta.entidadTipo || meta.tipo,
+              entidadId: meta.entidadId || meta.id,
+              titulo: meta.titulo || title,
+              record: meta.record || null,
+            });
+          });
+        }
+      },
+    });
+  }
+
   const routeKey = typeof window !== 'undefined' ? window.location.pathname : '';
   const rememberedTab = routeKey ? lastActiveTabByRoute.get(routeKey) : null;
-  const activeTabId = (rememberedTab && tabs.some(t => t.id === rememberedTab))
+  const activeTabId = (rememberedTab && resolvedTabs.some(t => t.id === rememberedTab))
     ? rememberedTab
-    : (defaultTab && tabs.some(t => t.id === defaultTab) ? defaultTab : (tabs[0]?.id || null));
+    : (defaultTab && resolvedTabs.some(t => t.id === defaultTab) ? defaultTab : (resolvedTabs[0]?.id || null));
 
   const renderAction = (a, idx) => {
     const cls = a.className || (a.primary ? 'btn btn-primary' : 'btn');
@@ -83,10 +109,10 @@ export function mountDetailView(container, {
     </div>
   ` : '';
 
-  const tabsHtml = tabs.length ? `
+  const tabsHtml = resolvedTabs.length ? `
     <div class="ve-detail-tabs-wrap">
       <div class="ve-detail-tabs" role="tablist">
-        ${tabs.map(t => `
+        ${resolvedTabs.map(t => `
           <button type="button" role="tab"
             class="ve-detail-tab ${t.id === activeTabId ? 'active' : ''}"
             data-tab-id="${esc(t.id)}">
@@ -96,7 +122,7 @@ export function mountDetailView(container, {
         `).join('')}
       </div>
       <div class="ve-detail-tab-panels">
-        ${tabs.map(t => `
+        ${resolvedTabs.map(t => `
           <div class="ve-detail-tab-panel ${t.id === activeTabId ? 'active' : ''}" data-tab-panel="${esc(t.id)}">
             ${t.html || ''}
           </div>
@@ -104,6 +130,8 @@ export function mountDetailView(container, {
       </div>
     </div>
   ` : '';
+
+  const hasSidebarContent = Boolean(String(sidebarHtml || '').trim());
 
   container.innerHTML = `
     <div class="ve-detail-shell">
@@ -127,12 +155,12 @@ export function mountDetailView(container, {
 
       ${kpiHtml}
 
-      <div class="ve-detail-grid ${(sidebarHtml || onMountSidebar) && sidebarPosition !== 'bottom' ? 'has-sidebar' : ''}">
+      <div class="ve-detail-grid ${hasSidebarContent && sidebarPosition !== 'bottom' ? 'has-sidebar' : ''}">
         <div class="ve-detail-main">
           ${mainHtml}
           ${tabsHtml}
         </div>
-        ${(sidebarHtml || onMountSidebar) ? `<aside class="ve-detail-sidebar" ${sidebarPosition === 'bottom' ? 'style="margin-top:16px;"' : ''}>${sidebarHtml}</aside>` : ''}
+        ${hasSidebarContent ? `<aside class="ve-detail-sidebar" ${sidebarPosition === 'bottom' ? 'style="margin-top:16px;"' : ''}>${sidebarHtml}</aside>` : ''}
       </div>
     </div>
   `;
@@ -149,7 +177,7 @@ export function mountDetailView(container, {
     }
   });
 
-  if (tabs.length) {
+  if (resolvedTabs.length) {
     const tabBtns = container.querySelectorAll('.ve-detail-tab');
     const tabPanels = container.querySelectorAll('.ve-detail-tab-panel');
     tabBtns.forEach(btn => {
@@ -158,18 +186,18 @@ export function mountDetailView(container, {
         if (routeKey) lastActiveTabByRoute.set(routeKey, id);
         tabBtns.forEach(b => b.classList.toggle('active', b.dataset.tabId === id));
         tabPanels.forEach(p => p.classList.toggle('active', p.dataset.tabPanel === id));
-        const tabObj = tabs.find(t => t.id === id);
+        const tabObj = resolvedTabs.find(t => t.id === id);
         const panelEl = container.querySelector(`[data-tab-panel="${id}"]`);
         tabObj?.onMount?.(panelEl);
       });
     });
-    const firstTab = tabs.find(t => t.id === activeTabId);
+    const firstTab = resolvedTabs.find(t => t.id === activeTabId);
     if (firstTab?.onMount) {
       firstTab.onMount(container.querySelector(`[data-tab-panel="${activeTabId}"]`));
     }
   }
 
-  if (onMountSidebar) {
+  if (hasSidebarContent && onMountSidebar) {
     onMountSidebar(container.querySelector('.ve-detail-sidebar'));
   }
 

@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_ASIENTO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { getEmpresaConfig, getNextNumeroDocumento } from '../config/configService.js';
 
@@ -140,7 +141,7 @@ export class AsientoService {
   revertirAsiento(id, { fecha, motivo } = {}) {
     const orig = this.getAsientoById(id);
     if (!orig) throw new Error('Asiento no encontrado');
-    if (orig.asiento.estado !== 'Confirmado') {
+    if (orig.asiento.estado !== ESTADOS_ASIENTO.CONFIRMADO) {
       throw new Error('Solo se pueden revertir asientos en estado Confirmado');
     }
 

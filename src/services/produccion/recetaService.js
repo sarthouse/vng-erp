@@ -241,6 +241,35 @@ export function getRecetaById(id) {
   const costoProcesos = Number(etapas.reduce((s, e) => s + (Number(e.costo_unidad) || 0), 0).toFixed(2));
   const costoTotalUnidad = Number((costoMateriales + costoProcesos).toFixed(2));
 
+  const hasVariantLines = lineas.some(l => l.variantes && l.variantes.length > 0);
+  const desgloseVariantes = [];
+  if (hasVariantLines) {
+    const baseComun = lineas
+      .filter(l => !l.variantes || l.variantes.length === 0)
+      .reduce((s, l) => s + (Number(l.costo_par) || 0), 0);
+    const targets = receta.producto_id
+      ? [productoRepo.findById(Number(receta.producto_id))].filter(Boolean)
+      : productoRepo.findWhere({ plantilla_id: Number(receta.plantilla_id) });
+    for (const p of targets) {
+      let specificSum = 0;
+      for (const l of lineas) {
+        if (!l.variantes || l.variantes.length === 0) continue;
+        if (applicableQtyForLine(p, 1, l.variantes) > 0) {
+          specificSum += Number(l.costo_par) || 0;
+        }
+      }
+      const matVar = Number((baseComun + specificSum).toFixed(2));
+      desgloseVariantes.push({
+        producto_id: p.id,
+        nombre: p.nombre,
+        sku: p.sku || '',
+        materiales: matVar,
+        procesos: costoProcesos,
+        total: Number((matVar + costoProcesos).toFixed(2)),
+      });
+    }
+  }
+
   return {
     receta: {
       ...receta,
@@ -250,6 +279,7 @@ export function getRecetaById(id) {
     },
     etapas,
     lineas,
+    desgloseVariantes,
   };
 }
 
@@ -540,3 +570,110 @@ export function calcularCostoDesdeReceta(recetaId, { aplicar = false, user = nul
     aplicados,
   };
 }
+
+export function duplicateReceta(sourceRecetaId, opts = {}) {
+  const srcId = Number(sourceRecetaId);
+  const src = recetaRepo.findById(srcId);
+  if (!src) return null;
+
+  const etapas = recetaEtapaRepo.query()
+    .where('receta_id', srcId)
+    .orderBy('orden', 'ASC')
+    .orderBy('id', 'ASC')
+    .all();
+  const lineas = recetaLineaRepo.query()
+    .where('receta_id', srcId)
+    .orderBy('id', 'ASC')
+    .all();
+
+  return recetaRepo.transaction(() => {
+    const pltId = opts.plantilla_id ? Number(opts.plantilla_id) : Number(src.plantilla_id);
+    const prodId = opts.producto_id !== undefined
+      ? (opts.producto_id ? Number(opts.producto_id) : null)
+      : (pltId === Number(src.plantilla_id) && src.producto_id ? Number(src.producto_id) : null);
+    const isActiva = opts.activa ? 1 : 0;
+    if (isActiva) {
+      const qb = recetaRepo.query().where('plantilla_id', pltId);
+      if (prodId) qb.where('producto_id', prodId);
+      else qb.whereNull('producto_id');
+      qb.update({ activa: 0 });
+    }
+
+    const nombre = String(opts.nombre || `${src.nombre} (Copia)`).trim();
+    if (!nombre) throw new Error('El nombre de la receta es obligatorio');
+    const referencia = opts.referencia !== undefined
+      ? String(opts.referencia || '').trim()
+      : (src.referencia ? `${src.referencia}-COPIA` : '');
+
+    const newRecId = recetaRepo.create({
+      plantilla_id: pltId,
+      producto_id: prodId,
+      nombre,
+      referencia,
+      activa: isActiva,
+      notas: src.notas || '',
+      ficha_tecnica_html: src.ficha_tecnica_html || '',
+    });
+
+    const etapaIdMap = new Map();
+    for (const et of etapas) {
+      const newEtId = recetaEtapaRepo.create({
+        receta_id: newRecId,
+        orden: et.orden || 1,
+        nombre: et.nombre,
+        descripcion: et.descripcion || '',
+        dias_estimados: Math.max(0, Number(et.dias_estimados) || 0),
+        costo_unidad: Math.max(0, Number(et.costo_unidad) || 0),
+        taller_id: et.taller_id ? Number(et.taller_id) : null,
+        plan_cuenta_id: et.plan_cuenta_id ? Number(et.plan_cuenta_id) : null,
+        imagen_data: et.imagen_data || '',
+        depende_de_receta_etapa_id: null,
+      });
+      etapaIdMap.set(et.id, newEtId);
+    }
+
+    for (const et of etapas) {
+      if (et.depende_de_receta_etapa_id && etapaIdMap.has(et.depende_de_receta_etapa_id)) {
+        const newEtId = etapaIdMap.get(et.id);
+        recetaEtapaRepo.update(newEtId, {
+          depende_de_receta_etapa_id: etapaIdMap.get(et.depende_de_receta_etapa_id),
+        });
+      }
+    }
+
+    for (const l of lineas) {
+      let vars = [];
+      try { vars = JSON.parse(l.variantes_json || '[]'); } catch { vars = []; }
+      const newLineId = recetaLineaRepo.create({
+        receta_id: newRecId,
+        producto_id: Number(l.producto_id),
+        receta_etapa_id: l.receta_etapa_id ? (etapaIdMap.get(l.receta_etapa_id) || null) : null,
+        etapa_id: l.etapa_id ? Number(l.etapa_id) : null,
+        coeficiente: Number(l.coeficiente) || 0,
+        udm_receta: l.udm_receta || 'unidades',
+        variantes_json: JSON.stringify(Array.isArray(vars) ? vars : []),
+        emparejar_variante: Number(l.emparejar_variante) ? 1 : 0,
+      });
+      syncRecetaLineaVariantes(newLineId, Array.isArray(vars) ? vars : []);
+    }
+
+    return newRecId;
+  });
+}
+
+export class RecetaService {
+  constructor(deps = {}) {
+    this.getActiveRecetaForPlantillaFn = deps.getActiveRecetaForPlantilla || getActiveRecetaForPlantilla;
+    this.duplicateRecetaFn = deps.duplicateReceta || duplicateReceta;
+  }
+
+  getActiveRecetaForPlantilla(plantillaId, productoId = null) {
+    return this.getActiveRecetaForPlantillaFn(plantillaId, productoId);
+  }
+
+  duplicateReceta(recetaId, opts = {}) {
+    return this.duplicateRecetaFn(recetaId, opts);
+  }
+}
+
+export const defaultRecetaService = new RecetaService();

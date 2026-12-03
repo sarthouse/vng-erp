@@ -1,7 +1,8 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, fmtNum, badgeForTipo, exportRowsToCSV } from '../../lib/format.js';
-import { renderDataTable, renderKpiStrip } from '../../lib/engine/index.js';
+import { esc, fmtMoney, fmtNum, badgeForTipo, exportRowsToCSV, renderActionBtn } from '../../lib/format.js';
+import { renderDataTable, renderKpiStrip, renderFilterBar } from '../../lib/engine/index.js';
 import { showConfirmModal } from '../../lib/engine/index.js';
+import { openAjusteStockModal } from '../../lib/ajusteStockModal.js';
 
 export async function renderPlantillasView() {
   const root = document.getElementById('app-view');
@@ -40,7 +41,7 @@ export async function renderPlantillasView() {
           <p class="muted">Catálogo unificado de modelos fabricables, insumos, consumibles y servicios con sus variantes.</p>
         </div>
         <div class="actions">
-          <button type="button" id="btn-export-productos" class="btn">Exportar CSV</button>
+          <button type="button" id="btn-pt-ajuste" class="btn">Ajustar / Cargar Stock</button>
           <a href="/plantillas/nueva" data-link class="btn btn-primary">+ Nuevo Producto</a>
         </div>
       </div>
@@ -55,20 +56,7 @@ export async function renderPlantillasView() {
             <button type="button" class="pill ${filterRol === 'compra' ? 'active' : ''}" data-rol="compra">Comprables</button>
             <button type="button" class="pill ${filterRol === 'vende' ? 'active' : ''}" data-rol="vende">Vendibles</button>
           </div>
-          <select id="filter-pt-tipo">
-            <option value="">Todos los tipos</option>
-            <option value="almacenable" ${filterTipo === 'almacenable' ? 'selected' : ''}>Almacenable</option>
-            <option value="consumible" ${filterTipo === 'consumible' ? 'selected' : ''}>Consumible</option>
-            <option value="servicio" ${filterTipo === 'servicio' ? 'selected' : ''}>Servicio</option>
-          </select>
-          <select id="filter-pt-cat">
-            <option value="">Todas las categorías</option>
-            ${(config.categorias || []).map(c => {
-              const lbl = c.display_name || (c.padre_nombre ? `${c.padre_nombre} / ${c.nombre}` : c.nombre);
-              return `<option value="${esc(lbl)}" ${filterCat === lbl ? 'selected' : ''}>${esc(lbl)}</option>`;
-            }).join('')}
-          </select>
-          <input type="search" id="search-pt" placeholder="Buscar por nombre, código o proveedor..." value="${esc(search)}" class="sx-aca4d0" />
+          <div id="pt-filterbar"></div>
         </div>
 
         <div id="plt-table-wrap"></div>
@@ -163,44 +151,60 @@ export async function renderPlantillasView() {
           label: 'Acciones',
           render: p => `
             <div class="actions">
-              <a href="/plantillas/${p.id}" data-link class="btn btn-sm">Abrir</a>
-              <button type="button" class="btn btn-sm btn-danger" data-del-pt="${p.id}">Eliminar</button>
+              ${renderActionBtn({ icon: 'view', title: 'Abrir producto', href: `/plantillas/${p.id}` })}
+              ${Number(p.stock_total || 0) === 0 ? renderActionBtn({ icon: 'delete', title: 'Eliminar producto', variant: 'danger', attrs: { 'data-del-pt': p.id } }) : ''}
             </div>
           `,
         },
       ],
     });
 
-    root.querySelector('#btn-export-productos').addEventListener('click', () => {
-      if (!filtered.length) { toast('No hay productos para exportar', true); return; }
-      exportRowsToCSV(
-        ['codigo', 'nombre', 'descripcion', 'tipo', 'categoria', 'se_fabrica', 'se_compra', 'se_vende', 'requiere_lote', 'costo', 'precio', 'alicuota_iva', 'alicuota_iva_compra', 'udm', 'stock', 'stock_minimo', 'minimo_compra', 'proveedor'],
-        filtered.map(p => [
-          p.codigo || '', p.nombre, p.descripcion || '', p.tipo, p.categoria || '',
-          p.se_fabrica ? 1 : 0, p.se_compra ? 1 : 0, p.se_vende ? 1 : 0, p.requiere_lote ? 1 : 0,
-          Number(p.costo_min || 0), Number(p.precio_min || 0),
-          Number(p.alicuota_iva ?? 21), Number(p.alicuota_iva_compra ?? p.alicuota_iva ?? 21),
-          p.udm || '', Number(p.stock_total || 0), Number(p.stock_minimo || 0), Number(p.minimo_compra || 0),
-          p.proveedor_nombre || '',
-        ]),
-        `productos_${new Date().toISOString().slice(0, 10)}.csv`
-      );
+    root.querySelector('#btn-pt-ajuste')?.addEventListener('click', () => {
+      openAjusteStockModal({ onSaved: () => renderPlantillasView() });
     });
-
     root.querySelectorAll('[data-rol]').forEach(btn => {
       btn.addEventListener('click', () => { filterRol = btn.dataset.rol; draw(); });
     });
-    root.querySelector('#filter-pt-tipo').addEventListener('change', e => { filterTipo = e.target.value; draw(); });
-    root.querySelector('#filter-pt-cat').addEventListener('change', e => { filterCat = e.target.value; draw(); });
-    root.querySelector('#search-pt').addEventListener('input', e => {
-      search = e.target.value;
-      const pos = e.target.selectionStart ?? search.length;
-      draw();
-      const sInput = root.querySelector('#search-pt');
-      if (sInput) {
-        sInput.focus();
-        try { sInput.setSelectionRange(pos, pos); } catch { /* ignore */ }
-      }
+    renderFilterBar(root.querySelector('#pt-filterbar'), {
+      searchValue: search,
+      searchPlaceholder: 'Buscar por nombre, código o proveedor...',
+      filters: [
+        {
+          name: 'tipo',
+          value: filterTipo,
+          options: [
+            { value: '', label: 'Todos los tipos' },
+            { value: 'almacenable', label: 'Almacenable' },
+            { value: 'consumible', label: 'Consumible' },
+            { value: 'servicio', label: 'Servicio' },
+          ],
+        },
+        {
+          name: 'cat',
+          value: filterCat,
+          options: [
+            { value: '', label: 'Todas las categorías' },
+            ...(config.categorias || []).map(c => {
+              const lbl = c.display_name || (c.padre_nombre ? `${c.padre_nombre} / ${c.nombre}` : c.nombre);
+              return { value: lbl, label: lbl };
+            }),
+          ],
+        },
+      ],
+      onChange: (st) => {
+        const hadFocus = document.activeElement?.closest('#pt-filterbar')?.classList.contains('ve-search') || document.activeElement?.classList?.contains('ve-search');
+        search = st.search;
+        filterTipo = st.tipo ?? '';
+        filterCat = st.cat ?? '';
+        draw();
+        if (hadFocus) {
+          const sInput = root.querySelector('#pt-filterbar .ve-search');
+          if (sInput) {
+            sInput.focus();
+            try { sInput.setSelectionRange(sInput.value.length, sInput.value.length); } catch { /* ignore */ }
+          }
+        }
+      },
     });
 
     renderKpiStrip(root.querySelector('#pt-kpis'), [

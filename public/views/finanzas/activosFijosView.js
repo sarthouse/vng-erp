@@ -1,5 +1,5 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, fmtDate } from '../../lib/format.js';
+import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
 import {
   mountPageView,
   renderKpiStrip,
@@ -261,7 +261,7 @@ export async function renderActivosFijosView() {
             } catch (err) { toast(err.message, true); }
           },
           extraActions: a => (a.estado !== 'Dado de Baja'
-            ? `<button type="button" class="btn btn-sm btn-danger" data-baja-activo="${a.id}">Baja</button>`
+            ? renderActionBtn({ icon: 'cancel', title: 'Dar de baja activo fijo', variant: 'danger', attrs: { 'data-baja-activo': a.id } })
             : ''),
         });
 

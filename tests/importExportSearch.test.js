@@ -114,3 +114,52 @@ test('QueryBuilder: whitelisting de columnas contra MODELS y validación estrict
   assert.throws(() => new QueryBuilder(memDb, 'contactos', null, MODELS.contactos).where('columna_inexistente', 'x'), /Columna no permitida/);
   assert.throws(() => new QueryBuilder(memDb, 'contactos', null, MODELS.contactos).orderBy('nombre', 'ASC; DROP TABLE contactos'), /Dirección de orden inválida/);
 });
+
+test('Import/Exchange endurecido: dryRun con rollback, CSV Formula Injection, decimales AR y batching de stock inicial', () => {
+  withIsolatedDb(() => {
+    const beforeContactos = contactoRepo.query().count();
+
+    // 1. dryRun en importContactos: acumula errores y revierte todo
+    const dryRes = importSvc.importContactos([
+      { nombre: 'Contacto DryRun Válido', cuit: '30-71111111-9', provincia: 'Córdoba', es_cliente: '1' },
+      { nombre: '=CMD("calc")', cuit: '30-71111112-9' }, // CSV Formula Injection
+      { nombre: '', cuit: '20-123' }, // falta nombre
+    ], {}, { dryRun: true });
+    assert.equal(dryRes.dryRun, true);
+    assert.equal(dryRes.ok, false);
+    assert.equal(dryRes.errors.length, 2);
+    assert.equal(contactoRepo.query().count(), beforeContactos);
+
+    // 2. Normalización regional AR (jurisdicción por provincia + decimales 1.250,50) + batching de stock inicial
+    const realContacto = importSvc.importContactos([
+      { nombre: 'Cliente Córdoba SA', cuit: '30-71111111-9', provincia: 'Córdoba', es_cliente: '1' },
+    ]);
+    assert.equal(realContacto.created, 1);
+    const cli = contactoRepo.query().where('nombre', 'Cliente Córdoba SA').get();
+    assert.equal(cli.provincia, 'Córdoba');
+
+    const opsAntes = opStockRepo.query().where('referencia_tipo', 'importacion').count();
+    const resProds = importSvc.importProductos([
+      { codigo: 'BATCH-1', nombre: 'Insumo Batch 1', se_fabrica: '0', se_compra: '1', stock: '10', costo: '1.250,50', precio: '2.500,00' },
+      { codigo: 'BATCH-2', nombre: 'Insumo Batch 2', se_fabrica: '0', se_compra: '1', stock: '5', costo: '500,25', precio: '900,00' },
+    ]);
+    assert.equal(resProds.created, 2);
+    const opsDespues = opStockRepo.query().where('referencia_tipo', 'importacion').count();
+    // Debe haberse generado 1 sola operación de ajuste agrupada para ambos ítems
+    assert.equal(opsDespues - opsAntes, 1);
+    const p1 = productoRepo.query().where('sku', 'LIKE', 'BATCH-1%').get();
+    assert.equal(Number(p1.costo), 1250.5);
+
+    // 3. dryRun en jsonExchangeService y bloqueo de __proto__/constructor
+    const dryJson = jsonExSvc.importEntityJson('categorias', {
+      items: [
+        { nombre: 'Cat DryRun OK' },
+        { nombre: '' },
+      ],
+    }, { dryRun: true });
+    assert.equal(dryJson.dryRun, true);
+    assert.equal(dryJson.ok, false);
+    assert.equal(dryJson.errors.length, 1);
+    assert.equal(categoriaRepo.query().where('nombre', 'Cat DryRun OK').get(), null);
+  });
+});

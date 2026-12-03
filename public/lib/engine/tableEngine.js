@@ -1,5 +1,8 @@
 import { esc, exportRowsToCSV } from '../format.js';
+import { ICONS } from '../icons.js';
 import { showConfirmModal } from './modalEngine.js';
+
+let colMenuAbortCtrl = null;
 
 function downloadCsv(filename, headers, matrixRows) {
   exportRowsToCSV(headers, matrixRows, filename || 'seleccion.csv');
@@ -190,29 +193,30 @@ function renderBulkBarHtml(bulkActions = []) {
   `;
 }
 
-const COLUMNS_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>`;
-
 function renderColPickerThHtml() {
-  return `<th class="ve-col-picker-th" title="Mostrar u ocultar columnas"><button type="button" class="ve-col-picker-btn" data-ve-col-toggle aria-label="Mostrar u ocultar columnas" title="Mostrar u ocultar columnas">${COLUMNS_ICON_SVG}</button></th>`;
+  return `<th class="ve-col-picker-th" title="Mostrar u ocultar columnas"><button type="button" class="ve-col-picker-btn" data-ve-col-toggle aria-label="Mostrar u ocultar columnas" title="Mostrar u ocultar columnas">${ICONS.columns}</button></th>`;
 }
 
 function renderColPickerMenuHtml(toggleableCols, hiddenCols) {
   return `
     <div class="ve-col-menu" data-ve-col-menu hidden>
       <div class="ve-col-menu-title">Columnas visibles</div>
-      ${toggleableCols.map(({ id, label }) => `
+      ${toggleableCols.map(({ id, label, lock }) => `
         <label class="ve-col-option">
-          <input type="checkbox" data-ve-col-id="${esc(id)}" ${!hiddenCols.has(id) ? 'checked' : ''} />
+          <input type="checkbox" data-ve-col-id="${esc(id)}" ${lock ? 'checked disabled' : (!hiddenCols.has(id) ? 'checked' : '')} />
           <span>${esc(label)}</span>
         </label>
       `).join('')}
+      <div class="ve-col-menu-footer">
+        <button type="button" class="btn btn-sm ve-col-reset-btn" data-ve-col-reset>Restaurar columnas y anchos</button>
+      </div>
     </div>
   `;
 }
 
 let activeColMenuCleanup = null;
 
-function bindHeaderColumnPicker(triggerBtn, menuEl, { hiddenCols, onToggle }) {
+function bindHeaderColumnPicker(triggerBtn, menuEl, { hiddenCols, onToggle, onReset }) {
   if (!triggerBtn || !menuEl) return;
 
   const closeMenu = () => {
@@ -246,6 +250,7 @@ function bindHeaderColumnPicker(triggerBtn, menuEl, { hiddenCols, onToggle }) {
 
   menuEl.querySelectorAll('[data-ve-col-id]').forEach(cb => {
     cb.addEventListener('change', () => {
+      if (cb.disabled) return;
       const id = cb.dataset.veColId;
       if (cb.checked) hiddenCols.delete(id);
       else hiddenCols.add(id);
@@ -253,17 +258,30 @@ function bindHeaderColumnPicker(triggerBtn, menuEl, { hiddenCols, onToggle }) {
     });
   });
 
-  if (!document.__veColMenuGlobalBound) {
-    document.__veColMenuGlobalBound = true;
+  menuEl.querySelector('[data-ve-col-reset]')?.addEventListener('click', () => {
+    closeMenu();
+    onReset?.();
+  });
+
+  if (!colMenuAbortCtrl) {
+    colMenuAbortCtrl = new AbortController();
+    const { signal } = colMenuAbortCtrl;
     document.addEventListener('click', () => {
       activeColMenuCleanup?.();
-    });
+    }, { signal });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') activeColMenuCleanup?.();
-    });
+    }, { signal });
     window.addEventListener('scroll', () => {
       activeColMenuCleanup?.();
-    }, true);
+    }, { capture: true, signal });
+  }
+}
+
+export function destroyColMenuListeners() {
+  if (colMenuAbortCtrl) {
+    colMenuAbortCtrl.abort();
+    colMenuAbortCtrl = null;
   }
 }
 
@@ -273,7 +291,7 @@ function bindHeaderColumnPicker(triggerBtn, menuEl, { hiddenCols, onToggle }) {
  * - Ordenamiento por columna (Click-to-sort en encabezados)
  * - Fila de totales opcional (c.sum / c.footer)
  * - Paginación ligera automática cuando hay más de pageSize filas
- * - Agrupamiento jerárquico desplegable estilo Odoo (groupBy / groupByOptions)
+ * - Agrupamiento jerárquico desplegable de Vanguard (groupBy / groupByOptions)
  */
 export function renderDataTable(container, {
   columns = [],
@@ -281,6 +299,7 @@ export function renderDataTable(container, {
   emptyText = 'Sin registros.',
   selectable = true,
   sortable = true,
+  resizable = true,
   paginate = true,
   pageSize = 25,
   pageSizeOptions = [25, 50, 100, 0],
@@ -312,6 +331,7 @@ export function renderDataTable(container, {
   };
   const prefs = loadPrefs();
   const hiddenCols = new Set(Array.isArray(prefs.hiddenCols) ? prefs.hiddenCols : []);
+  const colWidths = (prefs.colWidths && typeof prefs.colWidths === 'object') ? { ...prefs.colWidths } : {};
   const getColId = (c, idx) => String(c.key || c.label || `col_${idx}`);
 
   let sortColIdx = container.__veSortColIdx ?? -1;
@@ -336,7 +356,7 @@ export function renderDataTable(container, {
   const drawTable = () => {
     const visibleColumns = columns.filter((c, idx) => {
       const isAction = !c.label || c.label.toLowerCase() === 'acciones';
-      return isAction || !hiddenCols.has(getColId(c, idx));
+      return c.lock || isAction || !hiddenCols.has(getColId(c, idx));
     });
     const activeColumns = visibleColumns.length ? visibleColumns : columns;
 
@@ -404,7 +424,7 @@ export function renderDataTable(container, {
     const idList = visibleRows.map((r, i) => String(resolveId(r, i)));
     const hasFooter = activeColumns.some(c => typeof c.sum === 'function' || c.footer !== undefined);
     const toggleableCols = columns
-      .map((c, idx) => ({ idx, id: getColId(c, idx), label: c.label }))
+      .map((c, idx) => ({ idx, id: getColId(c, idx), label: c.label, lock: Boolean(c.lock) }))
       .filter(c => c.label && c.label.toLowerCase() !== 'acciones');
     const showColPicker = toggleableCols.length > 1;
     const totalColSpan = activeColumns.length + (selectable ? 1 : 0) + (showColPicker ? 1 : 0);
@@ -501,16 +521,20 @@ export function renderDataTable(container, {
               ${selectable ? '<th class="bulk-col"><input type="checkbox" class="bulk-check" data-bulk-all title="Seleccionar todos" /></th>' : ''}
               ${activeColumns.map((c) => {
                 const idx = columns.indexOf(c);
+                const colId = getColId(c, idx);
                 const isActionCol = !c.label || c.label.toLowerCase() === 'acciones' || c.sortable === false;
+                const isFixedAction = !c.label || c.label.toLowerCase() === 'acciones';
                 const canSort = sortable && !isActionCol;
+                const canResize = resizable && !isFixedAction && c.resizable !== false;
                 const activeSort = sortColIdx === idx;
                 const arrow = activeSort ? (sortDir === 1 ? ' ▲' : ' ▼') : '';
                 const cls = [
                   c.align === 'right' ? 'num' : '',
                   canSort ? 've-sortable-th' : '',
                   activeSort ? 've-sorted-th' : '',
+                  canResize ? 've-resizable-th' : '',
                 ].filter(Boolean).join(' ');
-                return `<th class="${cls}" data-col-label="${esc(c.label)}" ${canSort ? `data-ve-sort="${idx}" title="Ordenar por ${esc(c.label)}"` : ''}>${esc(c.label)}${arrow ? `<span class="ve-sort-ind">${arrow}</span>` : ''}</th>`;
+                return `<th class="${cls}" data-col-id="${esc(colId)}" data-col-label="${esc(c.label)}" ${canSort ? `data-ve-sort="${idx}" title="Ordenar por ${esc(c.label)}"` : ''}>${esc(c.label)}${arrow ? `<span class="ve-sort-ind">${arrow}</span>` : ''}${canResize ? `<span class="ve-col-resizer" data-ve-resize="${esc(colId)}" title="Arrastrar para ajustar ancho"></span>` : ''}</th>`;
               }).join('')}
               ${showColPicker ? renderColPickerThHtml() : ''}
             </tr>
@@ -630,11 +654,63 @@ export function renderDataTable(container, {
         {
           hiddenCols,
           onToggle: () => {
-            savePrefs({ ...loadPrefs(), hiddenCols: [...hiddenCols] });
+            savePrefs({ ...loadPrefs(), hiddenCols: [...hiddenCols], colWidths });
+            drawTable();
+          },
+          onReset: () => {
+            hiddenCols.clear();
+            Object.keys(colWidths).forEach(k => delete colWidths[k]);
+            try { localStorage.removeItem(prefKey); } catch {}
             drawTable();
           },
         }
       );
+    }
+
+    if (resizable) {
+      container.querySelectorAll('th[data-col-id]').forEach(th => {
+        const w = Number(colWidths[th.dataset.colId]);
+        if (w >= 60) {
+          th.style.width = `${w}px`;
+          th.style.minWidth = `${w}px`;
+        }
+      });
+
+      container.querySelectorAll('[data-ve-resize]').forEach(resizer => {
+        resizer.addEventListener('click', (e) => e.stopPropagation());
+        resizer.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const th = resizer.closest('th');
+          const colId = resizer.dataset.veResize;
+          if (!th || !colId) return;
+          const startX = e.clientX;
+          const startW = th.getBoundingClientRect().width;
+          resizer.classList.add('is-resizing');
+          document.body.classList.add('ve-col-resizing');
+
+          const onMove = (ev) => {
+            const nextW = Math.max(60, Math.round(startW + (ev.clientX - startX)));
+            th.style.width = `${nextW}px`;
+            th.style.minWidth = `${nextW}px`;
+          };
+
+          const onUp = (ev) => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            resizer.classList.remove('is-resizing');
+            document.body.classList.remove('ve-col-resizing');
+            const finalW = Math.max(60, Math.round(startW + (ev.clientX - startX)));
+            th.style.width = `${finalW}px`;
+            th.style.minWidth = `${finalW}px`;
+            colWidths[colId] = finalW;
+            savePrefs({ ...loadPrefs(), hiddenCols: [...hiddenCols], colWidths });
+          };
+
+          document.addEventListener('mousemove', onMove);
+          document.addEventListener('mouseup', onUp);
+        });
+      });
     }
   };
 

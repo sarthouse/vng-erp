@@ -1,7 +1,7 @@
 import { api, toast } from '../../lib/api.js';
 import { esc } from '../../lib/format.js';
 import { renderHierarchyTree, renderViewSwitcher, renderSpreadsheetTable } from '../../lib/engine/index.js';
-import { showConfirmModal } from '../../lib/engine/index.js';
+import { showConfirmModal, showPromptModal } from '../../lib/engine/index.js';
 
 let catViewMode = 'lista';
 
@@ -48,6 +48,26 @@ export async function renderCategoriasView() {
         rows: categorias,
         idKey: 'id',
         parentKey: 'padre_id',
+        searchable: true,
+        searchPlaceholder: 'Buscar categoría...',
+        addChildLabel: '+ Subcategoría',
+        onAddChild: async (parentCat) => {
+          const nombre = await showPromptModal(`Nueva subcategoría dentro de "${parentCat.nombre}":`, {
+            title: 'Nueva subcategoría',
+            placeholder: 'Nombre',
+          });
+          if (!nombre || !nombre.trim()) return;
+          try {
+            await api('/api/categorias', {
+              method: 'POST',
+              body: JSON.stringify({ nombre: nombre.trim(), padre_id: parentCat.id }),
+            });
+            toast('Subcategoría creada');
+            renderCategoriasView();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        },
         emptyText: 'No hay categorías cargadas.',
         renderNode: (c) => `
           <div>
@@ -148,73 +168,78 @@ export async function renderVariantesView() {
   const config = await api('/api/config');
   const variantes = config.variantes || [];
 
-  const attrGroups = new Map();
-  for (const v of variantes) {
-    if (!attrGroups.has(v.atributo)) attrGroups.set(v.atributo, []);
-    attrGroups.get(v.atributo).push(v);
-  }
-
   root.innerHTML = `
     <div class="page-header">
       <div>
         <h1>Variantes</h1>
         <p class="muted">Atributos y valores para clasificar productos y componentes.</p>
       </div>
+      <div class="actions">
+        <button type="button" id="btn-seed-talles" class="btn btn-sm">Generar Talles 35–45</button>
+      </div>
     </div>
 
     <div class="card">
       <div class="card-header">
-        <div>
-          <h2>Variantes</h2>
-        </div>
-        <button type="button" id="btn-seed-talles" class="btn btn-sm">Generar Talles 35–45</button>
+        <h2>Variantes</h2>
       </div>
-      <form id="form-add-var" class="toolbar mb-lg">
-        <input type="text" name="atributo" required placeholder="Nuevo Atributo" />
-        <input type="text" name="valor" required placeholder="Primer Valor" />
-        <button type="submit" class="btn btn-primary">+ Agregar Atributo / Valor</button>
-      </form>
-      ${attrGroups.size === 0 ? `
-        <div class="empty-state">No hay variantes configuradas. Podés generar los talles 35–45 con un clic o agregar un atributo personalizado.</div>
-      ` : `
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th class="sx-1dfda9">Atributo</th>
-                <th>Valores</th>
-                <th class="w-140">Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${Array.from(attrGroups.entries()).map(([attr, vals]) => `
-                <tr>
-                  <td><strong>${esc(attr)}</strong></td>
-                  <td>
-                    <div class="attr-badges">
-                      ${vals.map(v => `
-                        <span class="badge-pill">
-                          <span>${esc(v.valor)}</span>
-                          <button type="button" class="attr-badge-remove" title="Quitar ${esc(v.valor)}" data-del-var="${v.id}">×</button>
-                        </span>
-                      `).join('')}
-                      <form class="inline-add-val" data-add-val-attr="${esc(attr)}">
-                        <input type="text" name="valor" placeholder="+ valor" required />
-                        <button type="submit" class="btn btn-sm">+</button>
-                      </form>
-                    </div>
-                  </td>
-                  <td>
-                    <button type="button" class="btn btn-sm btn-danger" data-del-attr="${esc(attr)}">Eliminar Atributo</button>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `}
+      <div class="card-body">
+        <div id="cat-variantes-sheet"></div>
+      </div>
     </div>
   `;
+
+  renderSpreadsheetTable(root.querySelector('#cat-variantes-sheet'), {
+    rows: variantes,
+    compact: true,
+    emptyText: 'No hay variantes configuradas. Agregá una fila al pie o generá los talles 35–45.',
+    defaultNewRow: () => ({ atributo: '', valor: '' }),
+    onCreateRow: async ({ row }) => {
+      const atributo = String(row.atributo || '').trim();
+      const valor = String(row.valor || '').trim();
+      if (!atributo || !valor) return false;
+      try {
+        const res = await api('/api/variantes', {
+          method: 'POST',
+          body: JSON.stringify({ atributo, valor }),
+        });
+        if (res?.id) row.id = res.id;
+        toast('Variante agregada');
+        return true;
+      } catch (err) {
+        toast(err.message, true);
+        throw err;
+      }
+    },
+    columns: [
+      {
+        key: 'atributo',
+        label: 'Atributo',
+        type: 'text',
+        editable: (v) => Boolean(v.__isNew),
+        parse: (v) => String(v || '').trim(),
+        render: (v) => v.atributo ? `<strong>${esc(v.atributo)}</strong>` : '<span class="muted">Nuevo atributo...</span>',
+      },
+      {
+        key: 'valor',
+        label: 'Valor',
+        type: 'text',
+        editable: (v) => Boolean(v.__isNew),
+        parse: (v) => String(v || '').trim(),
+        render: (v) => v.valor ? `<span class="badge-pill">${esc(v.valor)}</span>` : '<span class="muted">Valor...</span>',
+      },
+    ],
+    onDeleteRow: async (v) => {
+      if (!(await showConfirmModal(`¿Eliminar la variante "${v.atributo}: ${v.valor}"?`))) return;
+      try {
+        await api(`/api/variantes/${v.id}`, { method: 'DELETE' });
+        toast('Variante eliminada');
+        await renderVariantesView();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    },
+  });
 
   root.querySelector('#btn-seed-talles').addEventListener('click', async () => {
     try {
@@ -225,64 +250,6 @@ export async function renderVariantesView() {
       toast(err.message, true);
     }
   });
-
-  root.querySelector('#form-add-var').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      await api('/api/variantes', {
-        method: 'POST',
-        body: JSON.stringify({ atributo: fd.get('atributo'), valor: fd.get('valor') }),
-      });
-      toast('Variante agregada');
-      await renderVariantesView();
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  root.querySelectorAll('[data-add-val-attr]').forEach(form => {
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const attr = form.dataset.addValAttr;
-      const valor = form.querySelector('input[name="valor"]').value.trim();
-      if (!valor) return;
-      try {
-        await api('/api/variantes', { method: 'POST', body: JSON.stringify({ atributo: attr, valor }) });
-        toast(`Valor "${valor}" agregado a ${attr}`);
-        await renderVariantesView();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  });
-
-  root.querySelectorAll('[data-del-attr]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const attr = btn.dataset.delAttr;
-      if (!(await showConfirmModal(`¿Eliminar todo el atributo "${attr}" y sus valores?`))) return;
-      try {
-        await api(`/api/variantes/atributo/${encodeURIComponent(attr)}`, { method: 'DELETE' });
-        toast(`Atributo "${attr}" eliminado`);
-        await renderVariantesView();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  });
-
-  root.querySelectorAll('[data-del-var]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      if (!(await showConfirmModal('¿Eliminar esta variante?'))) return;
-      try {
-        await api(`/api/variantes/${btn.dataset.delVar}`, { method: 'DELETE' });
-        toast('Variante eliminada');
-        await renderVariantesView();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  });
 }
 
 export async function renderUnidadesView() {
@@ -290,18 +257,11 @@ export async function renderUnidadesView() {
   const config = await api('/api/config');
   const unidades = config.unidades || [];
 
-  const uomGroups = new Map();
-  for (const u of unidades) {
-    const grp = (u.grupo || 'General').trim();
-    if (!uomGroups.has(grp)) uomGroups.set(grp, []);
-    uomGroups.get(grp).push(u);
-  }
-
   root.innerHTML = `
     <div class="page-header">
       <div>
         <h1>Unidades</h1>
-        <p class="muted">Unidad base resaltada en azul; las demás muestran su factor de conversión.</p>
+        <p class="muted">Unidad base con factor 1; las demás muestran su factor de conversión.</p>
       </div>
     </div>
 
@@ -309,81 +269,76 @@ export async function renderUnidadesView() {
       <div class="card-header">
         <h2>Unidades</h2>
       </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th class="sx-1dfda9">Categoría</th>
-              <th>Unidades y Ratios</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${Array.from(uomGroups.entries()).map(([grp, list]) => {
-              const sorted = [...list].sort((a, b) => (a.factor === 1 ? -1 : b.factor === 1 ? 1 : a.factor - b.factor));
-              return `
-                <tr>
-                  <td><strong>${esc(grp)}</strong></td>
-                  <td>
-                    <div class="attr-badges">
-                      ${sorted.map(u => {
-                        const isBase = Number(u.factor) === 1;
-                        return `
-                          <span class="badge-pill uom ${isBase ? 'base' : ''}" title="Factor: ${u.factor}">
-                            <span>${esc(u.nombre)}</span>
-                            ${!isBase ? `<span class="uom-ratio">×${u.factor}</span>` : ''}
-                            <button type="button" class="attr-badge-remove" title="Eliminar ${esc(u.nombre)}" data-del-udm="${u.id}">×</button>
-                          </span>
-                        `;
-                      }).join('')}
-                      <form class="inline-add-val" data-add-udm-group="${esc(grp)}">
-                        <input type="text" name="nombre" placeholder="+ UdM" required class="w-85" />
-                        <input type="number" step="0.000001" min="0.000001" name="factor" placeholder="Factor" value="1" required class="sx-63c269" />
-                        <button type="submit" class="btn btn-sm">+</button>
-                      </form>
-                    </div>
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
+      <div class="card-body">
+        <div id="cat-unidades-sheet"></div>
       </div>
     </div>
   `;
 
-  root.querySelectorAll('[data-add-udm-group]').forEach(form => {
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const grupo = form.dataset.addUdmGroup;
-      const fd = new FormData(form);
+  renderSpreadsheetTable(root.querySelector('#cat-unidades-sheet'), {
+    rows: unidades,
+    compact: true,
+    emptyText: 'Sin unidades configuradas.',
+    defaultNewRow: () => ({ grupo: 'General', nombre: '', factor: 1 }),
+    onCreateRow: async ({ row }) => {
+      const nombre = String(row.nombre || '').trim();
+      const grupo = String(row.grupo || 'General').trim() || 'General';
+      const factor = Number(row.factor) || 1;
+      if (!nombre) return false;
       try {
-        await api('/api/unidades', {
+        const res = await api('/api/unidades', {
           method: 'POST',
-          body: JSON.stringify({
-            nombre: fd.get('nombre'),
-            grupo,
-            factor: Number(fd.get('factor')),
-          }),
+          body: JSON.stringify({ nombre, grupo, factor }),
         });
+        if (res?.id) row.id = res.id;
+        row.grupo = grupo;
+        row.factor = factor;
         toast('Unidad agregada');
-        await renderUnidadesView();
+        return true;
       } catch (err) {
         toast(err.message, true);
+        throw err;
       }
-    });
-  });
-
-  root.querySelectorAll('[data-del-udm]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      if (!(await showConfirmModal('¿Eliminar esta unidad de medida?'))) return;
+    },
+    columns: [
+      {
+        key: 'grupo',
+        label: 'Categoría',
+        type: 'text',
+        editable: (u) => Boolean(u.__isNew),
+        parse: (v) => String(v || 'General').trim() || 'General',
+        render: (u) => `<strong>${esc(u.grupo || 'General')}</strong>`,
+      },
+      {
+        key: 'nombre',
+        label: 'Unidad',
+        type: 'text',
+        editable: (u) => Boolean(u.__isNew),
+        parse: (v) => String(v || '').trim(),
+        render: (u) => u.nombre
+          ? `<span class="badge-pill uom ${Number(u.factor) === 1 ? 'base' : ''}">${esc(u.nombre)}</span>`
+          : '<span class="muted">Nueva unidad...</span>',
+      },
+      {
+        key: 'factor',
+        label: 'Factor',
+        type: 'number',
+        align: 'right',
+        editable: (u) => Boolean(u.__isNew),
+        parse: (v) => Math.max(0.000001, Number(v) || 1),
+        render: (u) => Number(u.factor) === 1 ? '<span class="badge badge-confirmado">Base (×1)</span>' : `×${u.factor}`,
+      },
+    ],
+    onDeleteRow: async (u) => {
+      if (!(await showConfirmModal(`¿Eliminar la unidad "${u.nombre}"?`))) return;
       try {
-        await api(`/api/unidades/${btn.dataset.delUdm}`, { method: 'DELETE' });
+        await api(`/api/unidades/${u.id}`, { method: 'DELETE' });
         toast('Unidad eliminada');
         await renderUnidadesView();
       } catch (err) {
         toast(err.message, true);
       }
-    });
+    },
   });
 }
 
@@ -406,6 +361,16 @@ export async function renderUbicacionesView() {
       </div>
       <div class="card-body">
         <div id="ubic-sheet-host"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Árbol de Ubicaciones</h2>
+        <span class="muted">Jerarquía por ubicación padre</span>
+      </div>
+      <div class="card-body">
+        <div id="ubic-tree-host"></div>
       </div>
     </div>
   `;
@@ -528,5 +493,42 @@ export async function renderUbicacionesView() {
         throw err;
       }
     },
+  });
+
+  renderHierarchyTree(root.querySelector('#ubic-tree-host'), {
+    items: ubicaciones,
+    idKey: 'id',
+    parentKey: 'parent_id',
+    emptyText: 'Sin ubicaciones cargadas.',
+    searchable: true,
+    searchPlaceholder: 'Buscar ubicación o código...',
+    getSearchText: (u) => `${u.nombre || ''} ${u.codigo || ''} ${u.tipo || ''}`,
+    addChildLabel: '+ Sub-ubicación',
+    onAddChild: async (parent) => {
+      const nombre = await showPromptModal(`Nueva sub-ubicación dentro de "${parent.nombre}"`, {
+        placeholder: 'Nombre de la sub-ubicación',
+      });
+      if (!nombre || !nombre.trim()) return;
+      try {
+        await api('/api/ubicaciones', {
+          method: 'POST',
+          body: JSON.stringify({
+            nombre: nombre.trim(),
+            tipo: parent.tipo || 'interna',
+            parent_id: parent.id,
+          }),
+        });
+        toast('Sub-ubicación creada');
+        await renderUbicacionesView();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    },
+    renderNode: (u) => `
+      <span><strong>${esc(u.nombre)}</strong></span>
+      ${u.codigo ? `<code>${esc(u.codigo)}</code>` : ''}
+      <span class="badge ${u.tipo === 'virtual' ? 'badge-muted' : (u.tipo === 'dedicada' ? 'badge-parcial' : 'badge-confirmado')}">${esc(u.tipo || 'interna')}</span>
+      ${Number(u.activa) === 0 ? '<span class="badge badge-anulado">Inactiva</span>' : ''}
+    `,
   });
 }

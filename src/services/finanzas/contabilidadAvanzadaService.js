@@ -443,11 +443,33 @@ export function ejecutarCierreEjercicio({ fecha_desde, fecha_hasta, descripcion 
 }
 
 export function reabrirCierreEjercicio(id) {
-  const cierre = cierreRepo.findById(Number(id));
-  if (!cierre) throw new Error('Cierre no encontrado');
-  if (cierre.asiento_id) {
-    new BaseRepository({ model: MODELS.asientos }).delete(cierre.asiento_id);
-  }
-  cierreRepo.update(cierre.id, { estado: 'reabierto', asiento_id: null });
-  return true;
+  return defaultContabilidadAvanzadaService.reabrirCierreEjercicio(id);
 }
+
+export class ContabilidadAvanzadaService {
+  constructor(deps = {}) {
+    this.cotizRepo = deps.cotizRepo || cotizRepo;
+    this.extractoRepo = deps.extractoRepo || extractoRepo;
+    this.cierreRepo = deps.cierreRepo || cierreRepo;
+    this.cobroRepo = deps.cobroRepo || cobroRepo;
+    this.pagoRepo = deps.pagoRepo || pagoRepo;
+    this.asientoLineaRepo = deps.asientoLineaRepo || asientoLineaRepo;
+    this.asientoRepo = deps.asientoRepo || new BaseRepository({ model: MODELS.asientos });
+  }
+
+  reabrirCierreEjercicio(id) {
+    const cierre = this.cierreRepo.findById(Number(id));
+    if (!cierre) throw new Error('Cierre no encontrado');
+    if (cierre.asiento_id) {
+      this.asientoRepo.delete(cierre.asiento_id);
+    }
+    this.cierreRepo.update(cierre.id, { estado: 'reabierto', asiento_id: null });
+    return true;
+  }
+
+  listCotizaciones() {
+    return this.cotizRepo.findAll({ orderBy: 'fecha DESC, id DESC' });
+  }
+}
+
+export const defaultContabilidadAvanzadaService = new ContabilidadAvanzadaService();

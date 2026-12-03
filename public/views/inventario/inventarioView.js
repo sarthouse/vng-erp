@@ -1,9 +1,10 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtNum, badgeForTipo } from '../../lib/format.js';
+import { esc, fmtNum, badgeForTipo, renderActionBtn } from '../../lib/format.js';
 import { renderMetaPanel } from '../../lib/metaPanel.js';
 import { printRemito, openPdfFromEndpoint } from '../../lib/print/index.js';
 import { mountCombobox } from '../../lib/autocomplete.js';
-import { renderDataTable } from '../../lib/engine/index.js';
+import { renderDataTable, renderFilterBar } from '../../lib/engine/index.js';
+import { openAjusteStockModal } from '../../lib/ajusteStockModal.js';
 
 const MOV_LABEL = {
   compra: '<span class="badge badge-ok">Recepción</span>',
@@ -67,6 +68,7 @@ export async function renderInventarioView() {
         </div>
         <div class="actions">
           <button type="button" id="btn-inv-pdf" class="btn">Exportar PDF</button>
+          <button type="button" id="btn-inv-ajuste" class="btn">Ajustar / Cargar Stock</button>
           <a href="/inventario/flujo-stock" data-link class="btn">Flujo de Stock</a>
           <a href="/operaciones-stock" data-link class="btn btn-primary">+ Nueva Operación</a>
           <a href="/cronograma" data-link class="btn">Abastecimiento</a>
@@ -97,7 +99,7 @@ export async function renderInventarioView() {
             <input type="checkbox" id="inv-only-alerts" ${onlyAlerts ? 'checked' : ''} />
             <span>Solo alertas de stock mínimo</span>
           </label>
-          <input type="search" id="inv-search" placeholder="Buscar producto o proveedor..." value="${esc(search)}" class="sx-c1c4e5" />
+          <div id="inv-filterbar"></div>
         </div>
         <div id="inv-stock-table"></div>
       </div>
@@ -157,23 +159,31 @@ export async function renderInventarioView() {
           sum: (gRows) => `<strong>${fmtNum(gRows.reduce((s, r) => s + Number(r.stock || 0), 0))} ${esc(gRows[0]?.udm || '')}</strong>`,
         },
         {
-          key: 'reservado',
-          label: 'Reservado OP',
+          key: 'stock_reservado',
+          label: 'Reservado',
           align: 'right',
           nowrap: true,
-          render: i => fmtNum(i.reservado),
-          sum: (gRows) => `<strong>${fmtNum(gRows.reduce((s, r) => s + Number(r.reservado || 0), 0))}</strong>`,
+          render: i => fmtNum(i.stock_reservado ?? i.reservado),
+          sum: (gRows) => `<strong>${fmtNum(gRows.reduce((s, r) => s + Number(r.stock_reservado ?? r.reservado ?? 0), 0))}</strong>`,
         },
         {
-          key: 'disponible',
+          key: 'stock_disponible',
           label: 'Disponible',
           align: 'right',
           nowrap: true,
-          render: i => `<strong class="${i.disponible < 0 ? 'text-accent' : ''}">${fmtNum(i.disponible)}</strong>`,
+          render: i => `<strong class="${(i.stock_disponible ?? i.disponible) < 0 ? 'text-accent' : ''}">${fmtNum(i.stock_disponible ?? i.disponible)}</strong>`,
           sum: (gRows) => {
-            const sumDisp = gRows.reduce((s, r) => s + Number(r.disponible || 0), 0);
+            const sumDisp = gRows.reduce((s, r) => s + Number(r.stock_disponible ?? r.disponible ?? 0), 0);
             return `<strong class="${sumDisp < 0 ? 'text-accent' : ''}">${fmtNum(sumDisp)}</strong>`;
           },
+        },
+        {
+          key: 'stock_proximo',
+          label: 'Próximo',
+          align: 'right',
+          nowrap: true,
+          render: i => fmtNum(i.stock_proximo ?? i.proximo),
+          sum: (gRows) => `<strong>${fmtNum(gRows.reduce((s, r) => s + Number(r.stock_proximo ?? r.proximo ?? 0), 0))}</strong>`,
         },
         {
           key: 'stock_minimo',
@@ -218,7 +228,10 @@ export async function renderInventarioView() {
         { label: 'Ubicación', render: q => `<span class="badge badge-muted">${esc(q.ubicacion_nombre)}</span>` },
         { label: 'Producto / Material', render: q => `<strong>${esc(q.item_nombre)}</strong>` },
         { label: 'Lote', render: q => `<span class="muted">${esc(q.lote || '—')}</span>` },
+        { label: 'Vencimiento', render: q => `<span class="muted">${esc(q.lote_fecha_vencimiento || '—')}</span>` },
         { label: 'Cantidad', align: 'right', render: q => `<strong>${fmtNum(q.cantidad)} ${esc(q.udm)}</strong>` },
+        { label: 'Reservado', align: 'right', render: q => fmtNum(q.cantidad_reservada || 0) },
+        { label: 'Disponible', align: 'right', render: q => `<strong>${fmtNum(q.disponible ?? (Number(q.cantidad || 0) - Number(q.cantidad_reservada || 0)))} ${esc(q.udm)}</strong>` },
       ],
     });
 
@@ -244,8 +257,8 @@ export async function renderInventarioView() {
           label: 'Acciones',
           render: m => `
             <div class="actions">
-              <button type="button" class="btn btn-sm" data-print-mov="${m.id}">Remito</button>
-              <button type="button" class="btn btn-sm" data-meta-mov="${m.id}">Notas / Adj.</button>
+              ${renderActionBtn({ icon: 'print', title: 'Imprimir remito', attrs: { 'data-print-mov': m.id } })}
+              ${renderActionBtn({ icon: 'history', title: 'Notas y adjuntos', attrs: { 'data-meta-mov': m.id } })}
             </div>
           `,
         },
@@ -281,15 +294,18 @@ export async function renderInventarioView() {
       draw();
     });
 
-    const sEl = root.querySelector('#inv-search');
-    sEl.addEventListener('input', (e) => {
-      search = e.target.value;
-      draw();
-      const el = root.querySelector('#inv-search');
-      if (el) {
-        el.focus();
-        el.setSelectionRange(el.value.length, el.value.length);
-      }
+    renderFilterBar(root.querySelector('#inv-filterbar'), {
+      searchValue: search,
+      searchPlaceholder: 'Buscar producto o proveedor...',
+      onChange: (st) => {
+        search = st.search;
+        draw();
+        const el = root.querySelector('#inv-filterbar .ve-search');
+        if (el) {
+          el.focus();
+          try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* ignore */ }
+        }
+      },
     });
 
     root.querySelector('#quant-ubic-filter')?.addEventListener('change', (e) => {
@@ -306,6 +322,10 @@ export async function renderInventarioView() {
       movMode = btn.dataset.movMode;
       draw();
     }));
+
+    root.querySelector('#btn-inv-ajuste')?.addEventListener('click', () => {
+      openAjusteStockModal({ onSaved: () => renderInventarioView() });
+    });
 
     root.querySelectorAll('[data-print-mov]').forEach(btn => btn.addEventListener('click', async () => {
       const m = movimientos.find(x => String(x.id) === String(btn.dataset.printMov));

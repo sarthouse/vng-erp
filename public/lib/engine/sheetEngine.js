@@ -1,7 +1,8 @@
 import { esc } from '../format.js';
+import { ICONS } from '../icons.js';
 import { mountMultiSelect, mountCombobox } from '../autocomplete.js';
 
-const TRASH_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
+const pendingSheetFocus = new Map();
 
 /**
  * Motor de tabla tipo hoja de cálculo (Spreadsheet Grid) para edición rápida inline,
@@ -88,6 +89,28 @@ export function renderSpreadsheetTable(container, opts = {}) {
   const renderCellDisplay = (row, col, rIdx) => {
     if (typeof col.render === 'function') return col.render(row, rIdx);
     const val = getCellRawValue(row, col);
+    if (col.widget === 'tags' || col.type === 'chips' || col.type === 'multiselect') {
+      const opts = typeof col.options === 'function' ? col.options(row) : (col.options || []);
+      const arr = Array.isArray(val) ? val : [];
+      if (!arr.length) return '<span class="muted">—</span>';
+      return arr.map(v => {
+        const found = opts.find(o => String(o.value) === String(v));
+        return `<span class="ve-pill-tag">${esc(found ? found.label : String(v))}</span>`;
+      }).join('');
+    }
+    if (col.widget === 'stock-indicator') {
+      const info = typeof col.getStockInfo === 'function'
+        ? col.getStockInfo(row)
+        : {
+            fisico: Number(row.stock_fisico ?? row.stock ?? 0),
+            reservado: Number(row.stock_reservado ?? 0),
+            disponible: Number(row.stock_disponible ?? row.disponible ?? 0),
+          };
+      const req = Number(val || 0);
+      const isOk = Number(info.disponible) >= req;
+      const tip = `Físico: ${info.fisico} | Reservado: ${info.reservado} | Disponible: ${info.disponible}`;
+      return `<span class="ve-stock-indicator" title="${esc(tip)}"><span class="ve-stock-dot ${isOk ? 'is-ok' : 'is-low'}"></span><span>${esc(val ?? '')}</span></span>`;
+    }
     if (col.type === 'checkbox') {
       return Number(val) === 1 || val === true
         ? '<span class="badge badge-ok">Sí</span>'
@@ -121,7 +144,7 @@ export function renderSpreadsheetTable(container, opts = {}) {
           <td class="actions nowrap">
             <div class="actions">
               ${!r.__isNew && typeof extraActions === 'function' ? extraActions(r, rIdx) : ''}
-              ${!r.__isNew && onDeleteRow && (typeof canDeleteRow !== 'function' || canDeleteRow(r, rIdx)) ? `<button type="button" class="btn btn-sm btn-danger" data-sheet-del="${rIdx}" title="Eliminar fila" aria-label="Eliminar fila">${TRASH_ICON_SVG}</button>` : ''}
+              ${!r.__isNew && onDeleteRow && (typeof canDeleteRow !== 'function' || canDeleteRow(r, rIdx)) ? `<button type="button" class="btn btn-icon btn-icon-danger" data-sheet-del="${rIdx}" title="Eliminar fila" aria-label="Eliminar fila">${ICONS.delete}</button>` : ''}
             </div>
           </td>
         ` : ''}
@@ -199,7 +222,9 @@ export function renderSpreadsheetTable(container, opts = {}) {
     }
   };
 
-  const moveFocus = (r, c, dr, dc) => {
+  const focusKey = container.id || container;
+
+  const findMoveTarget = (r, c, dr, dc) => {
     let nr = r + dr;
     let nc = c + dc;
     const totalR = displayRows.length;
@@ -209,29 +234,54 @@ export function renderSpreadsheetTable(container, opts = {}) {
       while (steps < totalR * totalC) {
         if (nc >= totalC) { nc = 0; nr++; }
         if (nc < 0) { nc = totalC - 1; nr--; }
-        if (nr < 0 || nr >= totalR) return;
-        if (isColEditable(columns[nc], displayRows[nr])) { setFocus(nr, nc); return; }
+        if (nr < 0 || nr >= totalR) return null;
+        if (isColEditable(columns[nc], displayRows[nr])) return { r: nr, c: nc };
         nc += dc > 0 ? 1 : -1;
         steps++;
       }
-      return;
+      return null;
     }
     while (nr >= 0 && nr < totalR) {
-      if (isColEditable(columns[nc], displayRows[nr])) { setFocus(nr, nc); return; }
+      if (isColEditable(columns[nc], displayRows[nr])) return { r: nr, c: nc };
       nr += dr > 0 ? 1 : -1;
+    }
+    return null;
+  };
+
+  const moveFocus = (r, c, dr, dc) => {
+    const target = findMoveTarget(r, c, dr, dc);
+    if (target) setFocus(target.r, target.c);
+  };
+
+  const scheduleNextFocus = (r, c, dr, dc) => {
+    const target = findMoveTarget(r, c, dr, dc);
+    if (target) {
+      pendingSheetFocus.set(focusKey, { r: target.r, c: target.c, ts: Date.now() });
+    } else if (dr > 0) {
+      pendingSheetFocus.set(focusKey, { r: r + dr, c, ts: Date.now() });
     }
   };
 
-  const commitValue = async (r, c, newVal, el) => {
+  const refreshSiblingCells = (r, skipC) => {
+    if (!table.isConnected) return;
+    columns.forEach((colDef, ci) => {
+      if (ci === skipC) return;
+      if (editing && editing.r === r && editing.c === ci) return;
+      const cEl = getCellEl(r, ci);
+      if (cEl) cEl.innerHTML = renderCellDisplay(displayRows[r], colDef, r);
+    });
+  };
+
+  const commitValue = async (r, c, newVal, el, { prevValOverride, force = false } = {}) => {
     const row = displayRows[r];
     const col = columns[c];
-    const prevVal = getCellRawValue(row, col);
+    const prevVal = prevValOverride !== undefined ? prevValOverride : getCellRawValue(row, col);
     const parsed = typeof col.parse === 'function' ? col.parse(newVal) : newVal;
 
     editing = null;
     el.classList.remove('is-editing');
 
-    if (String(parsed ?? '') === String(prevVal ?? '')) {
+    if (!force && String(parsed ?? '') === String(prevVal ?? '')) {
       el.innerHTML = renderCellDisplay(row, col, r);
       return;
     }
@@ -252,6 +302,8 @@ export function renderSpreadsheetTable(container, opts = {}) {
             rows.push(row);
           }
           renderSpreadsheetTable(container, opts);
+        } else {
+          refreshSiblingCells(r, c);
         }
       } catch (err) {
         row[col.key] = prevVal;
@@ -267,13 +319,7 @@ export function renderSpreadsheetTable(container, opts = {}) {
         await onCellChange({ row, rowIndex: r, key: col.key, value: parsed, prevValue: prevVal, cellEl: el });
         el.classList.remove('is-saving', 'is-error');
         if (showDirty) el.classList.add('is-dirty');
-        // Re-renderizar celdas readonly de la misma fila (ej. subtotales calculados)
-        columns.forEach((colDef, ci) => {
-          if (colDef.type === 'readonly' || colDef.recomputeOnRowChange) {
-            const cEl = getCellEl(r, ci);
-            if (cEl) cEl.innerHTML = renderCellDisplay(row, colDef, r);
-          }
-        });
+        refreshSiblingCells(r, c);
       } catch (err) {
         row[col.key] = prevVal;
         el.classList.remove('is-saving');
@@ -283,6 +329,7 @@ export function renderSpreadsheetTable(container, opts = {}) {
     } else {
       el.classList.remove('is-saving');
       if (showDirty) el.classList.add('is-dirty');
+      refreshSiblingCells(r, c);
     }
   };
 
@@ -294,17 +341,20 @@ export function renderSpreadsheetTable(container, opts = {}) {
     if (editing && (editing.r !== r || editing.c !== c)) {
       const prevEl = getCellEl(editing.r, editing.c);
       const inp = prevEl?.querySelector('input, select');
-      if (inp) commitValue(editing.r, editing.c, inp.value, prevEl);
+      if (inp && !inp.classList.contains('combo-input') && !prevEl.querySelector('.ve-sheet-chips-host')) {
+        commitValue(editing.r, editing.c, inp.value, prevEl);
+      }
     }
 
     const curVal = getCellRawValue(row, col);
     if (col.type === 'checkbox') {
       const nextBool = !(Number(curVal) === 1 || curVal === true);
+      scheduleNextFocus(r, c, 0, 0);
       commitValue(r, c, nextBool ? 1 : 0, el);
       return;
     }
 
-    if (col.type === 'chips' || col.type === 'multiselect') {
+    if (col.widget === 'tags' || col.type === 'chips' || col.type === 'multiselect') {
       editing = { r, c, prevVal: curVal };
       el.classList.add('is-editing');
       const opts = typeof col.options === 'function' ? col.options(row) : (col.options || []);
@@ -317,13 +367,48 @@ export function renderSpreadsheetTable(container, opts = {}) {
         items: opts,
         onChange: (vals) => { currentVals = vals; },
       });
+      let chipsClosed = false;
+      const finishChips = async (save, moveDir = null) => {
+        if (chipsClosed) return;
+        chipsClosed = true;
+        document.removeEventListener('mousedown', closeAndCommit, true);
+        if (moveDir) scheduleNextFocus(r, c, moveDir.dr, moveDir.dc);
+        if (save) {
+          await commitValue(r, c, multi ? multi.getValues() : currentVals, el);
+        } else {
+          editing = null;
+          el.classList.remove('is-editing');
+          el.innerHTML = renderCellDisplay(row, col, r);
+        }
+        if (table.isConnected) {
+          if (moveDir) moveFocus(r, c, moveDir.dr, moveDir.dc);
+          else setFocus(r, c);
+        }
+      };
       const closeAndCommit = (e) => {
         if (el.contains(e.target) || e.target.closest?.('.combo-menu')) return;
-        document.removeEventListener('mousedown', closeAndCommit, true);
-        commitValue(r, c, multi ? multi.getValues() : currentVals, el);
+        finishChips(true, null);
       };
       setTimeout(() => document.addEventListener('mousedown', closeAndCommit, true), 0);
-      host.querySelector('input')?.focus();
+      const chipsInp = host.querySelector('input');
+      if (chipsInp) {
+        chipsInp.addEventListener('keydown', (e) => {
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            e.stopPropagation();
+            finishChips(true, { dr: 0, dc: e.shiftKey ? -1 : 1 });
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            finishChips(false, null);
+          } else if (e.key === 'Enter' && !document.querySelector('body > .combo-menu:not(.hidden)')) {
+            e.preventDefault();
+            e.stopPropagation();
+            finishChips(true, { dr: 1, dc: 0 });
+          }
+        }, true);
+        chipsInp.focus();
+      }
       return;
     }
 
@@ -334,32 +419,60 @@ export function renderSpreadsheetTable(container, opts = {}) {
       el.innerHTML = '<div class="ve-sheet-combo-host"></div>';
       const host = el.querySelector('.ve-sheet-combo-host');
       let committed = false;
-      const cleanupAndCommit = async (val, rawItem = null) => {
+      const cleanupAndCommit = async (val, rawItem = null, moveDir = null) => {
         if (committed) return;
         committed = true;
         document.removeEventListener('mousedown', onOutside, true);
+        if (moveDir) scheduleNextFocus(r, c, moveDir.dr, moveDir.dc);
+        const prevValBeforePick = getCellRawValue(row, col);
         if (rawItem && typeof col.onPickItem === 'function') await col.onPickItem(row, rawItem);
-        await commitValue(r, c, val, el);
+        await commitValue(r, c, val, el, { prevValOverride: prevValBeforePick, force: Boolean(rawItem) });
+        if (table.isConnected && moveDir) moveFocus(r, c, moveDir.dr, moveDir.dc);
       };
-      const onOutside = (e) => {
-        if (el.contains(e.target) || e.target.closest?.('.combo-menu')) return;
+      const cancelComboEdit = () => {
+        if (committed) return;
         committed = true;
         document.removeEventListener('mousedown', onOutside, true);
         editing = null;
         el.classList.remove('is-editing');
         el.innerHTML = renderCellDisplay(row, col, r);
       };
+      const onOutside = (e) => {
+        if (el.contains(e.target) || e.target.closest?.('.combo-menu')) return;
+        cancelComboEdit();
+      };
       mountCombobox(host, {
         value: curVal !== undefined && curVal !== null ? String(curVal) : '',
         items: opts.map(o => ({ value: String(o.value), label: o.label, raw: o.raw })),
         placeholder: col.placeholder || 'Elegir...',
+        detailRoute: col.detailRoute,
+        getDetailUrl: col.getDetailUrl,
         onSelect: (it) => {
-          if (it) cleanupAndCommit(it.value, it.raw || it);
+          if (it) cleanupAndCommit(it.value, it.raw || it, { dr: 0, dc: 1 });
         },
       });
       setTimeout(() => document.addEventListener('mousedown', onOutside, true), 0);
       const inp = host.querySelector('input');
       if (inp) {
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            e.stopPropagation();
+            const dc = e.shiftKey ? -1 : 1;
+            cancelComboEdit();
+            moveFocus(r, c, 0, dc);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelComboEdit();
+            setFocus(r, c);
+          } else if (e.key === 'Enter' && !document.querySelector('body > .combo-menu:not(.hidden)')) {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelComboEdit();
+            moveFocus(r, c, 1, 0);
+          }
+        }, true);
         inp.focus();
         inp.click();
       }
@@ -409,15 +522,40 @@ export function renderSpreadsheetTable(container, opts = {}) {
       if (e.key === 'Enter') {
         e.preventDefault();
         e.stopPropagation();
+        scheduleNextFocus(r, c, 1, 0);
         finish(true, { dr: 1, dc: 0 });
       } else if (e.key === 'Tab') {
         e.preventDefault();
         e.stopPropagation();
-        finish(true, { dr: 0, dc: e.shiftKey ? -1 : 1 });
+        const dc = e.shiftKey ? -1 : 1;
+        scheduleNextFocus(r, c, 0, dc);
+        finish(true, { dr: 0, dc });
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         finish(false);
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (editor.type !== 'date') {
+          e.preventDefault();
+          e.stopPropagation();
+          const dr = e.key === 'ArrowDown' ? 1 : -1;
+          scheduleNextFocus(r, c, dr, 0);
+          finish(true, { dr, dc: 0 });
+        }
+      } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && editor.type === 'text') {
+        const atStart = editor.selectionStart === 0 && editor.selectionEnd === 0;
+        const atEnd = editor.selectionStart === editor.value.length && editor.selectionEnd === editor.value.length;
+        if (e.key === 'ArrowLeft' && atStart) {
+          e.preventDefault();
+          e.stopPropagation();
+          scheduleNextFocus(r, c, 0, -1);
+          finish(true, { dr: 0, dc: -1 });
+        } else if (e.key === 'ArrowRight' && atEnd) {
+          e.preventDefault();
+          e.stopPropagation();
+          scheduleNextFocus(r, c, 0, 1);
+          finish(true, { dr: 0, dc: 1 });
+        }
       }
     });
   };
@@ -436,18 +574,23 @@ export function renderSpreadsheetTable(container, opts = {}) {
       if (editing && editing.r === r && editing.c === c) return;
       if (e.key === 'Enter' || e.key === 'F2' || e.key === ' ') {
         e.preventDefault();
+        e.stopPropagation();
         startEdit(r, c);
       } else if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
         e.preventDefault();
+        e.stopPropagation();
         moveFocus(r, c, 0, 1);
       } else if (e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey)) {
         e.preventDefault();
+        e.stopPropagation();
         moveFocus(r, c, 0, -1);
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
+        e.stopPropagation();
         moveFocus(r, c, 1, 0);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        e.stopPropagation();
         moveFocus(r, c, -1, 0);
       } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (columns[c].type === 'text' || columns[c].type === 'number') {
@@ -492,5 +635,14 @@ export function renderSpreadsheetTable(container, opts = {}) {
     container.querySelector('[data-sheet-add]')?.addEventListener('click', () => {
       onAddRow();
     });
+  }
+
+  const pending = pendingSheetFocus.get(focusKey);
+  if (pending && Date.now() - pending.ts < 2000 && displayRows.length > 0) {
+    pendingSheetFocus.delete(focusKey);
+    const tr = Math.max(0, Math.min(pending.r, displayRows.length - 1));
+    const tc = Math.max(0, Math.min(pending.c, columns.length - 1));
+    if (isColEditable(columns[tc], displayRows[tr])) setFocus(tr, tc);
+    else moveFocus(tr, tc, 0, 1);
   }
 }

@@ -1,5 +1,5 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney } from '../../lib/format.js';
+import { esc, fmtMoney, renderActionBtn } from '../../lib/format.js';
 import {
   mountPageView,
   renderFilterBar,
@@ -142,7 +142,7 @@ export async function renderChequesView() {
               const vencido = ['En Cartera', 'Depositado', 'Emitido'].includes(c.estado) && c.fecha_pago && c.fecha_pago < hoyIso;
               const pronto = !vencido && ['En Cartera', 'Depositado', 'Emitido'].includes(c.estado) && c.fecha_pago && c.fecha_pago <= en7Dias;
               return `
-                <span style="${vencido ? 'color:var(--color-accent);font-weight:700;' : pronto ? 'color:#b45309;font-weight:600;' : ''}">${esc(c.fecha_pago || '-')}</span>
+                <span class="${vencido ? 'text-accent font-bold' : pronto ? 'text-warn font-semibold' : ''}">${esc(c.fecha_pago || '-')}</span>
                 ${vencido ? '<div class="muted sx-3f0fb7">Vencido</div>' : ''}
               `;
             },
@@ -159,10 +159,10 @@ export async function renderChequesView() {
             label: 'Acciones',
             render: c => `
               <div class="actions">
-                ${c.origen === 'terceros' && c.estado === 'En Cartera' ? `<button type="button" class="btn btn-sm btn-primary" data-cheq-depositar="${c.id}">Depositar</button>` : ''}
-                ${c.origen === 'terceros' && c.estado === 'Depositado' ? `<button type="button" class="btn btn-sm btn-primary" data-cheq-acreditar="${c.id}">Acreditar</button>` : ''}
-                ${c.origen === 'propio' && c.estado === 'Emitido' ? `<button type="button" class="btn btn-sm btn-primary" data-cheq-debitar="${c.id}">Debitar</button>` : ''}
-                ${!['Rechazado', 'Anulado'].includes(c.estado) ? `<button type="button" class="btn btn-sm btn-danger" data-cheq-rechazar="${c.id}">Rechazar</button>` : ''}
+                ${c.origen === 'terceros' && c.estado === 'En Cartera' ? renderActionBtn({ icon: 'send', title: 'Depositar cheque', variant: 'primary', attrs: { 'data-cheq-depositar': c.id } }) : ''}
+                ${c.origen === 'terceros' && c.estado === 'Depositado' ? renderActionBtn({ icon: 'confirm', title: 'Acreditar cheque', variant: 'primary', attrs: { 'data-cheq-acreditar': c.id } }) : ''}
+                ${c.origen === 'propio' && c.estado === 'Emitido' ? renderActionBtn({ icon: 'pay', title: 'Debitar cheque', variant: 'primary', attrs: { 'data-cheq-debitar': c.id } }) : ''}
+                ${!['Rechazado', 'Anulado'].includes(c.estado) ? renderActionBtn({ icon: 'cancel', title: 'Rechazar cheque', variant: 'danger', attrs: { 'data-cheq-rechazar': c.id } }) : ''}
               </div>
             `,
           },
@@ -275,7 +275,6 @@ export async function renderChequesView() {
       title: 'Cheques',
       subtitle: 'Seguimiento de valores en cartera, depósitos, endosos, cheques propios y vencimientos.',
       actions: [
-        { label: 'Flujo de Caja', href: '/tesoreria/flujo-caja' },
         { label: '+ Nuevo Cheque', primary: true, onClick: openNuevoChequeModal },
       ],
       kpis: [

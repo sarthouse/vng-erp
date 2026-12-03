@@ -804,3 +804,33 @@ export function getReporteJurisdicciones({ desde = '', hasta = '', tipo = 'venta
     total: Number(granTotal.toFixed(2)),
   };
 }
+
+export class LibroIvaService {
+  constructor(deps = {}) {
+    this.jurisdiccionRepo = deps.jurisdiccionRepo || jurisdiccionRepo;
+    this.padronRepo = deps.padronRepo || padronRepo;
+    this.contactoRepo = deps.contactoRepo || contactoRepo;
+    this.impuestoConfigRepo = deps.impuestoConfigRepo || impuestoConfigRepo;
+    this.ventaRepo = deps.ventaRepo || ventaRepo;
+    this.compraRepo = deps.compraRepo || compraRepo;
+    this.pagoRetencionRepo = deps.pagoRetencionRepo || pagoRetencionRepo;
+  }
+
+  listJurisdicciones() {
+    return this.jurisdiccionRepo.findAll({ orderBy: 'codigo ASC' });
+  }
+
+  deletePadronAlicuota(id) {
+    this.padronRepo.delete(Number(id));
+  }
+
+  getLibroIva(params) {
+    return getLibroIva(params);
+  }
+
+  exportLibroIvaTxt(params) {
+    return exportLibroIvaTxt(params);
+  }
+}
+
+export const defaultLibroIvaService = new LibroIvaService();

@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_PAGO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 const PAGO_SM = createStateMachine({
@@ -29,8 +29,40 @@ const planCuentaRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 const compraRepo = new BaseRepository({ model: MODELS.compras });
 const imputacionRepo = new BaseRepository({ table: 'imputaciones' });
 
-export function listPagos({ cuenta_id, contacto_id, proveedor_id } = {}) {
-  const qb = pagoRepo.query('p')
+export class PagosService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    pagoRepo: pRepo = pagoRepo,
+    pagoLineaRepo: plRepo = pagoLineaRepo,
+    pagoRetencionRepo: prRepo = pagoRetencionRepo,
+    impuestoConfigRepo: icRepo = impuestoConfigRepo,
+    metodoPagoRepo: mpRepo = metodoPagoRepo,
+    planCuentaRepo: pcRepo = planCuentaRepo,
+    compraRepo: compRepo = compraRepo,
+    imputacionRepo: iRepo = imputacionRepo,
+    cuentaRepo: cRepo = cuentaRepo,
+    asientoRepo: aRepo = asientoRepo,
+    asientoService = defaultAsientoService,
+    chequeService = null,
+  } = {}) {
+    this.pagoRepo = pRepo;
+    this.pagoLineaRepo = plRepo;
+    this.pagoRetencionRepo = prRepo;
+    this.impuestoConfigRepo = icRepo;
+    this.metodoPagoRepo = mpRepo;
+    this.planCuentaRepo = pcRepo;
+    this.compraRepo = compRepo;
+    this.imputacionRepo = iRepo;
+    this.cuentaRepo = cRepo;
+    this.asientoRepo = aRepo;
+    this.asientoService = asientoService;
+    this.chequeService = chequeService;
+  }
+
+  listPagos({ cuenta_id, contacto_id, proveedor_id } = {}) {
+    const qb = this.pagoRepo.query('p')
     .select("p.*, COALESCE(c.nombre, '') as cuenta_nombre, COALESCE(co.nombre, '') as proveedor_nombre, COALESCE(co.nombre, '') as contacto_nombre")
     .leftJoin('cuentas', 'c', 'c.id', 'p.cuenta_id')
     .leftJoin('contactos', 'co', 'co.id', 'p.contacto_id');
@@ -43,7 +75,7 @@ export function listPagos({ cuenta_id, contacto_id, proveedor_id } = {}) {
   return rows.map(r => ({ ...r, asiento_id: asientoByOrigen.get(Number(r.id)) || null }));
 }
 
-export function getPagoById(id) {
+  getPagoById(id) {
   const pago = pagoRepo.query('p')
     .select(
       'p.*',
@@ -80,7 +112,7 @@ export function getPagoById(id) {
   return { pago, lineas, retenciones };
 }
 
-function aplicarAsientoEImputacionesPago(pagoId, {
+  _aplicarAsientoEImputacionesPago(pagoId, {
   fecha, contactoId, planCuentaId, categoriaGasto, concepto, totalBruto,
   compraId = null, imputaciones = null, asientoLineas = [], cuentasAfectadas = new Set(),
   hasChequeOrCuenta = false, retencionesCount = 0,
@@ -141,7 +173,7 @@ function aplicarAsientoEImputacionesPago(pagoId, {
   }
 }
 
-export function createPago(b, user = null) {
+  createPago(b, user = null) {
   const lineas = sanitizeTesoreriaLineas(b);
   const monto = Number(lineas.reduce((s, l) => s + l.monto, 0).toFixed(2));
   if (monto <= 0 || lineas.length === 0) throw new Error('El monto del pago debe ser mayor a 0');
@@ -294,7 +326,7 @@ export function createPago(b, user = null) {
     }
 
     if ((b.estado || 'Confirmado') === 'Confirmado') {
-      aplicarAsientoEImputacionesPago(pagoId, {
+      this._aplicarAsientoEImputacionesPago(pagoId, {
         fecha,
         contactoId,
         planCuentaId,
@@ -313,8 +345,8 @@ export function createPago(b, user = null) {
   });
 }
 
-export function confirmarPago(id, b = {}, user = null) {
-  const ex = pagoRepo.findById(id);
+  confirmarPago(id, b = {}, user = null) {
+    const ex = this.pagoRepo.findById(id);
   if (!ex) return false;
   PAGO_SM.assertTransition(ex.estado, 'Confirmado');
   const lineas = pagoLineaRepo.findWhere({ pago_id: Number(id) });
@@ -361,7 +393,7 @@ export function confirmarPago(id, b = {}, user = null) {
 
   return pagoRepo.transaction(() => {
     pagoRepo.update(id, { estado: 'Confirmado' }, user);
-    aplicarAsientoEImputacionesPago(Number(id), {
+    this._aplicarAsientoEImputacionesPago(Number(id), {
       fecha: b.fecha || ex.fecha,
       contactoId: ex.contacto_id,
       planCuentaId: ex.plan_cuenta_id,
@@ -379,47 +411,58 @@ export function confirmarPago(id, b = {}, user = null) {
   });
 }
 
-export function deletePago(id) {
-  const ex = pagoRepo.findById(id);
-  if (!ex) return false;
-  if (ex.estado !== 'Borrador') {
-    throw new Error('No se puede eliminar un pago confirmado o anulado; usá Anular para revertir con contra-asiento.');
-  }
-  const lineas = pagoLineaRepo.findWhere({ pago_id: Number(id) });
-  const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
-  if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
-  pagoRepo.transaction(() => {
-    imputacionRepo.query().where('dominio', 'compras').where('comprobante_tipo', 'pago').where('comprobante_id', Number(id)).delete();
-    pagoRepo.delete(id);
-    for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
-  });
-  return true;
-}
-
-export function anularPago(id, user = null) {
-  const ex = pagoRepo.findById(id);
-  if (!ex) return false;
-  PAGO_SM.assertTransition(ex.estado || 'Confirmado', 'Anulado');
-  const lineas = pagoLineaRepo.findWhere({ pago_id: Number(id) });
-  const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
-  if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
-  return pagoRepo.transaction(() => {
-    const asientos = asientoRepo.query()
-      .where('tipo_origen', 'pago')
-      .where('origen_id', Number(id))
-      .where('estado', 'Confirmado')
-      .all();
-    for (const a of asientos) {
-      try { defaultAsientoService.revertirAsiento(a.id, { motivo: 'Anulación de pago' }); }
-      catch { /* ignore */ }
+  deletePago(id) {
+    const ex = this.pagoRepo.findById(id);
+    if (!ex) return false;
+    if (ex.estado !== ESTADOS_PAGO.BORRADOR) {
+      throw new Error('No se puede eliminar un pago confirmado o anulado; usá Anular para revertir con contra-asiento.');
     }
-    imputacionRepo.query().where('dominio', 'compras').where('comprobante_tipo', 'pago').where('comprobante_id', Number(id)).delete();
-    pagoRepo.update(id, { estado: 'Anulado' }, user);
-    for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
+    const lineas = this.pagoLineaRepo.findWhere({ pago_id: Number(id) });
+    const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
+    if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
+    this.pagoRepo.transaction(() => {
+      this.imputacionRepo.query().where('dominio', 'compras').where('comprobante_tipo', 'pago').where('comprobante_id', Number(id)).delete();
+      this.pagoRepo.delete(id);
+      for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
+    });
     return true;
-  });
+  }
+
+  anularPago(id, user = null) {
+    const ex = this.pagoRepo.findById(id);
+    if (!ex) return false;
+    PAGO_SM.assertTransition(ex.estado || 'Confirmado', 'Anulado');
+    const lineas = this.pagoLineaRepo.findWhere({ pago_id: Number(id) });
+    const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
+    if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
+    return this.pagoRepo.transaction(() => {
+      const asientos = this.asientoRepo.query()
+        .where('tipo_origen', 'pago')
+        .where('origen_id', Number(id))
+        .where('estado', 'Confirmado')
+        .all();
+      for (const a of asientos) {
+        try { this.asientoService.revertirAsiento(a.id, { motivo: 'Anulación de pago' }); }
+        catch { /* ignore */ }
+      }
+      this.imputacionRepo.query().where('dominio', 'compras').where('comprobante_tipo', 'pago').where('comprobante_id', Number(id)).delete();
+      this.pagoRepo.update(id, { estado: 'Anulado' }, user);
+      for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
+      return true;
+    });
+  }
+
+  archivarPago(id, archivado = true, user = null) {
+    return this.pagoRepo.setArchivado(id, archivado, user);
+  }
 }
 
-export function archivarPago(id, archivado = true, user = null) {
-  return pagoRepo.setArchivado(id, archivado, user);
-}
+export const defaultPagosService = new PagosService();
+
+export const listPagos = (...args) => defaultPagosService.listPagos(...args);
+export const getPagoById = (...args) => defaultPagosService.getPagoById(...args);
+export const createPago = (...args) => defaultPagosService.createPago(...args);
+export const confirmarPago = (...args) => defaultPagosService.confirmarPago(...args);
+export const deletePago = (...args) => defaultPagosService.deletePago(...args);
+export const anularPago = (...args) => defaultPagosService.anularPago(...args);
+export const archivarPago = (...args) => defaultPagosService.archivarPago(...args);

@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_PRESUPUESTO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { convertUnitFromDb } from '../config/configService.js';
 import { listProductos } from '../inventario/productoService.js';
@@ -14,7 +15,25 @@ const presupuestoLineaRepo = new BaseRepository({ model: MODELS.presupuesto_line
 const productoRepo = new BaseRepository({ model: MODELS.productos });
 const recetaLineaRepo = new BaseRepository({ model: MODELS.receta_lineas });
 
-export function resolveVariantForPlantilla(targetPlantillaId, sourceCombo = {}) {
+export class PresupuestoService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    presupuestoRepo: pRepo = presupuestoRepo,
+    presupuestoItemRepo: piRepo = presupuestoItemRepo,
+    presupuestoLineaRepo: plRepo = presupuestoLineaRepo,
+    productoRepo: prRepo = productoRepo,
+    recetaLineaRepo: rlRepo = recetaLineaRepo,
+  } = {}) {
+    this.presupuestoRepo = pRepo;
+    this.presupuestoItemRepo = piRepo;
+    this.presupuestoLineaRepo = plRepo;
+    this.productoRepo = prRepo;
+    this.recetaLineaRepo = rlRepo;
+  }
+
+  resolveVariantForPlantilla(targetPlantillaId, sourceCombo = {}) {
   const candidates = productoRepo.findWhere({ plantilla_id: Number(targetPlantillaId), activo: 1 }, { orderBy: 'id ASC' });
   if (candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0];
@@ -34,7 +53,7 @@ export function resolveVariantForPlantilla(targetPlantillaId, sourceCombo = {}) 
   return candidates[0];
 }
 
-export function computePresupuestoLive(presupuestoId = null) {
+  computePresupuestoLive(presupuestoId = null) {
   const targetId = presupuestoId ? Number(presupuestoId) : getActiveDraftPresupuestoId();
   const curvaRows = listProductosFabricablesConCurva(targetId);
   const allProductos = listProductos();
@@ -115,12 +134,12 @@ export function computePresupuestoLive(presupuestoId = null) {
   };
 }
 
-export function listPresupuestos({ estado } = {}) {
-  if (estado) return presupuestoRepo.findWhere({ estado });
-  return presupuestoRepo.findAll();
-}
+  listPresupuestos({ estado } = {}) {
+    if (estado) return this.presupuestoRepo.findWhere({ estado });
+    return this.presupuestoRepo.findAll();
+  }
 
-export function getPresupuestoById(id) {
+  getPresupuestoById(id) {
   const pres = presupuestoRepo.findById(id);
   if (!pres) return null;
   const items = presupuestoItemRepo.query()
@@ -133,7 +152,7 @@ export function getPresupuestoById(id) {
   return { ...pres, curva, lineas, items };
 }
 
-export function savePresupuestoSnapshot({ presupuesto_id, titulo, fecha, observaciones } = {}) {
+  savePresupuestoSnapshot({ presupuesto_id, titulo, fecha, observaciones } = {}) {
   const targetId = presupuesto_id ? Number(presupuesto_id) : getActiveDraftPresupuestoId();
   const live = computePresupuestoLive(targetId);
   if (live.totalPares <= 0) {
@@ -154,7 +173,7 @@ export function savePresupuestoSnapshot({ presupuesto_id, titulo, fecha, observa
       observaciones: observaciones || '',
     };
 
-    if (existing && existing.estado === 'Borrador') {
+    if (existing && existing.estado === ESTADOS_PRESUPUESTO.BORRADOR) {
       presupuestoRepo.update(existing.id, payload);
       presId = existing.id;
       presupuestoItemRepo.query().where('presupuesto_id', presId).delete();
@@ -184,6 +203,16 @@ export function savePresupuestoSnapshot({ presupuesto_id, titulo, fecha, observa
   });
 }
 
-export function deletePresupuesto(id) {
-  return presupuestoRepo.delete(id);
+  deletePresupuesto(id) {
+    return this.presupuestoRepo.delete(id);
+  }
 }
+
+export const defaultPresupuestoService = new PresupuestoService();
+
+export const resolveVariantForPlantilla = (...args) => defaultPresupuestoService.resolveVariantForPlantilla(...args);
+export const computePresupuestoLive = (...args) => defaultPresupuestoService.computePresupuestoLive(...args);
+export const listPresupuestos = (...args) => defaultPresupuestoService.listPresupuestos(...args);
+export const getPresupuestoById = (...args) => defaultPresupuestoService.getPresupuestoById(...args);
+export const savePresupuestoSnapshot = (...args) => defaultPresupuestoService.savePresupuestoSnapshot(...args);
+export const deletePresupuesto = (...args) => defaultPresupuestoService.deletePresupuesto(...args);

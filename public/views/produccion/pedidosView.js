@@ -1,5 +1,5 @@
 import { api, toast, refreshKPIs } from '../../lib/api.js';
-import { esc, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions } from '../../lib/format.js';
+import { esc, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { showConfirmModal } from '../../lib/engine/index.js';
 import { renderDataTable } from '../../lib/engine/index.js';
 
@@ -117,17 +117,17 @@ export async function renderPedidosView() {
       { label: 'Fecha', render: p => esc(p.fecha || '-') },
       { label: 'Entrega Est.', render: p => esc(p.fecha_est || '-') },
       { label: 'Total', align: 'right', render: p => `<strong>${p.cantidad}</strong>` },
-      {
-        label: 'Acciones',
-        render: p => `
-          <div class="actions">
-            ${p.estado === 'Borrador' ? `<button type="button" class="btn btn-sm btn-primary" data-conf-ped="${p.id}" data-nro="${p.pedido}">Confirmar</button>` : ''}
-            <a href="/pedidos/${p.id}" data-link class="btn btn-sm ${p.estado === 'Borrador' ? '' : 'btn-primary'}">Detalle</a>
-            <a href="/pedidos/${p.id}/editar" data-link class="btn btn-sm">Editar</a>
-            <button type="button" class="btn btn-sm btn-danger" data-del="${p.id}" data-nro="${p.pedido}">Borrar</button>
-          </div>
-        `,
-      },
+        {
+          label: 'Acciones',
+          render: p => `
+            <div class="actions">
+              ${p.estado === 'Borrador' ? renderActionBtn({ icon: 'confirm', title: 'Confirmar pedido', variant: 'primary', attrs: { 'data-conf-ped': p.id, 'data-nro': p.pedido } }) : ''}
+              ${renderActionBtn({ icon: 'view', title: 'Ver detalle de pedido', variant: p.estado === 'Borrador' ? 'default' : 'primary', href: `/pedidos/${p.id}` })}
+              ${renderActionBtn({ icon: 'edit', title: 'Editar pedido', href: `/pedidos/${p.id}/editar` })}
+              ${p.estado === 'Borrador' ? renderActionBtn({ icon: 'delete', title: 'Eliminar pedido', variant: 'danger', attrs: { 'data-del': p.id, 'data-nro': p.pedido } }) : ''}
+            </div>
+          `,
+        },
     ],
   });
 

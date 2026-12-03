@@ -1,11 +1,7 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtNum, fmtMoney, badgeForTipo } from '../../lib/format.js';
-import { renderMetaPanel } from '../../lib/metaPanel.js';
+import { esc, fmtNum, fmtMoney, badgeForTipo, renderActionBtn } from '../../lib/format.js';
 import { openPdfFromEndpoint } from '../../lib/print/index.js';
-import { mountDetailView, createModal, renderGanttChart, showConfirmModal, renderSpreadsheetTable } from '../../lib/engine/index.js';
-
-const PLAY_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>`;
-const CHECK_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+import { mountViewSchema, createModal, renderGanttChart, showConfirmModal, renderSpreadsheetTable, renderDataTable } from '../../lib/engine/index.js';
 
 export async function renderOrdenDetalleView({ id }) {
   const root = document.getElementById('app-view');
@@ -34,34 +30,7 @@ export async function renderOrdenDetalleView({ id }) {
           <span class="muted text-sm">Podés registrar ingresos parciales de producto terminado a medida que salen del taller o completar todo al cierre.</span>
         </div>
       </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Concepto</th>
-              ${(lineas || []).map(l => `<th class="num">${esc(l.combinacion || l.sku || l.producto_nombre)}</th>`).join('')}
-              <th class="num">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>Planificado</strong></td>
-              ${(lineas || []).map(l => `<td class="num">${fmtNum(l.cantidad)}</td>`).join('')}
-              <td class="num"><strong>${fmtNum(orden.cantidad)}</strong></td>
-            </tr>
-            <tr>
-              <td><strong>Ingresado</strong></td>
-              ${(lineas || []).map(l => `<td class="num text-success">${fmtNum(l.cantidad_ingresada || 0)}</td>`).join('')}
-              <td class="num"><strong class="text-success">${fmtNum(orden.cantidad_ingresada || 0)}</strong></td>
-            </tr>
-            <tr>
-              <td><strong>Pendiente</strong></td>
-              ${(lineas || []).map(l => `<td class="num" style="color:${Number(l.cantidad_pendiente) > 0 ? 'var(--color-accent)' : 'var(--color-muted)'};">${fmtNum(l.cantidad_pendiente ?? l.cantidad)}</td>`).join('')}
-              <td class="num"><strong style="color:${Number(orden.cantidad_pendiente) > 0 ? 'var(--color-accent)' : 'var(--color-muted)'};">${fmtNum(orden.cantidad_pendiente ?? orden.cantidad)}</strong></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <div id="orden-cantidades-table"></div>
     </div>
   `;
 
@@ -84,70 +53,14 @@ export async function renderOrdenDetalleView({ id }) {
   const insumosHtml = `
     <div class="card">
       <div class="card-header"><h2>Materiales y Servicios por Etapa</h2></div>
-      ${(insumos || []).length === 0 ? `
-        <div class="empty-state">No hay insumos asociados a la receta de esta orden.</div>
-      ` : `
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Etapa</th>
-                <th>Producto / Insumo</th>
-                <th>Tipo</th>
-                <th>Proveedor</th>
-                <th class="num">Requerido</th>
-                <th class="num">Stock Actual</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${insumos.map(c => `
-                <tr>
-                  <td><span class="badge badge-muted">${esc(c.etapa_nombre)}</span></td>
-                  <td><strong>${esc(c.producto_nombre)}</strong></td>
-                  <td>${badgeForTipo(c.producto_tipo)}</td>
-                  <td>${esc(c.proveedor_nombre || '-')}</td>
-                  <td class="num"><strong>${fmtNum(c.cantidad_requerida)} ${esc(c.udm)}</strong></td>
-                  <td class="num">${c.producto_tipo === 'servicio' ? '-' : `${fmtNum(c.stock_actual)} ${esc(c.udm)}`}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `}
+      <div id="orden-insumos-table"></div>
     </div>
   `;
 
   const movimientosHtml = `
     <div class="card">
       <div class="card-header"><h2>Movimientos de Stock Generados</h2></div>
-      ${movimientos.length === 0 ? `
-        <div class="empty-state">Todavía no se generaron movimientos de stock para esta orden.</div>
-      ` : `
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Producto</th>
-                <th class="num">Cantidad</th>
-                <th class="num">Stock Resultante</th>
-                <th>Nota</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${movimientos.map(m => `
-                <tr>
-                  <td>${esc(m.fecha)}</td>
-                  <td><strong>${esc(m.producto_nombre)}</strong></td>
-                  <td class="num">${fmtNum(m.cantidad)} ${esc(m.udm)}</td>
-                  <td class="num">${fmtNum(m.stock_resultante)} ${esc(m.udm)}</td>
-                  <td class="muted">${esc(m.nota || '-')}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `}
+      <div id="orden-movimientos-table"></div>
     </div>
   `;
 
@@ -161,7 +74,8 @@ export async function renderOrdenDetalleView({ id }) {
     </div>
   ` : '';
 
-  mountDetailView(root, {
+  mountViewSchema(root, {
+    entity: 'ordenes_produccion',
     breadcrumb: { label: 'Volver a Órdenes', href: '/ordenes' },
     title: `${orden.codigo} — ${orden.plantilla_nombre}`,
     subtitle: `Receta: ${esc(orden.receta_nombre || 'Activa')} · Inicio: ${esc(orden.fecha_inicio)} · Objetivo: ${esc(orden.fecha_objetivo || '-')}`,
@@ -169,7 +83,8 @@ export async function renderOrdenDetalleView({ id }) {
       text: orden.estado,
       className: orden.estado === 'Completada' ? 'badge-ok' : orden.estado === 'En Proceso' ? 'badge-warn' : orden.estado === 'Cancelada' ? 'badge-cancelado' : 'badge-confirmado',
     },
-    actions: [
+    statusbar: {
+      actions: [
       {
         label: 'Imprimir PDF',
         onClick: async () => {
@@ -193,38 +108,27 @@ export async function renderOrdenDetalleView({ id }) {
                 <label><span>Lote</span><input type="text" id="mod-ing-lote" value="${esc(orden.codigo)}" /></label>
                 <label class="full"><span>Observación</span><input type="text" id="mod-ing-nota" placeholder="Ej: 1ra tanda recibida de taller..." /></label>
               </div>
-              <div class="table-wrap sx-5371db">
-                <table class="data-table no-bulk">
-                  <thead>
-                    <tr>
-                      <th>Producto</th>
-                      <th class="num">Planificado</th>
-                      <th class="num">Ingresado</th>
-                      <th class="num">Pendiente</th>
-                      <th class="num">A Ingresar</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${(lineas || []).map(l => `
-                      <tr>
-                        <td><strong>${esc(l.producto_nombre || l.combinacion || l.sku)}</strong></td>
-                        <td class="num muted">${fmtNum(l.cantidad)}</td>
-                        <td class="num muted">${fmtNum(l.cantidad_ingresada || 0)}</td>
-                        <td class="num"><strong>${fmtNum(l.cantidad_pendiente ?? l.cantidad)}</strong></td>
-                        <td class="num">
-                          <input type="number" step="1" min="0" max="${l.cantidad_pendiente ?? l.cantidad}" class="mod-ing-qty num sx-3e7d9e" data-pid="${l.producto_id}" value="${l.cantidad_pendiente ?? l.cantidad}" />
-                        </td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
+              <div id="mod-ing-table" class="sx-5371db"></div>
             `,
             footerHtml: `
               <button type="button" class="btn" data-ve-cancel>Cancelar</button>
               <button type="button" class="btn btn-primary" data-ve-ok>Confirmar Ingreso</button>
             `,
             onMount: (el, cleanup) => {
+              renderDataTable(el.querySelector('#mod-ing-table'), {
+                rows: lineas || [],
+                selectable: false,
+                sortable: false,
+                paginate: false,
+                emptyText: 'Sin líneas.',
+                columns: [
+                  { label: 'Producto', render: l => `<strong>${esc(l.producto_nombre || l.combinacion || l.sku)}</strong>` },
+                  { label: 'Planificado', align: 'right', render: l => `<span class="muted">${fmtNum(l.cantidad)}</span>` },
+                  { label: 'Ingresado', align: 'right', render: l => `<span class="muted">${fmtNum(l.cantidad_ingresada || 0)}</span>` },
+                  { label: 'Pendiente', align: 'right', render: l => `<strong>${fmtNum(l.cantidad_pendiente ?? l.cantidad)}</strong>` },
+                  { label: 'A Ingresar', align: 'right', render: l => `<input type="number" step="1" min="0" max="${l.cantidad_pendiente ?? l.cantidad}" class="mod-ing-qty num sx-3e7d9e" data-pid="${l.producto_id}" value="${l.cantidad_pendiente ?? l.cantidad}" />` },
+                ],
+              });
               el.querySelector('[data-ve-cancel]')?.addEventListener('click', cleanup);
               el.querySelector('[data-ve-ok]')?.addEventListener('click', async () => {
                 try {
@@ -273,35 +177,71 @@ export async function renderOrdenDetalleView({ id }) {
       { key: 'Completada', label: 'Completada' },
     ],
     currentStep: orden.estado,
+    },
     smartButtons: [
       { label: 'Operaciones', count: opsOrden.length, href: '/operaciones-stock' },
       { label: 'Compras', count: comprasOrden.length, href: '/compras' },
     ],
-    kpis: [
-      { label: 'Planificado / Ingresado', value: `${fmtNum(orden.cantidad || 0)} / ${fmtNum(orden.cantidad_ingresada || 0)}`, hint: `Pendiente: ${fmtNum(orden.cantidad_pendiente ?? orden.cantidad ?? 0)}` },
-      { label: 'Costo Estimado', value: fmtMoney(costoEst) },
-      { label: 'Costo Real', value: fmtMoney(costoReal) },
-      {
-        label: 'Desvío',
-        value: fmtMoney(desvio),
-        tone: desvio > 0.01 ? 'danger' : desvio < -0.01 ? 'ok' : '',
-      },
-    ],
-    tabs: [
-      { id: 'etapas', label: 'Etapas', badge: etapas.length, html: etapasHtml },
-      { id: 'cantidades', label: 'Cantidades', badge: (lineas || []).length, html: cantidadesHtml },
-      { id: 'insumos', label: 'Insumos', badge: (insumos || []).length, html: insumosHtml },
-      { id: 'movimientos', label: 'Movimientos', badge: movimientos.length, html: movimientosHtml },
-    ],
+    kpis: [],
+    record: orden,
+    sheet: {
+      footerHtml: `
+        <div class="ve-doc-sheet mb-md">
+          <div class="ve-doc-sheet-title">${esc(orden.codigo)} — ${esc(orden.plantilla_nombre)}</div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Producto</span>
+              <div class="ve-doc-field-ctrl">${orden.plantilla_id ? `<a href="/plantillas/${orden.plantilla_id}" data-link class="link-primary"><strong>${esc(orden.plantilla_nombre)}</strong></a>` : esc(orden.plantilla_nombre || '-')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Receta Técnica</span>
+              <div class="ve-doc-field-ctrl">${orden.receta_id ? `<a href="/recetas/${orden.receta_id}" data-link class="link-primary">${esc(orden.receta_nombre || 'Activa')}</a>` : esc(orden.receta_nombre || 'Activa')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Fecha de Inicio</span>
+              <div class="ve-doc-field-ctrl">${esc(orden.fecha_inicio || '-')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Fecha Objetivo</span>
+              <div class="ve-doc-field-ctrl">${esc(orden.fecha_objetivo || '-')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Planificado / Ingresado</span>
+              <div class="ve-doc-field-ctrl"><strong>${fmtNum(orden.cantidad || 0)}</strong> / <span class="text-success">${fmtNum(orden.cantidad_ingresada || 0)}</span> <span class="muted">(Pendiente: ${fmtNum(orden.cantidad_pendiente ?? orden.cantidad ?? 0)})</span></div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Pedido Vinculado</span>
+              <div class="ve-doc-field-ctrl">${orden.pedido_id ? `<a href="/pedidos/${orden.pedido_id}" data-link class="link-primary">Pedido #${orden.pedido_id}</a>` : '<span class="muted">Sin pedido vinculado</span>'}</div>
+            </div>
+            ${orden.notas ? `
+            <div class="ve-doc-field ve-doc-field-full">
+              <span class="ve-doc-field-label">Notas</span>
+              <div class="ve-doc-field-ctrl">${esc(orden.notas)}</div>
+            </div>` : ''}
+          </div>
+          <div class="ve-doc-totals-wrap">
+            <div class="ve-doc-totals">
+              <div class="ve-doc-totals-row"><span>Costo Estimado:</span><span>${fmtMoney(costoEst)}</span></div>
+              <div class="ve-doc-totals-row"><span>Costo Real:</span><strong>${fmtMoney(costoReal)}</strong></div>
+              <div class="ve-doc-totals-row ve-doc-totals-total"><span>Desvío:</span><strong class="${desvio > 0.01 ? 'text-danger' : desvio < -0.01 ? 'text-success' : ''}">${fmtMoney(desvio)}</strong></div>
+            </div>
+          </div>
+        </div>
+        ${vinculadosHtml}
+      `,
+      tabs: [
+        { id: 'etapas', label: 'Etapas', badge: etapas.length, html: etapasHtml },
+        { id: 'cantidades', label: 'Cantidades', badge: (lineas || []).length, html: cantidadesHtml },
+        { id: 'insumos', label: 'Insumos', badge: (insumos || []).length, html: insumosHtml },
+        { id: 'movimientos', label: 'Movimientos', badge: movimientos.length, html: movimientosHtml },
+      ],
+    },
     defaultTab: 'etapas',
-    sidebarHtml: `${vinculadosHtml}<div id="orden-meta-panel"></div>`,
-    onMountSidebar: (sidebarEl) => {
-      renderMetaPanel(sidebarEl.querySelector('#orden-meta-panel'), {
-        entidadTipo: 'orden',
-        entidadId: id,
-        titulo: `Orden ${orden.codigo}`,
-        record: orden,
-      });
+    meta: {
+      entidadTipo: 'orden',
+      entidadId: id,
+      titulo: `Orden ${orden.codigo}`,
+      record: orden,
     },
     onAfterMount: (container) => {
       const ganttEl = container.querySelector('#orden-det-gantt');
@@ -320,6 +260,69 @@ export async function renderOrdenDetalleView({ id }) {
           `,
         });
       }
+
+      const cantCols = [
+        { label: 'Concepto', render: r => `<strong>${esc(r.concepto)}</strong>` },
+        ...(lineas || []).map((l, idx) => ({
+          label: l.combinacion || l.sku || l.producto_nombre,
+          align: 'right',
+          render: r => r.cells[idx],
+        })),
+        { label: 'Total', align: 'right', render: r => r.total },
+      ];
+      const cantRows = [
+        {
+          concepto: 'Planificado',
+          cells: (lineas || []).map(l => fmtNum(l.cantidad)),
+          total: `<strong>${fmtNum(orden.cantidad)}</strong>`,
+        },
+        {
+          concepto: 'Ingresado',
+          cells: (lineas || []).map(l => `<span class="text-success">${fmtNum(l.cantidad_ingresada || 0)}</span>`),
+          total: `<strong class="text-success">${fmtNum(orden.cantidad_ingresada || 0)}</strong>`,
+        },
+        {
+          concepto: 'Pendiente',
+          cells: (lineas || []).map(l => `<span class="${Number(l.cantidad_pendiente) > 0 ? 'text-accent' : 'text-muted'}">${fmtNum(l.cantidad_pendiente ?? l.cantidad)}</span>`),
+          total: `<strong class="${Number(orden.cantidad_pendiente) > 0 ? 'text-accent' : 'text-muted'}">${fmtNum(orden.cantidad_pendiente ?? orden.cantidad)}</strong>`,
+        },
+      ];
+      renderDataTable(container.querySelector('#orden-cantidades-table'), {
+        rows: cantRows,
+        selectable: false,
+        sortable: false,
+        paginate: false,
+        columns: cantCols,
+      });
+
+      renderDataTable(container.querySelector('#orden-insumos-table'), {
+        rows: insumos || [],
+        selectable: false,
+        paginate: false,
+        emptyText: 'No hay insumos asociados a la receta de esta orden.',
+        columns: [
+          { label: 'Etapa', render: c => `<span class="badge badge-muted">${esc(c.etapa_nombre)}</span>` },
+          { label: 'Producto / Insumo', render: c => `<strong>${esc(c.producto_nombre)}</strong>` },
+          { label: 'Tipo', render: c => badgeForTipo(c.producto_tipo) },
+          { label: 'Proveedor', render: c => esc(c.proveedor_nombre || '-') },
+          { label: 'Requerido', align: 'right', render: c => `<strong>${fmtNum(c.cantidad_requerida)} ${esc(c.udm)}</strong>` },
+          { label: 'Stock Actual', align: 'right', render: c => c.producto_tipo === 'servicio' ? '-' : `${fmtNum(c.stock_actual)} ${esc(c.udm)}` },
+        ],
+      });
+
+      renderDataTable(container.querySelector('#orden-movimientos-table'), {
+        rows: movimientos || [],
+        selectable: false,
+        paginate: false,
+        emptyText: 'Todavía no se generaron movimientos de stock para esta orden.',
+        columns: [
+          { label: 'Fecha', render: m => esc(m.fecha) },
+          { label: 'Producto', render: m => `<strong>${esc(m.producto_nombre)}</strong>` },
+          { label: 'Cantidad', align: 'right', render: m => `${fmtNum(m.cantidad)} ${esc(m.udm)}` },
+          { label: 'Stock Resultante', align: 'right', render: m => `${fmtNum(m.stock_resultante)} ${esc(m.udm)}` },
+          { label: 'Nota', render: m => `<span class="muted">${esc(m.nota || '-')}</span>` },
+        ],
+      });
 
       const buildEtapaPayload = (e) => ({
         taller_id: e.taller_id || null,
@@ -421,8 +424,8 @@ export async function renderOrdenDetalleView({ id }) {
           const bloqueada = Boolean(e.depende_de_orden_etapa_id && e.depende_de_estado !== 'Completada');
           return `
             ${e.compra_id ? `<a href="/compras/${e.compra_id}" data-link class="badge badge-ok" title="Compra ${esc(e.compra_numero || '#' + e.compra_id)}">${esc(e.compra_numero || '#' + e.compra_id)}</a>` : ''}
-            ${e.estado === 'Pendiente' ? `<button type="button" class="btn btn-sm btn-estado-etapa" data-etapa-id="${e.id}" data-estado="En Proceso" ${bloqueada ? 'disabled' : ''} title="Iniciar etapa" aria-label="Iniciar etapa">${PLAY_ICON_SVG}</button>` : ''}
-            ${e.estado !== 'Completada' ? `<button type="button" class="btn btn-sm btn-primary btn-estado-etapa" data-etapa-id="${e.id}" data-estado="Completada" ${bloqueada ? 'disabled' : ''} title="Completar etapa" aria-label="Completar etapa">${CHECK_ICON_SVG}</button>` : ''}
+            ${e.estado === 'Pendiente' ? renderActionBtn({ icon: 'play', title: 'Iniciar etapa', attrs: { class: 'btn btn-icon btn-estado-etapa', 'data-etapa-id': e.id, 'data-estado': 'En Proceso' }, disabled: bloqueada }) : ''}
+            ${e.estado !== 'Completada' ? renderActionBtn({ icon: 'check', title: 'Completar etapa', variant: 'primary', attrs: { class: 'btn btn-icon btn-icon-primary btn-estado-etapa', 'data-etapa-id': e.id, 'data-estado': 'Completada' }, disabled: bloqueada }) : ''}
           `;
         },
         onCellChange: async ({ row }) => {

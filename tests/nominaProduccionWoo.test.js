@@ -27,7 +27,9 @@ async function withIsolatedDb(fn) {
     return await runWithDatabase(dbName, () => fn());
   } finally {
     closeConnection(dbName);
-    fs.rmSync(getDbPath(dbName), { force: true });
+    for (const ext of ['', '-shm', '-wal']) {
+      try { fs.rmSync(`${getDbPath(dbName)}${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
+    }
   }
 }
 

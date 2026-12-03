@@ -401,3 +401,41 @@ export function updateUsuario(id, b) {
   });
   return true;
 }
+
+export class AuthService {
+  constructor(deps = {}) {
+    this.sesionRepo = deps.sesionRepo || sesionRepo;
+    this.usuarioRepo = deps.usuarioRepo || usuarioRepo;
+    this.grupoRepo = deps.grupoRepo || grupoRepo;
+    this.passwordResetRepo = deps.passwordResetRepo || passwordResetRepo;
+  }
+
+  hasPermission(user, perm) {
+    return hasPermission(user, perm);
+  }
+
+  needsInitialSetup() {
+    return this.usuarioRepo.count() === 0;
+  }
+
+  listGrupos() {
+    return this.grupoRepo.findAll({ orderBy: 'id ASC' });
+  }
+
+  createGrupo(b) {
+    const nombre = String(b?.nombre || '').trim();
+    if (!nombre) throw new Error('Nombre de grupo obligatorio');
+    return this.grupoRepo.create({
+      nombre,
+      descripcion: (b.descripcion || '').trim(),
+      es_admin: b.es_admin ? 1 : 0,
+      permisos_json: JSON.stringify(Array.isArray(b.permisos) ? b.permisos : []),
+    });
+  }
+
+  login(params) {
+    return login(params);
+  }
+}
+
+export const defaultAuthService = new AuthService();

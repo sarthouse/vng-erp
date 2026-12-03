@@ -1,6 +1,6 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney } from '../../lib/format.js';
-import { mountFormFields, renderDataTable, renderKpiStrip, renderFilterBar, renderSpreadsheetTable } from '../../lib/engine/index.js';
+import { esc, fmtMoney, renderActionBtn } from '../../lib/format.js';
+import { mountDetailView, mountFormFields, renderDataTable, renderKpiStrip, renderFilterBar, renderSpreadsheetTable } from '../../lib/engine/index.js';
 import { showConfirmModal, createModal } from '../../lib/engine/index.js';
 import { navigate } from '../../router.js';
 
@@ -124,39 +124,25 @@ export async function renderLibroDiarioView() {
             <div><span>Origen</span><strong>${esc(a.tipo_origen)}</strong></div>
           </div>
           <p class="sx-04f840"><strong>Concepto:</strong> ${esc(a.concepto || '-')}</p>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Cuenta Contable</th>
-                  <th class="num w-130">Debe</th>
-                  <th class="num w-130">Haber</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${(a.lineas || []).map(l => `
-                  <tr>
-                    <td>${esc(l.cuenta_contable)}</td>
-                    <td class="num">${l.debe > 0 ? fmtMoney(l.debe) : '-'}</td>
-                    <td class="num">${l.haber > 0 ? fmtMoney(l.haber) : '-'}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td><strong>Totales</strong></td>
-                  <td class="num"><strong>${fmtMoney(sumD)}</strong></td>
-                  <td class="num"><strong>${fmtMoney(sumH)}</strong></td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+          <div id="ld-asiento-modal-table"></div>
         `,
         footerHtml: `
           ${originLink}
           <button type="button" class="btn btn-primary" id="ld-modal-close">Cerrar</button>
         `,
         onMount: (modalEl) => {
+          renderDataTable(modalEl.querySelector('#ld-asiento-modal-table'), {
+            rows: a.lineas || [],
+            selectable: false,
+            sortable: false,
+            paginate: false,
+            emptyText: 'Sin líneas en el asiento.',
+            columns: [
+              { label: 'Cuenta Contable', render: l => esc(l.cuenta_contable), sum: () => '<strong>Totales</strong>' },
+              { label: 'Debe', align: 'right', render: l => l.debe > 0 ? fmtMoney(l.debe) : '-', sum: () => `<strong>${fmtMoney(sumD)}</strong>` },
+              { label: 'Haber', align: 'right', render: l => l.haber > 0 ? fmtMoney(l.haber) : '-', sum: () => `<strong>${fmtMoney(sumH)}</strong>` },
+            ],
+          });
           modalEl.querySelector('#ld-modal-close')?.addEventListener('click', () => close());
           modalEl.querySelector('#ld-modal-orig-link')?.addEventListener('click', () => close());
         },
@@ -200,8 +186,8 @@ export async function renderLibroDiarioView() {
               align: 'right',
               render: a => `
                 <div class="actions justify-end">
-                  <button type="button" class="btn btn-sm" data-ld-det="${a.id}">Detalle</button>
-                  ${a.estado === 'Confirmado' ? `<button type="button" class="btn btn-sm btn-danger" data-ld-rev="${a.id}">Revertir</button>` : ''}
+                  ${renderActionBtn({ icon: 'view', title: 'Ver detalle del asiento', attrs: { 'data-ld-det': a.id } })}
+                  ${a.estado === 'Confirmado' ? renderActionBtn({ icon: 'cancel', title: 'Revertir asiento', variant: 'danger', attrs: { 'data-ld-rev': a.id } }) : ''}
                 </div>
               `,
             },
@@ -231,7 +217,7 @@ export async function renderLibroDiarioView() {
               label: '',
               align: 'right',
               render: r => (r._first && r._asiento.estado === 'Confirmado'
-                ? `<button type="button" class="btn btn-sm btn-danger" data-ld-rev="${r._asiento.id}">Revertir</button>`
+                ? renderActionBtn({ icon: 'cancel', title: 'Revertir asiento', variant: 'danger', attrs: { 'data-ld-rev': r._asiento.id } })
                 : ''),
             },
           ],
@@ -293,55 +279,74 @@ export async function renderAsientoNuevoView() {
     const sumH = asientoLineas.reduce((s, l) => s + (Number(l.haber) || 0), 0);
     const diff = Math.abs(sumD - sumH);
 
-    root.innerHTML = `
-      <div class="page-header">
-        <div>
-          <div class="mb-xs"><a href="/contabilidad" data-link class="muted text-md">← Volver al Libro Diario</a></div>
-          <h1>Nuevo Asiento Contable</h1>
-          <p class="muted">Asiento manual de partida doble.</p>
-        </div>
-      </div>
-
-      <div class="card">
-        <form id="form-ld-asiento">
+    mountDetailView(root, {
+      breadcrumb: { label: 'Volver al Libro Diario', href: '/contabilidad' },
+      title: 'Nuevo Asiento Contable',
+      subtitle: 'Asiento manual de partida doble.',
+      badge: { text: 'Borrador', className: 'badge-muted' },
+      steps: [
+        { key: 'Borrador', label: 'Borrador' },
+        { key: 'Contabilizado', label: 'Contabilizado' },
+      ],
+      currentStep: 'Borrador',
+      kpis: [],
+      mainHtml: `
+        <form id="form-ld-asiento" class="ve-doc-sheet">
+          <div class="ve-doc-sheet-title">Nuevo Asiento Contable</div>
           <div id="ld-asiento-fields" class="form-grid sx-402564"></div>
-          <div id="ld-asiento-sheet"></div>
-          <div class="actions sx-852493">
+          <div id="ld-asiento-sheet" class="mt-md"></div>
+          <div class="ve-doc-totals-wrap">
+            <div class="ve-doc-totals">
+              <div class="ve-doc-totals-row"><span>Total Debe:</span><strong id="ld-tot-debe">${fmtMoney(sumD)}</strong></div>
+              <div class="ve-doc-totals-row"><span>Total Haber:</span><strong id="ld-tot-haber">${fmtMoney(sumH)}</strong></div>
+              <div class="ve-doc-totals-row ve-doc-totals-total"><span>Estado:</span><strong id="ld-tot-diff" class="${diff < 0.01 && sumD > 0 ? 'text-success' : 'text-warn'}">${diff < 0.01 && sumD > 0 ? 'Balanceado' : `Dif: ${fmtMoney(diff)}`}</strong></div>
+            </div>
+          </div>
+          <div class="ve-doc-sheet-actions">
             <a href="/contabilidad" data-link class="btn">Cancelar</a>
             <button type="submit" class="btn btn-primary">Registrar Asiento</button>
           </div>
         </form>
-      </div>
-    `;
+      `,
+      onAfterMount: () => {
+        mountFormFields(root.querySelector('#ld-asiento-fields'), [
+          { name: 'fecha', label: 'Fecha', type: 'date', required: true },
+          {
+            name: 'diario_id',
+            label: 'Diario',
+            type: 'select',
+            options: [
+              { value: '', label: 'General / Sin diario' },
+              ...diarios.map(d => ({ value: d.id, label: `${d.codigo} — ${d.nombre}` })),
+            ],
+          },
+          { name: 'concepto', label: 'Concepto', type: 'text', required: true, full: true, placeholder: 'Ej: Ajuste / Devengamiento...' },
+        ], asientoState);
 
-    mountFormFields(root.querySelector('#ld-asiento-fields'), [
-      { name: 'fecha', label: 'Fecha', type: 'date', required: true },
-      {
-        name: 'diario_id',
-        label: 'Diario',
-        type: 'select',
-        options: [
-          { value: '', label: 'General / Sin diario' },
-          ...diarios.map(d => ({ value: d.id, label: `${d.codigo} — ${d.nombre}` })),
-        ],
-      },
-      { name: 'concepto', label: 'Concepto', type: 'text', required: true, full: true, placeholder: 'Ej: Ajuste / Devengamiento...' },
-    ], asientoState);
-
-    const syncTotals = () => {
-      const sD = asientoLineas.reduce((s, l) => s + (Number(l.debe) || 0), 0);
-      const sH = asientoLineas.reduce((s, l) => s + (Number(l.haber) || 0), 0);
-      const df = Math.abs(sD - sH);
-      const dEl = root.querySelector('#ld-sum-debe');
-      const hEl = root.querySelector('#ld-sum-haber');
-      const mEl = root.querySelector('#ld-balance-msg');
-      if (dEl) dEl.textContent = fmtMoney(sD);
-      if (hEl) hEl.textContent = fmtMoney(sH);
-      if (mEl) {
-        mEl.textContent = df < 0.01 && sD > 0 ? 'Balanceado' : `Diferencia: ${fmtMoney(df)}`;
-        mEl.style.color = df < 0.01 && sD > 0 ? 'var(--color-success)' : 'var(--color-accent)';
-      }
-    };
+        const syncTotals = () => {
+          const sD = asientoLineas.reduce((s, l) => s + (Number(l.debe) || 0), 0);
+          const sH = asientoLineas.reduce((s, l) => s + (Number(l.haber) || 0), 0);
+          const df = Math.abs(sD - sH);
+          const dEl = root.querySelector('#ld-sum-debe');
+          const hEl = root.querySelector('#ld-sum-haber');
+          const mEl = root.querySelector('#ld-balance-msg');
+          const tdEl = root.querySelector('#ld-tot-debe');
+          const thEl = root.querySelector('#ld-tot-haber');
+          const tdiffEl = root.querySelector('#ld-tot-diff');
+          if (dEl) dEl.textContent = fmtMoney(sD);
+          if (hEl) hEl.textContent = fmtMoney(sH);
+          if (tdEl) tdEl.textContent = fmtMoney(sD);
+          if (thEl) thEl.textContent = fmtMoney(sH);
+          const balanced = df < 0.01 && sD > 0;
+          if (mEl) {
+            mEl.textContent = balanced ? 'Balanceado' : `Diferencia: ${fmtMoney(df)}`;
+            mEl.style.color = balanced ? 'var(--color-success)' : 'var(--color-accent)';
+          }
+          if (tdiffEl) {
+            tdiffEl.textContent = balanced ? 'Balanceado' : `Dif: ${fmtMoney(df)}`;
+            tdiffEl.className = balanced ? 'text-success' : 'text-warn';
+          }
+        };
 
     const cuentaOpts = planCuentas
       .filter(pc => pc.activo !== 0)
@@ -361,7 +366,7 @@ export async function renderAsientoNuevoView() {
         tfootHtml: `
           <tr>
             <td>
-              <span id="ld-balance-msg" class="text-sm" style="color:${df < 0.01 && sD > 0 ? 'var(--color-success)' : 'var(--color-accent)'};">
+              <span id="ld-balance-msg" class="text-sm ${df < 0.01 && sD > 0 ? 'text-success' : 'text-accent'}">
                 ${df < 0.01 && sD > 0 ? 'Balanceado' : `Diferencia: ${fmtMoney(df)}`}
               </span>
             </td>
@@ -434,6 +439,8 @@ export async function renderAsientoNuevoView() {
         toast('Asiento registrado');
         navigate('/contabilidad');
       } catch (err) { toast(err.message, true); }
+    });
+      },
     });
   };
 

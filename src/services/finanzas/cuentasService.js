@@ -26,7 +26,37 @@ function resolveDiarioCuenta(cuenta) {
     || defaultAsientoService.resolveDiario({ tipo: 'general' });
 }
 
-export function registrarAsiento({ fecha, tipo_origen, origen_id = null, concepto = '', lineas = [] }) {
+const METODOS_POR_TIPO_CUENTA = {
+  efectivo: ['Efectivo'],
+  banco: ['Transferencia', 'Cheque'],
+  billetera: ['MercadoPago', 'Transferencia', 'Otro'],
+};
+
+export class CuentasService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    asientoRepo: aRepo = asientoRepo,
+    asientoLineaRepo: alRepo = asientoLineaRepo,
+    cuentaRepo: cRepo = cuentaRepo,
+    cobroRepo: coRepo = cobroRepo,
+    cobroLineaRepo: colRepo = cobroLineaRepo,
+    pagoRepo: pRepo = pagoRepo,
+    pagoLineaRepo: plRepo = pagoLineaRepo,
+    asientoService = defaultAsientoService,
+  } = {}) {
+    this.asientoRepo = aRepo;
+    this.asientoLineaRepo = alRepo;
+    this.cuentaRepo = cRepo;
+    this.cobroRepo = coRepo;
+    this.cobroLineaRepo = colRepo;
+    this.pagoRepo = pRepo;
+    this.pagoLineaRepo = plRepo;
+    this.asientoService = asientoService;
+  }
+
+  registrarAsiento({ fecha, tipo_origen, origen_id = null, concepto = '', lineas = [] }) {
   if (!Array.isArray(lineas) || lineas.length < 2) {
     throw new Error('Un asiento de doble entrada requiere al menos 2 líneas');
   }
@@ -57,7 +87,7 @@ export function registrarAsiento({ fecha, tipo_origen, origen_id = null, concept
   });
 }
 
-export function listAsientos({ limit = 60 } = {}) {
+  listAsientos({ limit = 60 } = {}) {
   const asientos = asientoRepo.query()
     .orderBy('fecha', 'DESC')
     .orderBy('id', 'DESC')
@@ -76,7 +106,7 @@ export function listAsientos({ limit = 60 } = {}) {
   return asientos.map(a => ({ ...a, lineas: linesMap.get(a.id) || [] }));
 }
 
-export function recalcCuentaSaldo(cuentaId) {
+  recalcCuentaSaldo(cuentaId) {
   if (!cuentaId) return 0;
   const cuenta = cuentaRepo.findById(Number(cuentaId));
   if (!cuenta) return 0;
@@ -132,16 +162,16 @@ export function recalcCuentaSaldo(cuentaId) {
   return saldo;
 }
 
-export function listCuentas() {
-  const cuentas = cuentaRepo.query('c')
-    .select("c.*, COALESCE(pc.codigo, '') as plan_cuenta_codigo, COALESCE(pc.nombre, '') as plan_cuenta_nombre")
-    .leftJoin('plan_cuentas', 'pc', 'pc.id', 'c.cuenta_contable_id')
-    .orderBy('c.id', 'ASC')
-    .all();
-  return cuentas.map(c => ({ ...c, saldo_actual: recalcCuentaSaldo(c.id) }));
-}
+  listCuentas() {
+    const cuentas = this.cuentaRepo.query('c')
+      .select("c.*, COALESCE(pc.codigo, '') as plan_cuenta_codigo, COALESCE(pc.nombre, '') as plan_cuenta_nombre")
+      .leftJoin('plan_cuentas', 'pc', 'pc.id', 'c.cuenta_contable_id')
+      .orderBy('c.id', 'ASC')
+      .all();
+    return cuentas.map(c => ({ ...c, saldo_actual: this.recalcCuentaSaldo(c.id) }));
+  }
 
-export function createCuenta(b) {
+  createCuenta(b) {
   const nombre = (b.nombre || '').trim();
   if (!nombre) throw new Error('El nombre de la cuenta es obligatorio');
   const tipo = b.tipo || 'efectivo';
@@ -197,7 +227,7 @@ export function createCuenta(b) {
   });
 }
 
-export function ajustarSaldoCuenta(id, b = {}) {
+  ajustarSaldoCuenta(id, b = {}) {
   const cuenta = cuentaRepo.findById(Number(id));
   if (!cuenta) throw new Error('Cuenta no encontrada');
 
@@ -250,7 +280,7 @@ export function ajustarSaldoCuenta(id, b = {}) {
   });
 }
 
-export function updateCuenta(id, b) {
+  updateCuenta(id, b) {
   const ex = cuentaRepo.findById(id);
   if (!ex) return false;
   const cuentaContableId = b.cuenta_contable_id !== undefined
@@ -268,11 +298,11 @@ export function updateCuenta(id, b) {
   return true;
 }
 
-export function deleteCuenta(id) {
-  cuentaRepo.delete(id);
-}
+  deleteCuenta(id) {
+    return this.cuentaRepo.delete(id);
+  }
 
-export function createTransferencia(b) {
+  createTransferencia(b) {
   const origenId = Number(b.cuenta_origen_id);
   const destinoId = Number(b.cuenta_destino_id);
   const monto = Number(b.monto) || 0;
@@ -317,18 +347,12 @@ export function createTransferencia(b) {
       ],
     });
     recalcCuentaSaldo(origenId);
-    recalcCuentaSaldo(destinoId);
+    this.recalcCuentaSaldo(destinoId);
     return asientoId;
   });
 }
 
-const METODOS_POR_TIPO_CUENTA = {
-  efectivo: ['Efectivo'],
-  banco: ['Transferencia', 'Cheque'],
-  billetera: ['MercadoPago', 'Transferencia', 'Otro'],
-};
-
-export function sanitizeTesoreriaLineas(b) {
+  sanitizeTesoreriaLineas(b) {
   if (Array.isArray(b.lineas) && b.lineas.length > 0) {
     return b.lineas
       .map(l => ({
@@ -353,18 +377,33 @@ export function sanitizeTesoreriaLineas(b) {
   }];
 }
 
-export function validateCuentaMetodoLineas(repoCuenta, lineas) {
-  for (const l of lineas) {
-    if (!l.cuenta_id) continue;
-    const cta = repoCuenta.findById(l.cuenta_id);
-    if (!cta) continue;
-    const permitidos = METODOS_POR_TIPO_CUENTA[cta.tipo];
-    if (!permitidos) continue;
-    const metodo = String(l.metodo || '').trim();
-    if (!permitidos.some(m => m.toLowerCase() === metodo.toLowerCase())) {
-      throw new Error(
-        `La cuenta "${cta.nombre}" (${cta.tipo}) solo admite: ${permitidos.join(', ')}.`,
-      );
+  validateCuentaMetodoLineas(repoCuenta, lineas) {
+    for (const l of lineas) {
+      if (!l.cuenta_id) continue;
+      const cta = repoCuenta.findById(l.cuenta_id);
+      if (!cta) continue;
+      const permitidos = METODOS_POR_TIPO_CUENTA[cta.tipo];
+      if (!permitidos) continue;
+      const metodo = String(l.metodo || '').trim();
+      if (!permitidos.some(m => m.toLowerCase() === metodo.toLowerCase())) {
+        throw new Error(
+          `La cuenta "${cta.nombre}" (${cta.tipo}) solo admite: ${permitidos.join(', ')}.`,
+        );
+      }
     }
   }
 }
+
+export const defaultCuentasService = new CuentasService();
+
+export const registrarAsiento = (...args) => defaultCuentasService.registrarAsiento(...args);
+export const listAsientos = (...args) => defaultCuentasService.listAsientos(...args);
+export const recalcCuentaSaldo = (...args) => defaultCuentasService.recalcCuentaSaldo(...args);
+export const listCuentas = (...args) => defaultCuentasService.listCuentas(...args);
+export const createCuenta = (...args) => defaultCuentasService.createCuenta(...args);
+export const ajustarSaldoCuenta = (...args) => defaultCuentasService.ajustarSaldoCuenta(...args);
+export const updateCuenta = (...args) => defaultCuentasService.updateCuenta(...args);
+export const deleteCuenta = (...args) => defaultCuentasService.deleteCuenta(...args);
+export const createTransferencia = (...args) => defaultCuentasService.createTransferencia(...args);
+export const sanitizeTesoreriaLineas = (...args) => defaultCuentasService.sanitizeTesoreriaLineas(...args);
+export const validateCuentaMetodoLineas = (...args) => defaultCuentasService.validateCuentaMetodoLineas(...args);

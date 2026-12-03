@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_ORDEN, ESTADOS_ETAPA, ESTADOS_OP_STOCK } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 export const ORDEN_SM = createStateMachine({
@@ -17,7 +17,7 @@ export const ETAPA_SM = createStateMachine({
 }, { label: 'Etapa de Producción' });
 import { getEmpresaConfig, resolveNumeroDocumento } from '../config/configService.js';
 import { getActiveRecetaForPlantilla } from './recetaService.js';
-import { getInventarioResumen } from '../inventario/inventarioService.js';
+import { getInventarioResumen, reconciliarReservasStock } from '../inventario/inventarioService.js';
 import { anularOperacionStock, deleteOperacionStock } from '../inventario/operacionStockService.js';
 import { createCompra, deleteCompra } from '../comercial/compraService.js';
 import {
@@ -78,7 +78,53 @@ function diffDaysISO(startIso, endIso) {
   return Math.round((b.getTime() - a.getTime()) / 86400000);
 }
 
-export function listOrdenes() {
+export class ProduccionService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    ordenRepo: oRepo = ordenRepo,
+    ordenEtapaRepo: oeRepo = ordenEtapaRepo,
+    ordenLineaRepo: olRepo = ordenLineaRepo,
+    planCuentaRepo: pcRepo = planCuentaRepo,
+    recetaLineaRepo: rlRepo = recetaLineaRepo,
+    recetaEtapaRepo: reRepo = recetaEtapaRepo,
+    etapaConfigRepo: ecRepo = etapaConfigRepo,
+    movimientoStockRepo: msRepo = movimientoStockRepo,
+    vProductoRepo: vpRepo = vProductoRepo,
+    pedidoRepo: pRepo = pedidoRepo,
+    pedidoLineaRepo: plRepo = pedidoLineaRepo,
+    ubicacionRepo: uRepo = ubicacionRepo,
+    entregaRepo: eRepo = entregaRepo,
+    compraRepo: cRepo = compraRepo,
+    empresaConfigRepo: empRepo = empresaConfigRepo,
+    operacionStockRepo: osRepo = operacionStockRepo,
+    operacionStockLineaRepo: oslRepo = operacionStockLineaRepo,
+    compraService = null,
+    operacionStockService = null,
+  } = {}) {
+    this.ordenRepo = oRepo;
+    this.ordenEtapaRepo = oeRepo;
+    this.ordenLineaRepo = olRepo;
+    this.planCuentaRepo = pcRepo;
+    this.recetaLineaRepo = rlRepo;
+    this.recetaEtapaRepo = reRepo;
+    this.etapaConfigRepo = ecRepo;
+    this.movimientoStockRepo = msRepo;
+    this.vProductoRepo = vpRepo;
+    this.pedidoRepo = pRepo;
+    this.pedidoLineaRepo = plRepo;
+    this.ubicacionRepo = uRepo;
+    this.entregaRepo = eRepo;
+    this.compraRepo = cRepo;
+    this.empresaConfigRepo = empRepo;
+    this.operacionStockRepo = osRepo;
+    this.operacionStockLineaRepo = oslRepo;
+    this.compraService = compraService;
+    this.operacionStockService = operacionStockService;
+  }
+
+  listOrdenes() {
   const rows = ordenRepo.query('op')
     .select('op.*, pt.nombre as plantilla_nombre, r.nombre as receta_nombre, ped.pedido as pedido_numero')
     .innerJoin('producto_plantillas', 'pt', 'pt.id', 'op.plantilla_id')
@@ -107,7 +153,7 @@ export function listOrdenes() {
 
   return rows.map(op => {
     const etapas = etapasByOrden.get(op.id) || [];
-    const completadas = etapas.filter(e => e.estado === 'Completada').length;
+    const completadas = etapas.filter(e => e.estado === ESTADOS_ETAPA.COMPLETADA).length;
     return {
       ...op,
       cantidad: cantByOrden.get(op.id) || 0,
@@ -118,7 +164,7 @@ export function listOrdenes() {
   });
 }
 
-export function getOrdenDetalle(id) {
+  getOrdenDetalle(id) {
   const orden = ordenRepo.query('op')
     .select('op.*, pt.nombre as plantilla_nombre, r.nombre as receta_nombre, ped.pedido as pedido_numero')
     .innerJoin('producto_plantillas', 'pt', 'pt.id', 'op.plantilla_id')
@@ -231,7 +277,7 @@ export function getOrdenDetalle(id) {
   return { orden, lineas, etapas, insumos: insumosPorEtapa, movimientos };
 }
 
-export function createOrden(b, user = null) {
+  createOrden(b, user = null) {
   const plantillaId = Number(b.plantilla_id);
   if (!plantillaId) throw new Error('Debe seleccionar un producto fabricable');
 
@@ -333,12 +379,13 @@ export function createOrden(b, user = null) {
       const det = getOrdenDetalle(ordenId);
       planificarDocumentosOrden({ ordenId, codigo, fechaInicio, insumos: det?.insumos, user });
     }
+    reconciliarReservasStock();
 
     return ordenId;
   });
 }
 
-function imputarCompraTallerEtapa({ orden, etapa, tallerId, planCuentaId, costoReal, fecha, user = null }) {
+  _imputarCompraTallerEtapa({ orden, etapa, tallerId, planCuentaId, costoReal, fecha, user = null }) {
   const cfgCtaManoObra = getEmpresaConfig()?.cta_mano_obra_id || null;
   const defaultManoObra = cfgCtaManoObra
     || planCuentaRepo.query().select('id').where('codigo', '5.1.02').where('activo', 1).get()?.id
@@ -362,23 +409,23 @@ function imputarCompraTallerEtapa({ orden, etapa, tallerId, planCuentaId, costoR
   }, user);
 }
 
-export function updateOrdenEtapa(etapaRowId, b, user = null) {
-  const etapa = ordenEtapaRepo.findById(etapaRowId);
-  if (!etapa) return false;
-  const orden = ordenRepo.findById(etapa.orden_id);
+  updateOrdenEtapa(etapaRowId, b, user = null) {
+    const etapa = this.ordenEtapaRepo.findById(etapaRowId);
+    if (!etapa) return false;
+    const orden = this.ordenRepo.findById(etapa.orden_id);
   if (!orden) return false;
 
   const newEstado = b.estado ?? etapa.estado;
   const today = new Date().toISOString().slice(0, 10);
 
-  if (etapa.estado === 'Completada' && newEstado !== 'Completada' && Number(etapa.stock_consumido) === 1) {
+  if (etapa.estado === ESTADOS_ETAPA.COMPLETADA && newEstado !== ESTADOS_ETAPA.COMPLETADA && Number(etapa.stock_consumido) === 1) {
     throw new Error(`La etapa "${etapa.nombre}" ya consumió stock; no se puede reabrir sin revertir sus movimientos.`);
   }
   ETAPA_SM.assertTransition(etapa.estado, newEstado, { allowSame: true });
 
-  if ((newEstado === 'En Proceso' || newEstado === 'Completada') && etapa.depende_de_orden_etapa_id) {
+  if ((newEstado === ESTADOS_ETAPA.EN_PROCESO || newEstado === ESTADOS_ETAPA.COMPLETADA) && etapa.depende_de_orden_etapa_id) {
     const pred = ordenEtapaRepo.query().select('id, nombre, estado').where('id', etapa.depende_de_orden_etapa_id).get();
-    if (pred && pred.estado !== 'Completada') {
+    if (pred && pred.estado !== ESTADOS_ETAPA.COMPLETADA) {
       throw new Error(`La etapa "${etapa.nombre}" está bloqueada hasta completar "${pred.nombre}"`);
     }
   }
@@ -415,7 +462,7 @@ export function updateOrdenEtapa(etapaRowId, b, user = null) {
     let nextCompraId = etapa.compra_id || null;
 
     if (newEstado === 'Completada' && nextTallerId && nextCostoReal > 0 && !nextCompraId) {
-      nextCompraId = imputarCompraTallerEtapa({
+      nextCompraId = this._imputarCompraTallerEtapa({
         orden,
         etapa,
         tallerId: nextTallerId,
@@ -443,17 +490,18 @@ export function updateOrdenEtapa(etapaRowId, b, user = null) {
     });
 
     const allEtapas = ordenEtapaRepo.query().select('estado, cantidad_merma').where('orden_id', orden.id).all();
-    if (allEtapas.length > 0 && allEtapas.every(e => e.estado === 'Completada')) {
-      ordenRepo.update(orden.id, { estado: 'Completada' }, user);
+    if (allEtapas.length > 0 && allEtapas.every(e => e.estado === ESTADOS_ETAPA.COMPLETADA)) {
+      ordenRepo.update(orden.id, { estado: ESTADOS_ORDEN.COMPLETADA }, user);
       ingresarRemanenteAlCompletarOrden({ orden, etapas: allEtapas, fecha: today, user });
-    } else if (allEtapas.some(e => e.estado === 'En Proceso' || e.estado === 'Completada')) {
-      if (orden.estado === 'Planificada') ordenRepo.update(orden.id, { estado: 'En Proceso' }, user);
+    } else if (allEtapas.some(e => e.estado === ESTADOS_ETAPA.EN_PROCESO || e.estado === ESTADOS_ETAPA.COMPLETADA)) {
+      if (orden.estado === ESTADOS_ORDEN.PLANIFICADA) ordenRepo.update(orden.id, { estado: ESTADOS_ORDEN.EN_PROCESO }, user);
     }
+    reconciliarReservasStock();
     return true;
   });
 }
 
-export function registrarIngresoParcialOrden(ordenId, b = {}, user = null) {
+  registrarIngresoParcialOrden(ordenId, b = {}, user = null) {
   const det = getOrdenDetalle(Number(ordenId));
   if (!det) throw new Error('Orden de producción no encontrada');
   const { orden, lineas } = det;
@@ -468,82 +516,85 @@ export function registrarIngresoParcialOrden(ordenId, b = {}, user = null) {
 
   return ordenRepo.transaction(() => {
     const res = ingresarParcialOrden({ orden, lineas, reqMap, fecha, destUbi, lote, nota: b.nota, user });
-    if (orden.estado === 'Planificada') {
-      ordenRepo.update(orden.id, { estado: 'En Proceso' }, user);
+    if (orden.estado === ESTADOS_ORDEN.PLANIFICADA) {
+      ordenRepo.update(orden.id, { estado: ESTADOS_ORDEN.EN_PROCESO }, user);
     }
     return { ok: true, ...res };
   });
 }
 
-export function deleteOrden(id, user = null) {
-  const existing = ordenRepo.findById(id);
-  if (!existing) return false;
-  if (!['Borrador', 'Planificada', 'Cancelada'].includes(existing.estado)) {
-    throw new Error('No se puede eliminar una orden en proceso o completada; cancelala primero.');
-  }
-  const opsConfirmadas = operacionStockRepo.query()
-    .where('referencia_tipo', 'orden')
-    .where('referencia_id', Number(id))
-    .where('estado', 'Confirmado')
-    .count();
-  if (opsConfirmadas > 0) {
-    throw new Error('No se puede eliminar una orden con operaciones de stock confirmadas; cancelala para revertirlas.');
-  }
-  const comprasConfirmadas = compraRepo.query()
-    .where('orden_id', Number(id))
-    .where('estado', 'Confirmado')
-    .count();
-  if (comprasConfirmadas > 0) {
-    throw new Error('No se puede eliminar una orden con compras confirmadas asociadas.');
-  }
-  return ordenRepo.transaction(() => {
-    const opsBorrador = operacionStockRepo.query()
+  deleteOrden(id, user = null) {
+    const existing = this.ordenRepo.findById(id);
+    if (!existing) return false;
+    if (!['Borrador', 'Planificada', 'Cancelada'].includes(existing.estado)) {
+      throw new Error('No se puede eliminar una orden en proceso o completada; cancelala primero.');
+    }
+    const opsConfirmadas = this.operacionStockRepo.query()
       .where('referencia_tipo', 'orden')
       .where('referencia_id', Number(id))
-      .where('estado', 'Borrador')
-      .all();
-    for (const op of opsBorrador) deleteOperacionStock(op.id);
-
-    const comprasBorrador = compraRepo.query()
+      .where('estado', 'Confirmado')
+      .count();
+    if (opsConfirmadas > 0) {
+      throw new Error('No se puede eliminar una orden con operaciones de stock confirmadas; cancelala para revertirlas.');
+    }
+    const comprasConfirmadas = this.compraRepo.query()
       .where('orden_id', Number(id))
-      .where('estado', 'Borrador')
-      .all();
-    for (const cmp of comprasBorrador) deleteCompra(cmp.id, user);
+      .where('estado', 'Confirmado')
+      .count();
+    if (comprasConfirmadas > 0) {
+      throw new Error('No se puede eliminar una orden con compras confirmadas asociadas.');
+    }
+    return this.ordenRepo.transaction(() => {
+      const opsBorrador = this.operacionStockRepo.query()
+        .where('referencia_tipo', 'orden')
+        .where('referencia_id', Number(id))
+        .where('estado', 'Borrador')
+        .all();
+      for (const op of opsBorrador) deleteOperacionStock(op.id);
 
-    return ordenRepo.delete(id);
-  });
-}
+      const comprasBorrador = this.compraRepo.query()
+        .where('orden_id', Number(id))
+        .where('estado', 'Borrador')
+        .all();
+      for (const cmp of comprasBorrador) deleteCompra(cmp.id, user);
 
-export function cancelarOrden(id, user = null) {
-  const existing = ordenRepo.findById(id);
-  if (!existing) return false;
-  ORDEN_SM.assertTransition(existing.estado, 'Cancelada');
-  const comprasConf = compraRepo.query()
-    .where('orden_id', Number(id))
-    .where('estado', 'Confirmado')
-    .count();
-  if (comprasConf > 0) {
-    throw new Error('La orden tiene compras confirmadas de talleres asociadas; anulalas antes de cancelar la orden');
+      const deleted = this.ordenRepo.delete(id);
+      reconciliarReservasStock();
+      return deleted;
+    });
   }
-  return ordenRepo.transaction(() => {
+
+  cancelarOrden(id, user = null) {
+    const existing = this.ordenRepo.findById(id);
+    if (!existing) return false;
+    ORDEN_SM.assertTransition(existing.estado, 'Cancelada');
+    const comprasConf = this.compraRepo.query()
+      .where('orden_id', Number(id))
+      .where('estado', 'Confirmado')
+      .count();
+    if (comprasConf > 0) {
+      throw new Error('La orden tiene compras confirmadas de talleres asociadas; anulalas antes de cancelar la orden');
+    }
+    return this.ordenRepo.transaction(() => {
     const ops = operacionStockRepo.query()
       .where('referencia_tipo', 'orden')
       .where('referencia_id', Number(id))
       .all();
     for (const op of ops) {
-      if (op.estado === 'Confirmado') anularOperacionStock(op.id, user);
-      else if (op.estado === 'Borrador') deleteOperacionStock(op.id);
+      if (op.estado === ESTADOS_OP_STOCK.CONFIRMADO) anularOperacionStock(op.id, user);
+      else if (op.estado === ESTADOS_OP_STOCK.BORRADOR) deleteOperacionStock(op.id);
     }
-    ordenRepo.update(id, { estado: 'Cancelada' }, user);
+    ordenRepo.update(id, { estado: ESTADOS_ORDEN.CANCELADA }, user);
+    reconciliarReservasStock();
     return true;
   });
 }
 
-export function archivarOrden(id, archivado = true, user = null) {
-  return ordenRepo.setArchivado(id, archivado, user);
-}
+  archivarOrden(id, archivado = true, user = null) {
+    return this.ordenRepo.setArchivado(id, archivado, user);
+  }
 
-export function computeCronogramaCompras() {
+  computeCronogramaCompras() {
   const entregasAll = entregaRepo.query().select('pedido_id, lote, fecha').whereNotNull('fecha').all();
   const pedidosAll = pedidoRepo.query().select('id, pedido, plantilla_id, fecha').whereNotNull('fecha').all();
   const pedById = new Map(pedidosAll.map(p => [p.id, p]));
@@ -723,7 +774,7 @@ export function computeCronogramaCompras() {
   };
 }
 
-export function getPendientesOperativos() {
+  getPendientesOperativos() {
   const entregas = operacionStockRepo.query('os')
     .select("os.id, os.numero, os.fecha, os.estado, os.contacto_id, os.referencia_tipo, os.referencia_id, os.motivo, COALESCE(c.nombre, 'Sin cliente') as contacto_nombre")
     .leftJoin('contactos', 'c', 'c.id', 'os.contacto_id')
@@ -779,10 +830,24 @@ export function getPendientesOperativos() {
     return { ...o, lineas, total };
   });
 
-  return {
-    entregas_pendientes,
-    ordenes_pendientes,
-    total_entregas_unidades: Number(entregas_pendientes.reduce((s, e) => s + e.total, 0).toFixed(4)),
-    total_ordenes_unidades: Number(ordenes_pendientes.reduce((s, o) => s + o.total, 0).toFixed(4)),
-  };
+    return {
+      entregas_pendientes,
+      ordenes_pendientes,
+      total_entregas_unidades: Number(entregas_pendientes.reduce((s, e) => s + e.total, 0).toFixed(4)),
+      total_ordenes_unidades: Number(ordenes_pendientes.reduce((s, o) => s + o.total, 0).toFixed(4)),
+    };
+  }
 }
+
+export const defaultProduccionService = new ProduccionService();
+
+export const listOrdenes = (...args) => defaultProduccionService.listOrdenes(...args);
+export const getOrdenDetalle = (...args) => defaultProduccionService.getOrdenDetalle(...args);
+export const createOrden = (...args) => defaultProduccionService.createOrden(...args);
+export const updateOrdenEtapa = (...args) => defaultProduccionService.updateOrdenEtapa(...args);
+export const registrarIngresoParcialOrden = (...args) => defaultProduccionService.registrarIngresoParcialOrden(...args);
+export const deleteOrden = (...args) => defaultProduccionService.deleteOrden(...args);
+export const cancelarOrden = (...args) => defaultProduccionService.cancelarOrden(...args);
+export const archivarOrden = (...args) => defaultProduccionService.archivarOrden(...args);
+export const computeCronogramaCompras = (...args) => defaultProduccionService.computeCronogramaCompras(...args);
+export const getPendientesOperativos = (...args) => defaultProduccionService.getPendientesOperativos(...args);

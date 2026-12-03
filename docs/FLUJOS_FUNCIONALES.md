@@ -1,0 +1,236 @@
+# Flujos Funcionales y Máquinas de Estado — Vanguard Production
+
+> Referencia funcional de los circuitos operativos end-to-end, transiciones declarativas (`src/core/stateMachine.js`) y eventos de dominio (`src/services/domainEvents.js`).
+
+---
+
+## 1. Ciclo de Producción (MES)
+
+```mermaid
+flowchart LR
+    REC["Receta<br/>Insumos + Etapas + Ficha Tecnica"] --> PED["Pedido<br/>Demanda + pedido_insumos"]
+    PED -->|"Lanzar OP"| OP["Orden de Produccion<br/>planificarDocumentosOrden"]
+    OP -->|"Stock disponible"| RT["remito_taller (Borrador)<br/>DEP-CENTRAL -> TALLER-EXT"]
+    OP -->|"Faltante"| OC["Orden de Compra (Borrador)<br/>Agrupada por proveedor"]
+    OP --> ET["Etapa de Produccion<br/>Completada (stock_consumido=1)"]
+    ET -->|"Consumo"| CONS["Entrega confirmada<br/>TALLER-EXT / DEP-CENTRAL -> VIRT-PROD"]
+    ET -->|"Merma > 0"| MERM["Ajuste confirmado<br/>VIRT-PROD -> VIRT-AJUSTE"]
+    ET -->|"Taller + costo real"| CINT["Compra interna INT (Confirmado)<br/>+ Asiento automatico"]
+    ET -->|"Todas completadas"| CIERRE["Ingreso a PROD-TERM<br/>ol.cantidad - mermasAcumuladas"]
+```
+
+### Máquinas de Estado (`ORDEN_SM` y `ETAPA_SM`)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Orden de Produccion (ORDEN_SM)" as OP {
+        [*] --> Borrador
+        Borrador --> Planificada
+        Borrador --> En_Proceso : En Proceso
+        Borrador --> Completada
+        Borrador --> Cancelada
+        Planificada --> En_Proceso : En Proceso
+        Planificada --> Completada
+        Planificada --> Cancelada
+        En_Proceso --> Completada
+        En_Proceso --> Cancelada
+        Completada --> [*]
+        Cancelada --> [*]
+    }
+```
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Etapa de Produccion (ETAPA_SM)" as ET {
+        [*] --> Pendiente
+        Pendiente --> En_Proceso : En Proceso
+        Pendiente --> Completada
+        En_Proceso --> Completada
+        En_Proceso --> Pendiente
+        Completada --> [*] : Inmutable si stock_consumido = 1
+    }
+```
+
+---
+
+## 2. Ciclo de Inventario y Trazabilidad Física
+
+Principio rector: **el stock no se edita; se mueve**. Toda variación pasa por `operaciones_stock` y deja registro inmutable en `movimientos_stock`, actualizando `stock_quants` por ubicación y lote.
+
+### Ubicaciones, Lotes y Reservas
+- **Físicas (`interna` / `dedicada`):** `DEP-CENTRAL`, `TALLER-EXT`, `PROD-TERM` (suman en `v_producto_stock.stock_fisico`).
+- **Virtuales (`virtual`):** `VIRT-PROV` (origen compras), `VIRT-CLI` (destino ventas), `VIRT-PROD` (consumo en producción), `VIRT-AJUSTE` (ajustes y mermas).
+- **Unicidad de quants y lotes:** `stock_quants` garantiza unicidad por `(producto_id, ubicacion_id, COALESCE(lote_id, 0), lote)` (`idx_quants_prod_ubic_lote_uniq`). Los lotes registran `fecha_vencimiento` y, cuando `requiere_lote = 1`, `confirmarOperacionStock` exige lote válido y verifica saldo suficiente (`cantidad >= reqQty`) por lote y ubicación de origen antes de confirmar salidas (`entrega`, `remito_taller`, `traslado`).
+- **Reservas reales (`cantidad_reservada`):** las salidas en `Borrador` y consumos pendientes de OP actualizan `stock_quants.cantidad_reservada` (`reconciliarReservasStock`), exponiendo **Físico**, **Reservado**, **Disponible** (`Físico - Reservado`) y **Próximo** en `/inventario` y `/inventario/flujo-stock`.
+
+### Tipos y Máquina de Estados (`OP_STOCK_SM`)
+
+Tipos de operación (`operaciones_stock.tipo`): `recepcion`, `entrega`, `remito_taller`, `traslado`, `ajuste` (las rutas legacy `/entregas`, `/remitos` y `/traslados` redirigen a `/operaciones-stock?tipo=...`). Si la confirmación es parcial, genera automáticamente un **backorder** en `Borrador` por el remanente.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Borrador : No mueve stock_quants
+    Borrador --> Confirmado : registrarMovimientoStock + CMV (si entrega de venta)
+    Confirmado --> Anulado : Contra-movimiento inmutable + Reversion CMV
+    Anulado --> [*]
+```
+
+---
+
+## 3. Ciclo Comercial y Fiscal (Compras, Órdenes de Compra y Ventas)
+
+### Compras (`COMPRA_SM`) y Órdenes de Compra (`OC_SM`)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Orden de Compra (OC_SM)" as OC {
+        [*] --> Borrador
+        Borrador --> Enviada
+        Borrador --> Facturada : convertirOrdenCompraACompra
+        Borrador --> Cancelada
+        Enviada --> Recibida_Parcial : Recibida Parcial
+        Enviada --> Facturada
+        Enviada --> Cancelada
+        Recibida_Parcial --> Facturada
+        Recibida_Parcial --> Cancelada
+        Facturada --> [*]
+        Cancelada --> [*]
+    }
+```
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Compra (COMPRA_SM)" as CMP {
+        [*] --> Borrador
+        Borrador --> Confirmado : recepcion (Borrador/Confirmado) + Asiento + Historial Costo
+        Confirmado --> Anulada : anularCompra (reversion asiento y stock)
+        Anulada --> [*]
+    }
+```
+
+### Ventas (`VENTA_SM`) e Integración ARCA / AFIP
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Presupuesto
+    Presupuesto --> Borrador
+    Presupuesto --> Confirmada : entrega Borrador + Abastecimiento Retail + Asiento
+    Presupuesto --> Entregada : entrega Confirmada + Asiento + CMV
+    Presupuesto --> Anulada
+    Borrador --> Presupuesto
+    Borrador --> Confirmada
+    Borrador --> Entregada
+    Borrador --> Anulada
+    Confirmada --> Entregada : confirmarOperacionesPendientesVenta + CMV
+    Confirmada --> Anulada : revertirAsiento + anular ops confirmadas
+    Entregada --> Anulada
+    Anulada --> [*]
+```
+
+- **Prohibición de borrado físico:** una venta `Confirmada`/`Entregada`/`Anulada` o compra `Confirmado`/`Anulada` no puede eliminarse (`DELETE`); debe anularse o emitirse una **Nota de Crédito** vinculada (`generarNotaCreditoDesdeVenta` / `generarNotaCreditoDesdeCompra`).
+- **ARCA / AFIP:** `fiscalRules.js` valida la letra Emisor × Receptor; `afipService.js` gestiona certificados, tokens WSAA en caché, solicitud de CAE (`WSFEv1`), Padrón A5 y constatación (`WSCDC`), archivando XML en `afip_xml_logs`.
+
+---
+
+## 4. Ciclo Financiero y Contable
+
+### Cobros (`COBRO_SM`), Pagos (`PAGO_SM`), Nómina (`NOMINA_SM`) y Activos Fijos (`ACTIVO_SM`)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Cobros / Pagos (COBRO_SM / PAGO_SM)" as CP {
+        [*] --> Borrador
+        Borrador --> Confirmado : Asiento + Imputacion N-a-N + recalcCuentaSaldo
+        Confirmado --> Anulado : Contra-asiento + elimina imputaciones + recalcCuentaSaldo
+        Anulado --> [*]
+    }
+```
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Liquidacion de Sueldos (NOMINA_SM)" as NOM {
+        [*] --> Borrador
+        Borrador --> Confirmada : nomina.confirmada -> Asiento por sector
+        Confirmada --> Anulada : nomina.anulada -> Contra-asiento
+        Anulada --> [*]
+    }
+```
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Activos Fijos (ACTIVO_SM)" as AF {
+        [*] --> Activo
+        Activo --> Amortizado : Vida util completada
+        Activo --> Dado_de_Baja : Dado de Baja (asiento valor residual)
+        Amortizado --> Dado_de_Baja : Dado de Baja
+        Dado_de_Baja --> [*]
+    }
+```
+
+### Cartera de Cheques (`ChequeService`)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Cheques de Terceros" as TERC {
+        [*] --> En_Cartera : Cobro con cheque tercero
+        En_Cartera --> Depositado : Deposito en banco
+        En_Cartera --> Endosado : Pago por endoso a proveedor
+        Depositado --> Acreditado : Acreditacion bancaria
+        Depositado --> Rechazado : Rechazo bancario
+        Endosado --> Rechazado : Rechazo en proveedor
+    }
+    state "Cheques Propios Diferidos" as PROP {
+        [*] --> Emitido : Pago con cheque propio (sin tocar banco)
+        Emitido --> Debitado : Debito en cuenta bancaria
+        Emitido --> Rechazado : Anulacion / Rechazo
+    }
+```
+
+- **Contabilidad:** `AsientoService` exige partida doble (`SUM(debe) === SUM(haber)`), respeta cierres de ejercicio (`cierres_ejercicio`) y soporta diferencia de cambio en `imputaciones` N-a-N y conciliación bancaria (`extracto_movimientos`).
+
+---
+
+## 5. Matriz de Impacto Documental y Catálogo de Eventos (`domainBus`)
+
+### Matriz de Impacto
+
+| Documento / Transición | Operación de Stock | Asiento Contable | Reversión / Borrado |
+|---|---|---|---|
+| **Orden de Producción (`createOrden`)** | `remito_taller` en Borrador (stock disp.) + OC Borrador (faltante) | Ninguno | `cancelarOrden` anula ops; `DELETE` solo si no tiene ops/compras confirmadas |
+| **Etapa de OP (`→ Completada`)** | `entrega` confirmada (`DEP/TALLER → VIRT-PROD`) + `ajuste` merma | Compra `INT` (`Confirmado`) si tiene taller + costo real | Reapertura bloqueada si `stock_consumido = 1` |
+| **OP (Cierre)** | `recepcion` confirmada (`PROD-TERM`) neta de mermas | Ninguno | Anulable vía operación de stock |
+| **Compra (`Confirmado`)** | `recepcion` (`entrega` en NC) en Borrador o Confirmado | Asiento automático (`compra.confirmada:asiento`) | `anularCompra` revierte asiento y stock; `DELETE` prohibido en `Confirmado` |
+| **Venta (`Confirmada` / `Entregada`)** | `entrega` (`recepcion` en NC) en Borrador (`Confirmada`) o Confirmado (`Entregada`) | Asiento automático + CMV al confirmar entrega | `Anulada` revierte asientos/stock; `DELETE` prohibido |
+| **Operación de Stock (`Confirmado`)** | Actualiza `stock_quants` y escribe `movimientos_stock` | Asiento CMV si es `entrega` de `venta` | `anularOperacionStock` genera contra-movimiento + revierte CMV |
+| **Cobro / Pago (`Confirmado`)** | Ninguna | Asiento automático + imputaciones + saldo cuenta | `anularCobro`/`anularPago` genera contra-asiento |
+| **Cheques (transiciones)** | Ninguna | Asiento automático por transición + saldo cuenta | Rechazo / anulación |
+| **Nómina (`Confirmada`)** | Ninguna | Asiento de devengamiento por sector | `anularLiquidacion` genera contra-asiento |
+
+### Catálogo de Eventos (`src/services/domainEvents.js`)
+
+| Evento | Emisor | Listener ID (Prioridad) | Efecto síncrono dentro del `SAVEPOINT` |
+|---|---|---|---|
+| `venta.confirmada` | `VentaService` | `venta.confirmada:stock_y_abastecimiento` (20) | Crea `entrega` (o `recepcion` en NC) y dispara OC retail si falta stock |
+| `venta.confirmada` | `VentaService` | `venta.confirmada:asiento` (10) | Genera y guarda asiento contable de venta |
+| `venta.entregada` | `VentaService` | `venta.entregada:stock` (20) | Crea operación confirmada o confirma entregas pendientes |
+| `venta.entregada` | `VentaService` | `venta.entregada:asiento` (10) | Genera asiento de venta si no existía |
+| `venta.anulada` | `VentaService` | `venta.anulada:reversion` (10) | Revierte asiento, anula operaciones confirmadas y elimina borradores |
+| `compra.confirmada` | `CompraService` | `compra.confirmada:historial_costo` (30) | Actualiza último costo y `producto_historial_precios` |
+| `compra.confirmada` | `CompraService` | `compra.confirmada:stock` (20) | Crea `recepcion` (o `entrega` en NC) |
+| `compra.confirmada` | `CompraService` | `compra.confirmada:asiento` (10) | Genera asiento contable de compra |
+| `compra.anulada` | `CompraService` | `compra.anulada:reversion` (10) | Revierte asiento y operaciones de stock de compra |
+| `entrega_venta.confirmada` | `OperacionStockService` / `ventaEfectosHelper` | `entrega_venta.confirmada:cmv` (10) | Calcula costo y genera asiento automático de CMV |
+| `entrega_venta.anulada` | `OperacionStockService` | `entrega_venta.anulada:reversion_cmv` (10) | Revierte asiento de CMV si existía |
+| `nomina.confirmada` | `NominaService` | `nomina.confirmada:asiento` (10) | Genera asiento contable de liquidación de sueldos |
+| `nomina.anulada` | `NominaService` | `nomina.anulada:reversion` (10) | Revierte asiento de nómina |
+| `operacion_stock.confirmada` | `OperacionStockService` | `operacion_stock.confirmada:woo_stock_sync` (90) | Post-commit (`setImmediate` + `runWithDatabase`): sincroniza stock saliente a WooCommerce y Mercado Libre |

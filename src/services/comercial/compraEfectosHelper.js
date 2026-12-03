@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_OP_STOCK } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { anularOperacionStock, createOperacionStock, deleteOperacionStock, operacionStockRepo } from '../inventario/operacionStockService.js';
 import { defaultAsientoService } from '../finanzas/asientoService.js';
@@ -60,8 +61,8 @@ export function anularEfectosCompra({ id, asientoId = null, user = null }) {
     .where('referencia_id', Number(id))
     .all();
   for (const op of ops) {
-    if (op.estado === 'Confirmado') anularOperacionStock(op.id, user);
-    else if (op.estado === 'Borrador') deleteOperacionStock(op.id);
+    if (op.estado === ESTADOS_OP_STOCK.CONFIRMADO) anularOperacionStock(op.id, user);
+    else if (op.estado === ESTADOS_OP_STOCK.BORRADOR) deleteOperacionStock(op.id);
   }
   if (asientoId) {
     try { defaultAsientoService.revertirAsiento(asientoId, { motivo: 'Anulación de compra' }); }

@@ -1,8 +1,6 @@
 import { api, toast, refreshKPIs } from '../../lib/api.js';
 import { esc, fmtMoney, fmtNum, badgeForEstado, badgeForTipo, downloadCSV } from '../../lib/format.js';
-import { renderMetaPanel } from '../../lib/metaPanel.js';
-import { mountDetailView } from '../../lib/engine/detailEngine.js';
-import { renderSpreadsheetTable, showConfirmModal } from '../../lib/engine/index.js';
+import { mountViewSchema, renderSpreadsheetTable, showConfirmModal, renderDataTable } from '../../lib/engine/index.js';
 import { navigate } from '../../router.js';
 
 export async function renderPedidoDetalleView({ id }) {
@@ -41,34 +39,7 @@ export async function renderPedidoDetalleView({ id }) {
         <h2>Entregas del Pedido</h2>
         <a href="/entregas/nueva?lote=${pedido.pedido}" data-link class="btn btn-sm">+ Nueva Entrega</a>
       </div>
-      ${entregas.length === 0 ? `
-        <div class="empty-state">Aún no se registraron entregas para este pedido.</div>
-      ` : `
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Entrega #</th>
-                <th>Fecha</th>
-                <th class="num">Total</th>
-                <th>Observaciones</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${entregas.map(e => `
-                <tr>
-                  <td>#${e.nro_entrega}</td>
-                  <td>${esc(e.fecha || '-')}</td>
-                  <td class="num"><strong>${e.total}</strong></td>
-                  <td class="muted">${esc(e.observaciones || '-')}</td>
-                  <td><a href="/entregas/${e.id}/editar" data-link class="btn btn-sm">Editar</a></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `}
+      <div id="pedido-entregas-table"></div>
     </div>
   `;
 
@@ -90,12 +61,14 @@ export async function renderPedidoDetalleView({ id }) {
     </div>
   ` : '';
 
-  mountDetailView(root, {
+  mountViewSchema(root, {
+    entity: 'pedidos',
     breadcrumb: { label: 'Volver a Pedidos', href: '/pedidos' },
     title: `Pedido #${pedido.pedido} — ${pedido.plantilla_nombre}`,
     subtitle: `${clienteHtml}Fecha pedido: ${esc(pedido.fecha || '-')} · Entrega estimada: ${esc(pedido.fecha_est || '-')}`,
     badge: { text: pedido.estado || 'Borrador', className: estadoBadgeClass },
-    actions: [
+    statusbar: {
+      actions: [
       { label: '+ Nuevo Pedido', href: '/pedidos/nuevo' },
       ...(isBorrador ? [{
         label: 'Confirmar Pedido',
@@ -162,31 +135,70 @@ export async function renderPedidoDetalleView({ id }) {
       { key: 'Entregado', label: 'Entregado' },
     ],
     currentStep: pedido.estado,
+    },
     smartButtons: [
       ...(ordenes.length > 0 ? [{ label: 'Órdenes', count: ordenes.length, href: ordenes.length === 1 ? `/ordenes/${ordenes[0].id}` : '/ordenes' }] : []),
       { label: 'Entregas', count: entregas.length, href: '/entregas' },
       { label: 'Insumos', count: snapshot.length },
     ],
-    kpis: [
-      { label: 'Total Pedido', value: `${pedido.cantidad} u.` },
-      { label: 'Pendiente de Entrega', value: `${pendTotal} u.`, tone: pendTotal > 0 ? 'warn' : 'ok' },
-      { label: 'Entregas Registradas', value: String(entregas.length) },
-      { label: 'Costo Total Snapshot', value: fmtMoney(totalCosto) },
-    ],
-    tabs: [
-      { id: 'detalle', label: 'Detalle vs Pendiente', badge: (lineas || []).length, html: detalleHtml },
-      { id: 'insumos', label: 'Insumos a Comprar', badge: snapshot.length, html: snapshotHtml },
-      { id: 'entregas', label: 'Entregas', badge: entregas.length, html: entregasHtml },
-    ],
+    kpis: [],
+    record: pedido,
+    sheet: {
+      footerHtml: `
+        <div class="ve-doc-sheet mb-md">
+          <div class="ve-doc-sheet-title">Pedido #${esc(pedido.pedido)} — ${esc(pedido.plantilla_nombre)}</div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Producto</span>
+              <div class="ve-doc-field-ctrl">${pedido.plantilla_id ? `<a href="/plantillas/${pedido.plantilla_id}" data-link class="link-primary"><strong>${esc(pedido.plantilla_nombre)}</strong></a>` : esc(pedido.plantilla_nombre || '-')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Cliente</span>
+              <div class="ve-doc-field-ctrl">${pedido.contacto_nombre ? (pedido.contacto_id ? `<a href="/contactos/${pedido.contacto_id}" data-link class="link-primary"><strong>${esc(pedido.contacto_nombre)}</strong></a>` : `<strong>${esc(pedido.contacto_nombre)}</strong>`) : '<span class="muted">Sin cliente</span>'}</div>
+            </div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Fecha Pedido</span>
+              <div class="ve-doc-field-ctrl">${esc(pedido.fecha || '-')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Entrega Estimada</span>
+              <div class="ve-doc-field-ctrl">${esc(pedido.fecha_est || '-')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Total / Pendiente</span>
+              <div class="ve-doc-field-ctrl"><strong>${pedido.cantidad} u.</strong> <span class="${pendTotal > 0 ? 'text-warn' : 'text-success'}">(Pendiente: ${pendTotal} u.)</span></div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Entregas Registradas</span>
+              <div class="ve-doc-field-ctrl">${entregas.length}</div>
+            </div>
+            ${pedido.observaciones ? `
+            <div class="ve-doc-field ve-doc-field-full">
+              <span class="ve-doc-field-label">Observaciones</span>
+              <div class="ve-doc-field-ctrl">${esc(pedido.observaciones)}</div>
+            </div>` : ''}
+          </div>
+          <div class="ve-doc-totals-wrap">
+            <div class="ve-doc-totals">
+              <div class="ve-doc-totals-row ve-doc-totals-total"><span>Costo Total Snapshot:</span><strong>${fmtMoney(totalCosto)}</strong></div>
+            </div>
+          </div>
+        </div>
+        ${vinculadosHtml}
+      `,
+      tabs: [
+        { id: 'detalle', label: 'Detalle vs Pendiente', badge: (lineas || []).length, html: detalleHtml },
+        { id: 'insumos', label: 'Insumos a Comprar', badge: snapshot.length, html: snapshotHtml },
+        { id: 'entregas', label: 'Entregas', badge: entregas.length, html: entregasHtml },
+      ],
+    },
     defaultTab: 'detalle',
-    sidebarHtml: `${vinculadosHtml}<div id="pedido-meta-panel"></div>`,
-    onMountSidebar: (sidebarEl) => {
-      renderMetaPanel(sidebarEl.querySelector('#pedido-meta-panel'), {
-        entidadTipo: 'pedido',
-        entidadId: id,
-        titulo: `Pedido #${pedido.pedido}`,
-        record: pedido,
-      });
+    meta: {
+      entidadTipo: 'pedido',
+      entidadId: id,
+      titulo: `Pedido #${pedido.pedido}`,
+      record: pedido,
     },
     onAfterMount: (container) => {
       const detalleRows = (lineas || []).map(l => {
@@ -282,6 +294,20 @@ export async function renderPedidoDetalleView({ id }) {
             throw err;
           }
         },
+      });
+
+      renderDataTable(container.querySelector('#pedido-entregas-table'), {
+        rows: entregas,
+        selectable: false,
+        paginate: false,
+        emptyText: 'Aún no se registraron entregas para este pedido.',
+        columns: [
+          { label: 'Entrega #', render: e => `#${esc(e.nro_entrega)}` },
+          { label: 'Fecha', render: e => esc(e.fecha || '-') },
+          { label: 'Total', align: 'right', render: e => `<strong>${esc(e.total)}</strong>` },
+          { label: 'Observaciones', render: e => `<span class="muted">${esc(e.observaciones || '-')}</span>` },
+          { label: 'Acciones', render: e => `<a href="/entregas/${e.id}/editar" data-link class="btn btn-sm">Editar</a>` },
+        ],
       });
 
       container.querySelector('#btn-export-snapshot')?.addEventListener('click', () => {

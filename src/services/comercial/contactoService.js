@@ -1,5 +1,6 @@
 import { db } from '../../db.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_VENTA, ESTADOS_COMPRA, ESTADOS_PAGO, ESTADOS_COBRO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 class ContactoRepository extends BaseRepository {
@@ -107,7 +108,7 @@ export class ContactoService {
     const ventasMap = sumByContacto(
       this.ventaRepo.findAll(),
       'total',
-      v => v.estado === 'Confirmada' || v.estado === 'Entregada',
+      v => v.estado === ESTADOS_VENTA.CONFIRMADA || v.estado === ESTADOS_VENTA.ENTREGADA,
       docSign
     );
     const cobrosMap = sumByContacto(this.cobroRepo.findWhere({ estado: 'Confirmado' }), 'monto');
@@ -138,10 +139,10 @@ export class ContactoService {
     const ventas = this.ventaRepo.findWhere({ contacto_id: c.id }, { orderBy: 'fecha DESC, id DESC' });
     const cobros = this.cobroRepo.findWhere({ contacto_id: c.id }, { orderBy: 'fecha DESC, id DESC' });
     const docSign = (x) => (x.clase_documento === 'nota_credito' ? -1 : 1);
-    const totalCompras = compras.filter(x => x.estado === 'Confirmado').reduce((s, x) => s + Number(x.total || 0) * docSign(x), 0);
-    const totalPagos = pagos.filter(x => x.estado === 'Confirmado').reduce((s, x) => s + Number(x.monto || 0), 0);
-    const totalVentas = ventas.filter(x => ['Confirmada', 'Entregada'].includes(x.estado)).reduce((s, x) => s + Number(x.total || 0) * docSign(x), 0);
-    const totalCobros = cobros.filter(x => x.estado === 'Confirmado').reduce((s, x) => s + Number(x.monto || 0), 0);
+    const totalCompras = compras.filter(x => x.estado === ESTADOS_COMPRA.CONFIRMADO).reduce((s, x) => s + Number(x.total || 0) * docSign(x), 0);
+    const totalPagos = pagos.filter(x => x.estado === ESTADOS_PAGO.CONFIRMADO).reduce((s, x) => s + Number(x.monto || 0), 0);
+    const totalVentas = ventas.filter(x => [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(x.estado)).reduce((s, x) => s + Number(x.total || 0) * docSign(x), 0);
+    const totalCobros = cobros.filter(x => x.estado === ESTADOS_COBRO.CONFIRMADO).reduce((s, x) => s + Number(x.monto || 0), 0);
     return {
       contacto: c,
       compras,

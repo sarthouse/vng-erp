@@ -1,0 +1,691 @@
+import { api, toast } from './api.js';
+import { esc, fmtMoney, renderPuntoVentaOptions, bindPuntoVentaSeq, bindCuentaMetodoSync } from './format.js';
+import { mountCombobox, toProductoOption } from './autocomplete.js';
+import { renderDataTable, renderSpreadsheetTable, showConfirmModal } from './engine/index.js';
+import {
+  parseImpuestosIds,
+  calcLineNet,
+  calcDocumentTotals,
+  computeMultiTaxDocTotals,
+  renderDocTotalsBlock,
+} from './taxHelper.js';
+
+/**
+ * Ejecuta una acción asíncrona bloqueando el botón para evitar doble envío.
+ */
+export async function withButtonLock(btn, loadingText, fn) {
+  if (!btn) return fn();
+  if (btn.disabled) return;
+  const origText = btn.textContent;
+  btn.disabled = true;
+  if (loadingText) btn.textContent = loadingText;
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
+/**
+ * Construye metadatos de catálogo de impuestos para comprobantes comerciales.
+ */
+export function buildUdmOptionsForRow(row, prodMap, unidades = [], udmDefault = 'unidades') {
+  const active = (unidades || []).filter(u => Number(u.activo) !== 0);
+  const prod = row?.producto_id ? prodMap?.get(String(row.producto_id)) : null;
+  const baseUdm = prod?.udm || row?.udm || udmDefault;
+  const baseObj = active.find(u => u.nombre === baseUdm);
+  const list = baseObj?.grupo
+    ? active.filter(u => u.grupo === baseObj.grupo)
+    : active;
+  const opts = list.map(u => ({ value: u.nombre, label: u.nombre }));
+  if (row?.udm && !opts.some(o => o.value === row.udm)) {
+    opts.unshift({ value: row.udm, label: row.udm });
+  }
+  return opts.length ? opts : [{ value: baseUdm, label: baseUdm }];
+}
+
+export function buildComprobanteCatalogMeta(impuestosConfig = [], defaultIva = 21, { aplicaA = null } = {}) {
+  const impCatalogList = (impuestosConfig || []).map(i => ({ ...i, alicuota: Number(i.alicuota_defecto ?? 0) }));
+  const impCatalogMap = new Map(impCatalogList.map(i => [Number(i.id), i]));
+  const impCatalogOptions = impCatalogList.map(i => ({ value: String(i.id), label: `${i.nombre} (${i.alicuota}%)` }));
+  const otrosImpuestosConfig = (impuestosConfig || []).filter(ic => (
+    ic.tipo !== 'iva'
+    && ic.tipo !== 'retencion'
+    && (!aplicaA || !ic.aplica_a || ic.aplica_a === 'ambos' || ic.aplica_a === aplicaA)
+  ));
+  const defaultIvaImp = impCatalogList.find(i => i.tipo === 'iva' && Number(i.alicuota) === defaultIva)
+    || impCatalogList.find(i => i.tipo === 'iva')
+    || null;
+  return { impCatalogList, impCatalogMap, impCatalogOptions, otrosImpuestosConfig, defaultIvaImp };
+}
+
+/**
+ * Calcula y renderiza el bloque unificado de totales (con soporte opcional de Margen).
+ */
+export function syncComprobanteTotals(hostEl, lineas, impCatalogMap, {
+  extraImpuestos = [],
+  noIva = false,
+  calcMargen = false,
+  prodMap = null,
+} = {}) {
+  const totals = computeMultiTaxDocTotals(lineas, impCatalogMap, {
+    extraImpuestos,
+    noIva,
+    calcMargen,
+    prodMap,
+  });
+  if (hostEl) hostEl.innerHTML = renderDocTotalsBlock(totals);
+  return totals;
+}
+
+/**
+ * Monta el combobox de cliente o proveedor con creación rápida.
+ */
+export function mountComprobanteContactoCombo(container, {
+  name,
+  value,
+  placeholder = 'Buscar o crear...',
+  contactos = [],
+  onSelect,
+  quickCreateFn,
+  onCreated,
+} = {}) {
+  if (!container) return;
+  mountCombobox(container, {
+    name,
+    required: true,
+    value,
+    placeholder,
+    items: contactos.map(c => ({ value: String(c.id), label: c.nombre, sublabel: c.cuit || c.localidad || '', raw: c })),
+    getDetailUrl: (it) => `/contactos/${it.value}`,
+    onSelect,
+    onCreate: async (q) => {
+      const created = await quickCreateFn(q);
+      if (created) {
+        contactos.push(created.raw);
+        onCreated?.(created);
+      }
+      return created;
+    },
+  });
+}
+
+/**
+ * Monta la grilla editable de ítems de comprobante (sheetEngine) con chips de impuestos y Dto. %.
+ */
+export function mountComprobanteLinesSheet(hostEl, {
+  lineas,
+  productos = [],
+  prodMap,
+  impCatalogMap,
+  impCatalogOptions,
+  defaultIva = 21,
+  defaultIvaImp = null,
+  editable = true,
+  noIva = false,
+  udmDefault = 'unidades',
+  unidades = [],
+  extraColumnsAfterDesc = [],
+  onPickProducto,
+  onTotalsChange,
+}) {
+  if (!hostEl) return;
+  const prodMapLocal = prodMap || new Map((productos || []).map(p => [String(p.id), p]));
+  const prodItems = () => productos.map(toProductoOption);
+  const newEmptyRow = () => ({
+    producto_id: '',
+    descripcion: '',
+    cantidad: 1,
+    udm: udmDefault,
+    precio_unitario: 0,
+    descuento_pct: 0,
+    impuestos_ids: defaultIvaImp ? [String(defaultIvaImp.id)] : [],
+    alicuota_iva: defaultIva,
+    subtotal: 0,
+  });
+
+  const redraw = () => {
+    renderSpreadsheetTable(hostEl, {
+      rows: lineas,
+      compact: true,
+      showDirty: false,
+      addRowLabel: '+ Agregar Ítem',
+      columns: [
+        {
+          key: 'producto_id',
+          label: 'Producto',
+          type: 'combobox',
+          editable: () => editable,
+          placeholder: 'Buscar producto...',
+          options: prodItems,
+          render: (l) => {
+            const p = prodMap.get(String(l.producto_id));
+            return p ? `<strong>${esc(p.nombre)}</strong>` : '<span class="muted">Seleccionar...</span>';
+          },
+          onPickItem: async (l, p) => {
+            if (!p) return;
+            await onPickProducto?.(l, p);
+          },
+        },
+        {
+          key: 'descripcion',
+          label: 'Descripción',
+          type: 'text',
+          editable: () => editable,
+          recomputeOnRowChange: true,
+        },
+        ...extraColumnsAfterDesc,
+        {
+          key: 'cantidad',
+          label: 'Cant.',
+          type: 'number',
+          step: 0.01,
+          min: 0,
+          align: 'right',
+          editable: () => editable,
+          parse: (v) => Math.max(0, Number(v) || 0),
+        },
+        {
+          key: 'udm',
+          label: 'Unidad',
+          type: 'select',
+          nowrap: true,
+          editable: () => editable,
+          options: (row) => buildUdmOptionsForRow(row, prodMapLocal, unidades, udmDefault),
+          render: (l) => `<span class="badge badge-muted">${esc(l.udm || udmDefault)}</span>`,
+        },
+        {
+          key: 'precio_unitario',
+          label: 'Precio',
+          type: 'number',
+          step: 0.01,
+          min: 0,
+          align: 'right',
+          editable: () => editable,
+          recomputeOnRowChange: true,
+          parse: (v) => Math.max(0, Number(v) || 0),
+          render: (l) => fmtMoney(l.precio_unitario),
+        },
+        {
+          key: 'impuestos_ids',
+          label: 'Impuestos',
+          type: 'chips',
+          placeholder: 'Sin impuestos...',
+          editable: () => editable && !noIva,
+          recomputeOnRowChange: true,
+          options: impCatalogOptions,
+          getValue: (l) => parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json).map(String),
+          render: (l) => {
+            const ids = parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json);
+            if (!ids.length) return '<span class="muted">-</span>';
+            return ids.map(iid => {
+              const imp = impCatalogMap.get(iid);
+              return `<span class="badge badge-muted sx-4aa43e">${esc(imp ? `${imp.nombre} ${imp.alicuota}%` : `#${iid}`)}</span>`;
+            }).join('');
+          },
+        },
+        {
+          key: 'descuento_pct',
+          label: 'Dto. %',
+          type: 'number',
+          step: 0.01,
+          min: 0,
+          max: 100,
+          align: 'right',
+          editable: () => editable,
+          recomputeOnRowChange: true,
+          parse: (v) => Math.max(0, Math.min(100, Number(v) || 0)),
+          render: (l) => (Number(l.descuento_pct || 0) > 0 ? `${Number(l.descuento_pct)}%` : '<span class="muted">0%</span>'),
+        },
+        {
+          key: 'subtotal',
+          label: 'Subtotal',
+          type: 'readonly',
+          align: 'right',
+          nowrap: true,
+          render: (l) => `<strong>${fmtMoney(calcLineNet(l))}</strong>`,
+        },
+      ],
+      ...(editable ? {
+        defaultNewRow: newEmptyRow,
+        onCreateRow: ({ row }) => {
+          if (!row.producto_id && !String(row.descripcion || '').trim()) return false;
+          const { __isNew, ...cleanRow } = row;
+          cleanRow.subtotal = Number(calcLineNet(cleanRow).toFixed(2));
+          lineas.push(cleanRow);
+          onTotalsChange?.();
+          redraw();
+          return false;
+        },
+        onDeleteRow: (_row, idx) => {
+          lineas.splice(idx, 1);
+          redraw();
+          onTotalsChange?.();
+        },
+      } : {}),
+      onCellChange: ({ rowIndex, key }) => {
+        const row = lineas[rowIndex];
+        if (row) {
+          if (key === 'impuestos_ids') {
+            const ids = parseImpuestosIds(row.impuestos_ids);
+            const ivaChip = ids.map(id => impCatalogMap.get(id)).find(imp => imp?.tipo === 'iva');
+            row.alicuota_iva = ivaChip ? Number(ivaChip.alicuota ?? ivaChip.alicuota_defecto ?? 0) : 0;
+          }
+          row.subtotal = Number(calcLineNet(row).toFixed(2));
+        }
+        onTotalsChange?.(rowIndex);
+      },
+    });
+  };
+
+  redraw();
+  return redraw;
+}
+
+/**
+ * Monta la sección de percepciones/retenciones globales sin tablas HTML manuales.
+ */
+export function mountGlobalImpuestosSection(hostEl, {
+  impuestos,
+  otrosImpuestosConfig = [],
+  editable = true,
+  aplicaA = 'ventas',
+  getContactoId,
+  getLineas,
+  getCaracter,
+  getTipoComprobante,
+  onSyncHeader,
+  onTotalsChange,
+  onRedraw,
+}) {
+  if (!hostEl) return;
+
+  const globalImpOptions = (otrosImpuestosConfig || []).filter(ic => (
+    ic.tipo !== 'iva'
+    && ic.tipo !== 'retencion'
+    && (!aplicaA || !ic.aplica_a || ic.aplica_a === 'ambos' || ic.aplica_a === aplicaA)
+  ));
+
+  hostEl.innerHTML = `
+    <div class="card-header">
+      <strong>Percepciones y Otros Impuestos (Globales)</strong>
+      ${editable ? `
+        <div class="flex-row-md">
+          <button type="button" class="btn btn-sm btn-sugerir-iibb">Sugerir IIBB (Padrón)</button>
+        </div>
+      ` : ''}
+    </div>
+    <div class="global-imp-sheet"></div>
+  `;
+
+  const impComboOpts = globalImpOptions.map(ic => ({
+    value: String(ic.id),
+    label: `${ic.nombre} (${Number(ic.alicuota_defecto || 0)}%)`,
+    sublabel: ic.tipo,
+    raw: ic,
+  }));
+
+  const recalcImpRow = (row, changedKey) => {
+    if (!row) return;
+    if (changedKey === 'monto') {
+      if (row.base_calculo !== 'fijo' && Number(row.base || 0) > 0) {
+        row.alicuota = Number(((Number(row.monto || 0) / Number(row.base)) * 100).toFixed(4));
+      }
+      return;
+    }
+    if (row.base_calculo === 'fijo') {
+      if (changedKey === 'alicuota') row.monto = Number(row.alicuota || 0);
+      return;
+    }
+    row.monto = Number((((Number(row.base) || 0) * (Number(row.alicuota) || 0)) / 100).toFixed(2));
+  };
+
+  const applyImpConfigToRow = (row, cfg) => {
+    if (!cfg) return;
+    const t = calcDocumentTotals(getLineas(), impuestos, getCaracter(), getTipoComprobante());
+    const base = cfg.base_calculo === 'total' ? Number((t.neto + t.ivaTotal).toFixed(2)) : cfg.base_calculo === 'fijo' ? 0 : t.neto;
+    const alic = Number(cfg.alicuota_defecto || 0);
+    row.impuesto_id = cfg.id;
+    row.nombre = cfg.nombre;
+    row.tipo = cfg.tipo;
+    row.base_calculo = cfg.base_calculo || 'neto';
+    row.base = base;
+    row.alicuota = alic;
+    row.monto = cfg.base_calculo === 'fijo' ? alic : Number((base * alic / 100).toFixed(2));
+  };
+
+  const renderSheet = () => {
+    renderSpreadsheetTable(hostEl.querySelector('.global-imp-sheet'), {
+      rows: impuestos,
+      compact: true,
+      showDirty: false,
+      emptyText: 'Sin percepciones ni impuestos globales adicionales.',
+      columns: [
+        {
+          key: 'impuesto_id',
+          label: 'Impuesto',
+          type: 'combobox',
+          editable: () => editable,
+          recomputeOnRowChange: true,
+          placeholder: 'Elegir percepción o impuesto...',
+          options: impComboOpts,
+          onPickItem: (row, cfg) => {
+            if (!cfg) return;
+            onSyncHeader?.();
+            applyImpConfigToRow(row, cfg);
+          },
+          render: imp => (imp.nombre ? `<strong>${esc(imp.nombre)}</strong>` : '<span class="muted">Elegir percepción o impuesto...</span>'),
+        },
+        {
+          key: 'tipo',
+          label: 'Tipo',
+          type: 'readonly',
+          render: imp => (imp.tipo ? `<span class="badge badge-muted">${esc(imp.tipo)}</span>` : '<span class="muted">-</span>'),
+        },
+        {
+          key: 'base',
+          label: 'Base',
+          type: 'number',
+          step: 0.01,
+          min: 0,
+          align: 'right',
+          editable: () => editable,
+          recomputeOnRowChange: true,
+          parse: v => Math.max(0, Number(v) || 0),
+          render: imp => fmtMoney(imp.base || 0),
+        },
+        {
+          key: 'alicuota',
+          label: 'Alícuota (%)',
+          type: 'number',
+          step: 0.0001,
+          min: 0,
+          align: 'right',
+          editable: () => editable,
+          recomputeOnRowChange: true,
+          parse: v => Math.max(0, Number(v) || 0),
+          render: imp => `${Number(imp.alicuota || 0)}%`,
+        },
+        {
+          key: 'monto',
+          label: 'Monto',
+          type: 'number',
+          step: 0.01,
+          min: 0,
+          align: 'right',
+          editable: () => editable,
+          recomputeOnRowChange: true,
+          parse: v => Math.max(0, Number(v) || 0),
+          render: imp => `<strong>${fmtMoney(imp.monto || 0)}</strong>`,
+        },
+      ],
+      ...(editable ? {
+        defaultNewRow: () => ({
+          impuesto_id: '',
+          nombre: '',
+          tipo: '',
+          base_calculo: 'neto',
+          base: 0,
+          alicuota: 0,
+          monto: 0,
+        }),
+        onCreateRow: ({ row }) => {
+          if (!row.impuesto_id && !row.nombre) return false;
+          const { __isNew, ...cleanRow } = row;
+          impuestos.push(cleanRow);
+          onTotalsChange?.();
+          renderSheet();
+          return false;
+        },
+        onCellChange: ({ row, key }) => {
+          recalcImpRow(row, key);
+          onTotalsChange?.();
+        },
+        onDeleteRow: (_row, idx) => {
+          onSyncHeader?.();
+          impuestos.splice(idx, 1);
+          onTotalsChange?.();
+          renderSheet();
+        },
+      } : {}),
+    });
+  };
+
+  renderSheet();
+
+  hostEl.querySelector('.btn-sugerir-iibb')?.addEventListener('click', async (ev) => {
+    onSyncHeader?.();
+    const cId = getContactoId?.();
+    if (!cId) { toast(`Seleccioná primero un ${aplicaA === 'compras' ? 'proveedor' : 'cliente'}`, true); return; }
+    const t = calcDocumentTotals(getLineas(), impuestos, getCaracter(), getTipoComprobante());
+    await withButtonLock(ev.currentTarget, 'Consultando...', async () => {
+      try {
+        const res = await api('/api/fiscal/sugerir-percepciones', {
+          method: 'POST',
+          body: JSON.stringify({
+            contacto_id: Number(cId),
+            neto: t.neto,
+            total: Number((t.neto + t.ivaTotal).toFixed(2)),
+            aplica_a: aplicaA,
+          }),
+        });
+        const sugs = res.sugerencias || [];
+        if (!sugs.length) { toast('Sin percepciones IIBB sugeridas para la jurisdicción del contacto'); return; }
+        for (const s of sugs) {
+          if (!impuestos.some(x => Number(x.impuesto_id) === Number(s.impuesto_id))) {
+            impuestos.push({
+              impuesto_id: s.impuesto_id,
+              nombre: s.nombre,
+              tipo: 'percepcion',
+              base_calculo: 'neto',
+              base: s.base_imponible,
+              alicuota: s.alicuota,
+              monto: s.monto,
+            });
+          }
+        }
+        toast(`Aplicadas ${sugs.length} percepción(es) IIBB (Jur. ${res.jurisdiccion_codigo || '-'})`);
+        onRedraw?.();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
+/**
+ * Renderiza la tabla de Pagos o Cobros asociados al comprobante usando tableEngine.
+ */
+export function renderComprobantePagosCobrosTable(hostEl, {
+  rows = [],
+  emptyText = 'Sin movimientos asociados todavía.',
+  printAttr,
+  anulAttr,
+  delAttr,
+}) {
+  if (!hostEl) return;
+  renderDataTable(hostEl, {
+    rows,
+    selectable: false,
+    paginate: false,
+    emptyText,
+    columns: [
+      { label: 'Fecha', render: r => esc(r.fecha) },
+      { label: 'Comprobante', render: r => `<strong>${esc(r.numero || `#${r.id}`)}</strong>` },
+      { label: 'Cuenta', render: r => esc(r.cuenta_nombre || '-') },
+      { label: 'Método', render: r => esc(r.metodo) },
+      { label: 'Monto', align: 'right', render: r => `<strong>${fmtMoney(r.monto)}</strong>` },
+      {
+        label: 'Acciones',
+        render: r => `
+          <div class="actions">
+            <button type="button" class="btn btn-sm" ${printAttr}="${r.id}">PDF</button>
+            ${(r.estado || 'Confirmado') === 'Confirmado' ? `<button type="button" class="btn btn-sm" ${anulAttr}="${r.id}">Anular</button>` : ''}
+            ${r.estado === 'Borrador' ? `<button type="button" class="btn btn-sm btn-danger" ${delAttr}="${r.id}">Eliminar</button>` : ''}
+          </div>
+        `,
+      },
+    ],
+  });
+}
+
+/**
+ * Calcula fecha de vencimiento sumando días de un término de pago.
+ */
+export function calcDueFromTerm(fechaStr, tpId, terminosPago = []) {
+  const tp = (terminosPago || []).find(t => Number(t.id) === Number(tpId));
+  if (!tp || !fechaStr) return '';
+  const dt = new Date(`${String(fechaStr).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return '';
+  dt.setUTCDate(dt.getUTCDate() + (Number(tp.dias) || 0));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Vincula selects de término de pago + fecha con el input de vencimiento.
+ */
+export function bindTerminoPagoVencimiento({ tpEl, fechaEl, vtoEl, terminosPago, onUpdate }) {
+  const sync = () => {
+    const tpVal = tpEl?.value || '';
+    const fVal = fechaEl?.value || '';
+    if (!tpVal || !fVal) return;
+    const due = calcDueFromTerm(fVal, tpVal, terminosPago);
+    if (due) {
+      if (vtoEl) vtoEl.value = due;
+      onUpdate?.(due);
+    }
+  };
+  tpEl?.addEventListener('change', sync);
+  fechaEl?.addEventListener('change', sync);
+  return sync;
+}
+
+/**
+ * Renderiza la tarjeta de trazabilidad (asiento contable y operaciones de stock).
+ */
+export function renderComprobanteTrazabilidadCard({ doc, ops = [], pendingStates = ['Borrador'] }) {
+  return `
+    <div class="card sx-a005fc">
+      <div class="card-header"><h2>Trazabilidad / Documentos Vinculados</h2></div>
+      <div class="card-body">
+        <div class="actions">
+          ${doc.asiento_id
+            ? `<a href="/contabilidad" data-link class="btn btn-sm">Asiento Contable #${doc.asiento_id}${doc.estado === 'Anulada' ? ' (Revertido)' : ''}</a>`
+            : `<span class="badge badge-muted">Sin asiento contable${pendingStates.includes(doc.estado) ? ' (pendiente de confirmación)' : ''}</span>`}
+          ${ops.length
+            ? ops.map(op => `<a href="/operaciones-stock/${op.id}" data-link class="btn btn-sm">${esc(op.tipo)}: ${esc(op.numero || '#' + op.id)} (${esc(op.estado)})</a>`).join('')
+            : '<span class="badge badge-muted">Sin operaciones de stock</span>'}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Monta la sección completa de Pagos o Cobros asociados a un comprobante.
+ */
+export function mountComprobantePagosCobrosSection(hostEl, {
+  titulo,
+  total = 0,
+  pagadoCobradoLabel = 'Pagado',
+  pagadoCobrado = 0,
+  saldoPendiente = 0,
+  cuentas = [],
+  puntosVenta = [],
+  nextSeq = null,
+  seqTipo = 'pago',
+  endpointBase = '/api/tesoreria/pagos',
+  submitLabel = '+ Registrar Pago',
+  rows = [],
+  emptyText = 'Sin movimientos asociados todavía.',
+  buildPayload,
+  onPrint,
+  onDone,
+}) {
+  if (!hostEl) return;
+  const hoy = new Date().toISOString().slice(0, 10);
+  hostEl.innerHTML = `
+    <div class="card-header">
+      <div>
+        <h2>${esc(titulo)}</h2>
+        <p class="muted text-sm">
+          Total: <strong>${fmtMoney(total)}</strong> ·
+          ${esc(pagadoCobradoLabel)}: <strong>${fmtMoney(pagadoCobrado)}</strong> ·
+          Saldo Pendiente: <strong class="${Number(saldoPendiente) > 0 ? 'text-accent' : 'text-success'}">${fmtMoney(saldoPendiente)}</strong>
+        </p>
+      </div>
+    </div>
+    <div class="card-body">
+      <form class="form-grid mb-md comp-mov-form">
+        <label><span>Fecha *</span><input type="date" name="fecha" required value="${hoy}" /></label>
+        <label>
+          <span>Cuenta *</span>
+          <select name="cuenta_id" required>
+            ${cuentas.map(ct => `<option value="${ct.id}">${esc(ct.nombre)} (${fmtMoney(ct.saldo_actual)})</option>`).join('')}
+          </select>
+        </label>
+        <label>
+          <span>Método</span>
+          <select name="metodo">
+            ${['Transferencia', 'Efectivo', 'Cheque', 'MercadoPago', 'Otro'].map(m => `<option value="${m}">${m}</option>`).join('')}
+          </select>
+        </label>
+        <label>
+          <span>Punto de Venta</span>
+          <select name="punto_venta" class="comp-mov-pv">${renderPuntoVentaOptions(puntosVenta, nextSeq?.punto_venta)}</select>
+        </label>
+        <label><span>Comprobante</span><input type="text" name="numero" class="comp-mov-num" value="${esc(nextSeq?.numero || '')}" /></label>
+        <label><span>Monto *</span><input type="number" step="0.01" min="0.01" name="monto" required value="${Number(saldoPendiente) > 0 ? saldoPendiente : ''}" /></label>
+        <div class="self-end"><button type="submit" class="btn btn-primary">${esc(submitLabel)}</button></div>
+      </form>
+      <div class="comp-mov-table"></div>
+    </div>
+  `;
+
+  renderComprobantePagosCobrosTable(hostEl.querySelector('.comp-mov-table'), {
+    rows,
+    emptyText,
+    printAttr: 'data-print-comp-mov',
+    anulAttr: 'data-anul-comp-mov',
+    delAttr: 'data-del-comp-mov',
+  });
+
+  bindPuntoVentaSeq(hostEl.querySelector('.comp-mov-pv'), hostEl.querySelector('.comp-mov-num'), seqTipo, api);
+  bindCuentaMetodoSync(
+    hostEl.querySelector('.comp-mov-form select[name="cuenta_id"]'),
+    hostEl.querySelector('.comp-mov-form select[name="metodo"]'),
+    cuentas
+  );
+
+  hostEl.querySelector('.comp-mov-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await withButtonLock(e.target.querySelector('button[type="submit"]'), 'Registrando...', async () => {
+      try {
+        await api(endpointBase, { method: 'POST', body: JSON.stringify(buildPayload(fd)) });
+        toast('Movimiento registrado');
+        await onDone?.();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+
+  hostEl.querySelectorAll('[data-print-comp-mov]').forEach(btn => btn.addEventListener('click', async () => {
+    try { await onPrint?.(btn.dataset.printCompMov); }
+    catch (err) { toast(err.message, true); }
+  }));
+  hostEl.querySelectorAll('[data-anul-comp-mov]').forEach(btn => btn.addEventListener('click', async () => {
+    if (!(await showConfirmModal('¿Anular este movimiento? Se revertirá su asiento contable y el saldo de la cuenta.'))) return;
+    try {
+      await api(`${endpointBase}/${btn.dataset.anulCompMov}/anular`, { method: 'POST' });
+      toast('Movimiento anulado');
+      await onDone?.();
+    } catch (err) { toast(err.message, true); }
+  }));
+  hostEl.querySelectorAll('[data-del-comp-mov]').forEach(btn => btn.addEventListener('click', async () => {
+    if (!(await showConfirmModal('¿Eliminar este movimiento en borrador?'))) return;
+    try {
+      await api(`${endpointBase}/${btn.dataset.delCompMov}`, { method: 'DELETE' });
+      toast('Movimiento eliminado');
+      await onDone?.();
+    } catch (err) { toast(err.message, true); }
+  }));
+}

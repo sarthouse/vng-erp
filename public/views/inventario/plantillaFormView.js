@@ -1,10 +1,10 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, fmtNum, compressImageToDataUrl, mountRichEditor } from '../../lib/format.js';
+import { esc, fmtMoney, fmtNum, compressImageToDataUrl, mountRichEditor, renderActionBtn } from '../../lib/format.js';
 import { navigate } from '../../router.js';
-import { mountCombobox, mountMultiSelect, quickCreateProveedor, quickCreateCategoria } from '../../lib/autocomplete.js';
-import { renderMetaPanel } from '../../lib/metaPanel.js';
-import { mountDetailView, renderDataTable, renderSpreadsheetTable } from '../../lib/engine/index.js';
+import { mountMultiSelect, quickCreateProveedor, quickCreateCategoria } from '../../lib/autocomplete.js';
+import { mountViewSchema, renderDataTable, renderSpreadsheetTable } from '../../lib/engine/index.js';
 import { fetchCustomFieldDefs, renderCustomFieldsSection } from '../../lib/customFieldsHelper.js';
+import { openAjusteStockModal } from '../../lib/ajusteStockModal.js';
 
 export async function renderPlantillaFormView({ id } = {}) {
   const root = document.getElementById('app-view');
@@ -97,106 +97,8 @@ export async function renderPlantillaFormView({ id } = {}) {
 
   const generalTabHtml = `
     <div class="card">
-      <form id="form-plantilla" class="form-grid">
-        <label>
-          <span>Código / Prefijo SKU</span>
-          <input type="text" name="codigo" value="${esc(pt.codigo || '')}" placeholder="Ej: MOD-01, INS-001" />
-        </label>
-        <label>
-          <span>Nombre *</span>
-          <input type="text" name="nombre" required value="${esc(pt.nombre)}" placeholder="Ej: Producto Modelo A / Insumo Base" />
-        </label>
-        <label>
-          <span>Tipo *</span>
-          <select name="tipo" id="pt-tipo" required>
-            <option value="almacenable" ${pt.tipo === 'almacenable' ? 'selected' : ''}>Almacenable</option>
-            <option value="consumible" ${pt.tipo === 'consumible' ? 'selected' : ''}>Consumible</option>
-            <option value="servicio" ${pt.tipo === 'servicio' ? 'selected' : ''}>Servicio</option>
-          </select>
-        </label>
-        <label>
-          <span>Categoría *</span>
-          <div id="pt-cat-combo"></div>
-        </label>
-        <label>
-          <span>Unidad de Medida *</span>
-          <select name="udm" required>
-            ${unidades.map(u => `<option value="${esc(u.nombre)}" ${u.nombre === pt.udm ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}
-          </select>
-        </label>
-        <label class="form-field">
-          <span>Impuestos de Venta</span>
-          <div id="pt-imp-venta-multi"></div>
-        </label>
-        <label class="form-field">
-          <span>Impuestos de Compra</span>
-          <div id="pt-imp-compra-multi"></div>
-        </label>
-        <label class="form-field">
-          <span>Proveedor por Defecto</span>
-          <div id="pt-prov-combo"></div>
-        </label>
-        <label class="form-field">
-          <span>Plazo de Entrega (días)</span>
-          <input type="number" name="lead_time_dias" min="0" step="1" value="${esc(pt.lead_time_dias ?? 0)}" />
-        </label>
-        <label class="form-field">
-          <span>Cuenta de Ventas</span>
-          <select name="cuenta_venta_id">
-            <option value="">-- Por defecto (4.1.01) --</option>
-            ${cuentasIngreso.map(c => `<option value="${c.id}" ${Number(pt.cuenta_venta_id) === Number(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join('')}
-          </select>
-        </label>
-        <label class="form-field">
-          <span>Cuenta de Compras</span>
-          <select name="cuenta_compra_id">
-            <option value="">-- Por defecto (5.1.01) --</option>
-            ${cuentasEgreso.map(c => `<option value="${c.id}" ${Number(pt.cuenta_compra_id) === Number(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join('')}
-          </select>
-        </label>
-        <label class="form-field">
-          <span>Moneda Referencia</span>
-          <select name="moneda">
-            <option value="ARS" ${(pt.moneda || 'ARS') === 'ARS' ? 'selected' : ''}>ARS — Peso Argentino</option>
-            <option value="USD" ${pt.moneda === 'USD' ? 'selected' : ''}>USD — Dólar</option>
-          </select>
-        </label>
-        <label class="form-field">
-          <span>Peso Unitario (kg)</span>
-          <input type="number" step="0.001" min="0" name="peso_kg" value="${Number(pt.peso_kg || 0)}" />
-        </label>
-        <div class="full sx-473234">
-          <label class="checkbox-inline nowrap-m0">
-            <input type="checkbox" name="se_fabrica" id="pt-se-fabrica" ${pt.se_fabrica ? 'checked' : ''} />
-            <span>Se fabrica</span>
-          </label>
-          <label class="checkbox-inline nowrap-m0">
-            <input type="checkbox" name="se_compra" id="pt-se-compra" ${pt.se_compra ? 'checked' : ''} />
-            <span>Se compra</span>
-          </label>
-          <label class="checkbox-inline nowrap-m0">
-            <input type="checkbox" name="se_vende" id="pt-se-vende" ${pt.se_vende !== 0 ? 'checked' : ''} />
-            <span>Se vende</span>
-          </label>
-          <label class="checkbox-inline nowrap-m0">
-            <input type="checkbox" name="requiere_lote" id="pt-req-lote" ${pt.requiere_lote ? 'checked' : ''} />
-            <span>Requiere lote</span>
-          </label>
-        </div>
-
-        ${!isEdit ? `
-          <div class="full form-row-2">
-            <label>
-              <span>Costo Inicial</span>
-              <input type="number" step="0.01" min="0" name="costo" value="0" />
-            </label>
-            <label>
-              <span>Precio Inicial</span>
-              <input type="number" step="0.01" min="0" name="precio" value="0" />
-            </label>
-          </div>
-          ${attrsBoxHtml}
-        ` : ''}
+      <div class="card-body form-grid">
+        ${!isEdit ? attrsBoxHtml : ''}
 
         <div class="full">
           <span class="field-title">Descripción</span>
@@ -213,12 +115,7 @@ export async function renderPlantillaFormView({ id } = {}) {
         </div>
 
         <div id="plt-custom-fields-host" class="full"></div>
-
-        <div class="full modal-footer">
-          <a href="/productos" data-link class="btn">Cancelar</a>
-          <button type="submit" class="btn btn-primary">${isEdit ? 'Guardar Plantilla y Sincronizar Variantes' : 'Crear Plantilla'}</button>
-        </div>
-      </form>
+      </div>
     </div>
   `;
 
@@ -271,25 +168,7 @@ export async function renderPlantillaFormView({ id } = {}) {
         <h2>Recetas Asociadas</h2>
         <a href="/recetas/nueva?plantilla_id=${pt.id}" data-link class="btn btn-sm btn-primary">+ Nueva Receta</a>
       </div>
-      ${recetas.length === 0 ? '<div class="empty-state">Sin recetas todavía.</div>' : `
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr><th>Receta</th><th>Estado</th><th class="num">Líneas</th><th>Acciones</th></tr>
-            </thead>
-            <tbody>
-              ${recetas.map(r => `
-                <tr>
-                  <td><strong>${esc(r.nombre)}</strong></td>
-                  <td>${r.activa ? '<span class="badge badge-ok">Activa</span>' : '<span class="badge badge-muted">Inactiva</span>'}</td>
-                  <td class="num">${r.lineas_count}</td>
-                  <td class="actions"><a href="/recetas/${r.id}" data-link class="btn btn-sm">Abrir Receta</a></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `}
+      <div id="pt-recetas-table"></div>
     </div>
   ` : '';
 
@@ -313,43 +192,293 @@ export async function renderPlantillaFormView({ id } = {}) {
     ...(isEdit ? [{ id: 'historial', label: 'Historial de Precios', badge: historialPrecios.length, html: historialTabHtml }] : []),
   ];
 
-  mountDetailView(root, {
+  const formState = {
+    codigo: pt.codigo || '',
+    nombre: pt.nombre || '',
+    tipo: pt.tipo || 'almacenable',
+    categoria: pt.categoria || '',
+    udm: pt.udm || 'unidades',
+    impuestos_venta_ids: (pt.impuestos_venta_ids || []).map(String),
+    impuestos_compra_ids: (pt.impuestos_compra_ids || []).map(String),
+    proveedor_id: pt.proveedor_id ? String(pt.proveedor_id) : '',
+    lead_time_dias: Number(pt.lead_time_dias ?? 0),
+    cuenta_venta_id: pt.cuenta_venta_id ? String(pt.cuenta_venta_id) : '',
+    cuenta_compra_id: pt.cuenta_compra_id ? String(pt.cuenta_compra_id) : '',
+    moneda: pt.moneda || 'ARS',
+    peso_kg: Number(pt.peso_kg || 0),
+    se_fabrica: Boolean(pt.se_fabrica),
+    se_compra: Boolean(pt.se_compra),
+    se_vende: pt.se_vende !== 0,
+    requiere_lote: Boolean(pt.requiere_lote),
+    imagen_url: pt.imagen_url || pt.imagen_data || '',
+    costo: 0,
+    precio: 0,
+  };
+
+  let descEditor = null;
+  let getPltCustomFields = () => ({});
+  let syncSelectedAttrsFromDom = () => {};
+
+  const savePlantilla = async () => {
+    if (!String(formState.nombre || '').trim()) {
+      toast('El nombre de la plantilla es obligatorio', true);
+      return;
+    }
+    if (!String(formState.categoria || '').trim()) {
+      toast('La categoría es obligatoria', true);
+      return;
+    }
+
+    syncSelectedAttrsFromDom();
+    const atributos = Array.from(selectedAttrMap.entries())
+      .map(([atributo, vals]) => ({ atributo, valores: Array.from(vals) }))
+      .filter(a => a.valores.length > 0);
+
+    const impVentaIds = (formState.impuestos_venta_ids || []).map(Number).filter(n => n > 0);
+    const impCompraIds = (formState.impuestos_compra_ids || []).map(Number).filter(n => n > 0);
+    const selectedVentaIva = (todosImpuestos || []).find(i => impVentaIds.includes(Number(i.id)) && i.tipo === 'iva');
+    const selectedCompraIva = (todosImpuestos || []).find(i => impCompraIds.includes(Number(i.id)) && i.tipo === 'iva');
+
+    const payload = {
+      codigo: String(formState.codigo || '').trim(),
+      nombre: String(formState.nombre || '').trim(),
+      descripcion: descEditor ? descEditor.getHtml() : '',
+      tipo: formState.tipo || 'almacenable',
+      categoria: formState.categoria,
+      udm: formState.udm,
+      requiere_lote: formState.requiere_lote ? 1 : 0,
+      alicuota_iva: selectedVentaIva ? Number(selectedVentaIva.alicuota_defecto) : defaultIva,
+      alicuota_iva_compra: selectedCompraIva ? Number(selectedCompraIva.alicuota_defecto) : defaultIvaCompra,
+      impuestos_venta_ids: impVentaIds,
+      impuestos_compra_ids: impCompraIds,
+      proveedor_id: formState.proveedor_id ? Number(formState.proveedor_id) : null,
+      lead_time_dias: Math.max(0, Number(formState.lead_time_dias) || 0),
+      se_fabrica: formState.se_fabrica ? 1 : 0,
+      se_compra: formState.se_compra ? 1 : 0,
+      se_vende: formState.se_vende ? 1 : 0,
+      cuenta_venta_id: formState.cuenta_venta_id ? Number(formState.cuenta_venta_id) : null,
+      cuenta_compra_id: formState.cuenta_compra_id ? Number(formState.cuenta_compra_id) : null,
+      moneda: formState.moneda || 'ARS',
+      peso_kg: Math.max(0, Number(formState.peso_kg) || 0),
+      imagen_data: pt.imagen_data || '',
+      imagen_url: formState.imagen_url || '',
+      atributos,
+      custom_fields: getPltCustomFields(),
+    };
+    if (!isEdit) {
+      payload.costo = Number(formState.costo) || 0;
+      payload.precio = Number(formState.precio) || 0;
+    }
+
+    try {
+      if (isEdit) {
+        await api(`/api/plantillas/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        toast('Plantilla y variantes actualizadas');
+        await renderPlantillaFormView({ id });
+      } else {
+        const res = await api('/api/plantillas', { method: 'POST', body: JSON.stringify(payload) });
+        toast('Plantilla creada');
+        navigate(`/plantillas/${res.id}`);
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+
+  mountViewSchema(root, {
+    entity: 'producto_plantillas',
     breadcrumb: { label: 'Volver a Productos', href: '/productos' },
     title: isEdit ? `Plantilla: ${pt.nombre}` : 'Nueva Plantilla de Producto',
     subtitle: isEdit
       ? `${esc(pt.categoria || '')} · ${esc(pt.udm || 'unidades')}${pt.codigo ? ` · SKU ${esc(pt.codigo)}` : ''}`
       : 'Configurá datos maestros, roles, atributos de variantes y precios/stock.',
-    actions: [
-      {
-        label: isEdit ? 'Guardar Plantilla y Sincronizar Variantes' : 'Crear Plantilla',
-        primary: true,
-        onClick: () => root.querySelector('#form-plantilla')?.requestSubmit(),
-      },
-      ...(isEdit ? [
-        { label: 'Operar Stock', href: '/operaciones-stock' },
-        { label: '+ Nueva Plantilla', href: '/plantillas/nueva' },
-      ] : []),
-    ],
+    statusbar: {
+      actions: [
+        {
+          label: isEdit ? 'Guardar Plantilla y Sincronizar Variantes' : 'Crear Plantilla',
+          primary: true,
+          onClick: () => savePlantilla(),
+        },
+        ...(isEdit ? [
+          { label: 'Ajustar / Cargar Stock', onClick: () => openAjusteStockModal({ plantillaId: id, onSaved: () => renderPlantillaFormView({ id }) }) },
+          { label: 'Operar Stock', href: '/operaciones-stock' },
+          { label: '+ Nueva Plantilla', href: '/plantillas/nueva' },
+        ] : []),
+      ],
+    },
     kpis: isEdit ? [
       { label: 'Variantes activas', value: String(variantes.length) },
       { label: 'Stock Físico total', value: `${fmtNum(totalStock)} ${pt.udm || ''}`, tone: totalStock > 0 ? 'success' : 'default' },
       { label: 'Costo promedio', value: fmtMoney(avgCosto) },
       { label: 'Precio venta', value: fmtMoney(avgPrecio) },
     ] : [],
-    tabs,
-    sidebarPosition: 'bottom',
-    sidebarHtml: isEdit ? '<div id="plantilla-meta-panel"></div>' : '',
-    onMountSidebar: (el) => {
-      if (!isEdit) return;
-      renderMetaPanel(el.querySelector('#plantilla-meta-panel'), {
-        entidadTipo: 'plantilla',
-        entidadId: id,
-        titulo: pt.nombre ? `Producto ${pt.nombre}` : 'Producto',
-      });
+    avatarField: 'imagen_url',
+    avatarFallback: (st) => st.nombre || 'Producto',
+    hero: {
+      render: (host, st) => {
+        host.innerHTML = `<h2 class="ve-hero-title-readonly">${esc(st.nombre || 'Nueva Plantilla de Producto')}</h2>`;
+      },
     },
+    state: formState,
+    sheet: {
+      groups: [
+        {
+          title: 'Datos Principales',
+          fields: [
+            { name: 'codigo', label: 'Código / Prefijo SKU', type: 'text', placeholder: 'Ej: MOD-01, INS-001' },
+            { name: 'nombre', label: 'Nombre', type: 'text', required: true, placeholder: 'Ej: Producto Modelo A / Insumo Base' },
+            {
+              name: 'tipo',
+              label: 'Tipo',
+              type: 'select',
+              required: true,
+              options: [
+                { value: 'almacenable', label: 'Almacenable' },
+                { value: 'consumible', label: 'Consumible' },
+                { value: 'servicio', label: 'Servicio' },
+              ],
+            },
+            {
+              name: 'categoria',
+              label: 'Categoría',
+              widget: 'many2one',
+              required: true,
+              placeholder: 'Buscar o crear categoría...',
+              options: () => categorias.map(c => {
+                const lbl = c.display_name || (c.padre_nombre ? `${c.padre_nombre} / ${c.nombre}` : c.nombre);
+                return { value: lbl, label: lbl, raw: c };
+              }),
+              onCreate: async (q) => {
+                const created = await quickCreateCategoria(q);
+                if (created) {
+                  categorias.push(created.raw);
+                  formState.categoria = created.value;
+                }
+                return created;
+              },
+            },
+            {
+              name: 'udm',
+              label: 'Unidad de Medida',
+              type: 'select',
+              required: true,
+              options: unidades.map(u => ({ value: u.nombre, label: u.nombre })),
+            },
+            {
+              name: 'moneda',
+              label: 'Moneda Referencia',
+              type: 'select',
+              options: [
+                { value: 'ARS', label: 'ARS — Peso Argentino' },
+                { value: 'USD', label: 'USD — Dólar' },
+              ],
+            },
+            { name: 'peso_kg', label: 'Peso Unitario (kg)', type: 'number', step: 0.001, min: 0 },
+            {
+              name: '_roles',
+              label: 'Roles y Trazabilidad',
+              type: 'custom',
+              full: true,
+              render: (host, state) => {
+                host.innerHTML = `
+                  <div class="sx-473234">
+                    <label class="checkbox-inline nowrap-m0">
+                      <input type="checkbox" id="pt-se-fabrica" ${state.se_fabrica ? 'checked' : ''} />
+                      <span>Se fabrica</span>
+                    </label>
+                    <label class="checkbox-inline nowrap-m0">
+                      <input type="checkbox" id="pt-se-compra" ${state.se_compra ? 'checked' : ''} />
+                      <span>Se compra</span>
+                    </label>
+                    <label class="checkbox-inline nowrap-m0">
+                      <input type="checkbox" id="pt-se-vende" ${state.se_vende ? 'checked' : ''} />
+                      <span>Se vende</span>
+                    </label>
+                    <label class="checkbox-inline nowrap-m0">
+                      <input type="checkbox" id="pt-req-lote" ${state.requiere_lote ? 'checked' : ''} />
+                      <span>Requiere lote</span>
+                    </label>
+                  </div>
+                `;
+                host.querySelector('#pt-se-fabrica')?.addEventListener('change', (e) => { state.se_fabrica = e.target.checked; });
+                host.querySelector('#pt-se-compra')?.addEventListener('change', (e) => { state.se_compra = e.target.checked; });
+                host.querySelector('#pt-se-vende')?.addEventListener('change', (e) => { state.se_vende = e.target.checked; });
+                host.querySelector('#pt-req-lote')?.addEventListener('change', (e) => { state.requiere_lote = e.target.checked; });
+              },
+            },
+          ],
+        },
+        {
+          title: 'Impuestos, Abastecimiento y Contabilidad',
+          fields: [
+            {
+              name: 'impuestos_venta_ids',
+              label: 'Impuestos de Venta',
+              widget: 'tags',
+              placeholder: 'Seleccionar impuestos de venta (IVA, Internos, Percepciones)...',
+              options: impuestosVentaOpts,
+            },
+            {
+              name: 'impuestos_compra_ids',
+              label: 'Impuestos de Compra',
+              widget: 'tags',
+              placeholder: 'Seleccionar impuestos de compra (IVA, Percepciones, Tasas)...',
+              options: impuestosCompraOpts,
+            },
+            {
+              name: 'proveedor_id',
+              label: 'Proveedor por Defecto',
+              widget: 'many2one',
+              relation: 'contactos',
+              detailRoute: '/contactos/:id',
+              placeholder: 'Buscar o crear proveedor...',
+              options: () => proveedores.map(p => ({ value: String(p.id), label: p.nombre, sublabel: p.cuit || '', raw: p })),
+              onCreate: async (q) => {
+                const created = await quickCreateProveedor(q);
+                if (created) {
+                  proveedores.push(created.raw);
+                  formState.proveedor_id = created.value;
+                }
+                return created;
+              },
+            },
+            { name: 'lead_time_dias', label: 'Plazo de Entrega (días)', type: 'number', min: 0, step: 1 },
+            {
+              name: 'cuenta_venta_id',
+              label: 'Cuenta de Ventas',
+              type: 'select',
+              options: [
+                { value: '', label: '-- Por defecto (4.1.01) --' },
+                ...cuentasIngreso.map(c => ({ value: String(c.id), label: `${c.codigo} · ${c.nombre}` })),
+              ],
+            },
+            {
+              name: 'cuenta_compra_id',
+              label: 'Cuenta de Compras',
+              type: 'select',
+              options: [
+                { value: '', label: '-- Por defecto (5.1.01) --' },
+                ...cuentasEgreso.map(c => ({ value: String(c.id), label: `${c.codigo} · ${c.nombre}` })),
+              ],
+            },
+            ...(!isEdit ? [
+              { name: 'costo', label: 'Costo Inicial', type: 'number', step: 0.01, min: 0 },
+              { name: 'precio', label: 'Precio Inicial', type: 'number', step: 0.01, min: 0 },
+            ] : []),
+          ],
+        },
+      ],
+      tabs,
+    },
+    meta: isEdit ? {
+      entidadTipo: 'plantilla',
+      entidadId: id,
+      titulo: pt.nombre ? `Producto ${pt.nombre}` : 'Producto',
+      record: pt,
+    } : null,
     onAfterMount: () => {
       const attrMultiSelects = new Map();
-      const syncSelectedAttrsFromDom = () => {
+      syncSelectedAttrsFromDom = () => {
         selectedAttrMap.clear();
         for (const [attr, ms] of attrMultiSelects.entries()) {
           const vals = ms.getValues();
@@ -441,62 +570,9 @@ export async function renderPlantillaFormView({ id } = {}) {
       });
       renderAttrsBox();
 
-      mountCombobox(root.querySelector('#pt-cat-combo'), {
-        name: 'categoria',
-        required: true,
-        value: pt.categoria || '',
-        placeholder: 'Buscar o crear categoría...',
-        items: categorias.map(c => {
-          const lbl = c.display_name || (c.padre_nombre ? `${c.padre_nombre} / ${c.nombre}` : c.nombre);
-          return { value: lbl, label: lbl, raw: c };
-        }),
-        onSelect: (it) => { if (it) pt.categoria = it.value; },
-        onCreate: async (q) => {
-          const created = await quickCreateCategoria(q);
-          if (created) {
-            categorias.push(created.raw);
-            pt.categoria = created.value;
-          }
-          return created;
-        },
-      });
-
-      const descEditor = mountRichEditor(root.querySelector('#plt-descripcion-editor'), {
+      descEditor = mountRichEditor(root.querySelector('#plt-descripcion-editor'), {
         value: pt.descripcion || '',
         placeholder: 'Detalles técnicos, materiales, links, imágenes, videos o archivos...',
-      });
-
-      const msVenta = mountMultiSelect(root.querySelector('#pt-imp-venta-multi'), {
-        name: 'impuestos_venta_ids',
-        values: pt.impuestos_venta_ids || [],
-        placeholder: 'Seleccionar impuestos de venta (IVA, Internos, Percepciones)...',
-        items: impuestosVentaOpts,
-        onChange: (vals) => { pt.impuestos_venta_ids = vals.map(Number); },
-      });
-
-      const msCompra = mountMultiSelect(root.querySelector('#pt-imp-compra-multi'), {
-        name: 'impuestos_compra_ids',
-        values: pt.impuestos_compra_ids || [],
-        placeholder: 'Seleccionar impuestos de compra (IVA, Percepciones, Tasas)...',
-        items: impuestosCompraOpts,
-        onChange: (vals) => { pt.impuestos_compra_ids = vals.map(Number); },
-      });
-
-      mountCombobox(root.querySelector('#pt-prov-combo'), {
-        name: 'proveedor_id',
-        value: pt.proveedor_id || '',
-        placeholder: 'Buscar o crear proveedor...',
-        items: proveedores.map(p => ({ value: String(p.id), label: p.nombre, sublabel: p.cuit || '', raw: p })),
-        getDetailUrl: (it) => `/contactos/${it.value}`,
-        onSelect: (it) => { pt.proveedor_id = it ? it.value : ''; },
-        onCreate: async (q) => {
-          const created = await quickCreateProveedor(q);
-          if (created) {
-            proveedores.push(created.raw);
-            pt.proveedor_id = created.value;
-          }
-          return created;
-        },
       });
 
       root.querySelector('#pt-img-file')?.addEventListener('change', async (e) => {
@@ -521,69 +597,11 @@ export async function renderPlantillaFormView({ id } = {}) {
         if (f) f.value = '';
       });
 
-      const getPltCustomFields = renderCustomFieldsSection(
+      getPltCustomFields = renderCustomFieldsSection(
         root.querySelector('#plt-custom-fields-host'),
         pltCfDefs,
         pt.custom_fields || {},
       );
-
-      root.querySelector('#form-plantilla')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        syncSelectedAttrsFromDom();
-        const atributos = Array.from(selectedAttrMap.entries())
-          .map(([atributo, vals]) => ({ atributo, valores: Array.from(vals) }))
-          .filter(a => a.valores.length > 0);
-
-        const impVentaIds = msVenta.getValues().map(Number).filter(n => n > 0);
-        const impCompraIds = msCompra.getValues().map(Number).filter(n => n > 0);
-        const selectedVentaIva = (todosImpuestos || []).find(i => impVentaIds.includes(Number(i.id)) && i.tipo === 'iva');
-        const selectedCompraIva = (todosImpuestos || []).find(i => impCompraIds.includes(Number(i.id)) && i.tipo === 'iva');
-
-        const payload = {
-          codigo: fd.get('codigo'),
-          nombre: fd.get('nombre'),
-          descripcion: descEditor ? descEditor.getHtml() : '',
-          tipo: fd.get('tipo'),
-          categoria: fd.get('categoria'),
-          udm: fd.get('udm'),
-          requiere_lote: fd.get('requiere_lote') === 'on' ? 1 : 0,
-          alicuota_iva: selectedVentaIva ? Number(selectedVentaIva.alicuota_defecto) : defaultIva,
-          alicuota_iva_compra: selectedCompraIva ? Number(selectedCompraIva.alicuota_defecto) : defaultIvaCompra,
-          impuestos_venta_ids: impVentaIds,
-          impuestos_compra_ids: impCompraIds,
-          proveedor_id: fd.get('proveedor_id') ? Number(fd.get('proveedor_id')) : null,
-          lead_time_dias: Math.max(0, Number(fd.get('lead_time_dias')) || 0),
-          se_fabrica: fd.get('se_fabrica') === 'on' ? 1 : 0,
-          se_compra: fd.get('se_compra') === 'on' ? 1 : 0,
-          se_vende: fd.get('se_vende') === 'on' ? 1 : 0,
-          cuenta_venta_id: fd.get('cuenta_venta_id') ? Number(fd.get('cuenta_venta_id')) : null,
-          cuenta_compra_id: fd.get('cuenta_compra_id') ? Number(fd.get('cuenta_compra_id')) : null,
-          moneda: fd.get('moneda') || 'ARS',
-          peso_kg: Math.max(0, Number(fd.get('peso_kg')) || 0),
-          imagen_data: pt.imagen_data || '',
-          atributos,
-          custom_fields: getPltCustomFields(),
-        };
-        if (!isEdit) {
-          payload.costo = Number(fd.get('costo')) || 0;
-          payload.precio = Number(fd.get('precio')) || 0;
-        }
-
-        try {
-          if (isEdit) {
-            await api(`/api/plantillas/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
-            toast('Plantilla y variantes actualizadas');
-            await renderPlantillaFormView({ id });
-          } else {
-            const res = await api('/api/plantillas', { method: 'POST', body: JSON.stringify(payload) });
-            toast('Plantilla creada');
-            navigate(`/plantillas/${res.id}`);
-          }
-        } catch (err) {
-          toast(err.message, true);
-        }
-      });
 
       const variantesSheetEl = root.querySelector('#pt-variantes-sheet');
       if (variantesSheetEl) {
@@ -817,16 +835,18 @@ export async function renderPlantillaFormView({ id } = {}) {
           { value: '', label: '-- Seleccionar proveedor --' },
           ...(proveedores || []).map(pr => ({ value: String(pr.id), label: pr.nombre })),
         ];
-        const varOptions = [
-          { value: '', label: 'Toda la plantilla' },
-          ...(variantes || []).map(v => ({ value: String(v.id), label: v.nombre })),
-        ];
+        const varOptions = (variantes || []).map(v => ({ value: String(v.id), label: v.nombre }));
+        const varNameById = new Map((variantes || []).map(v => [String(v.id), v.nombre]));
+        const getTarifaVarIds = (r) => {
+          if (Array.isArray(r.producto_ids) && r.producto_ids.length) return r.producto_ids.map(String);
+          return r.producto_id ? [String(r.producto_id)] : [];
+        };
         renderSpreadsheetTable(tarifasSheetEl, {
           rows: tarifasCompra || [],
           getRowId: (r) => r.id,
           defaultNewRow: () => ({
             contacto_id: '',
-            producto_id: '',
+            producto_ids: [],
             codigo_proveedor: '',
             precio: 0,
             cantidad_minima: 1,
@@ -844,12 +864,17 @@ export async function renderPlantillaFormView({ id } = {}) {
                 : `<strong>${esc(r.proveedor_nombre || '-')}</strong>`,
             },
             {
-              key: 'producto_id',
+              key: 'producto_ids',
               label: 'Alcance',
-              type: 'select',
+              type: 'chips',
+              placeholder: 'Toda la plantilla (o elegir variantes)...',
               options: varOptions,
-              getValue: (r) => String(r.producto_id || ''),
-              render: (r) => r.producto_id ? esc(r.producto_nombre || '-') : '<span class="badge badge-muted">Toda la plantilla</span>',
+              getValue: getTarifaVarIds,
+              render: (r) => {
+                const ids = getTarifaVarIds(r);
+                if (!ids.length) return '<span class="badge badge-muted">Toda la plantilla</span>';
+                return ids.map(vid => `<span class="badge badge-warn sx-4aa43e">${esc(varNameById.get(vid) || r.producto_nombre || `#${vid}`)}</span>`).join('');
+              },
             },
             {
               key: 'codigo_proveedor',
@@ -892,12 +917,13 @@ export async function renderPlantillaFormView({ id } = {}) {
               toast('Seleccioná un proveedor para agregar la tarifa', true);
               return false;
             }
+            const prodIds = getTarifaVarIds(row).map(Number).filter(n => n > 0);
             try {
               await api('/api/producto-proveedores', {
                 method: 'POST',
                 body: {
                   plantilla_id: Number(id),
-                  producto_id: row.producto_id ? Number(row.producto_id) : null,
+                  producto_ids: prodIds,
                   contacto_id: contactoId,
                   codigo_proveedor: row.codigo_proveedor || '',
                   precio: Number(row.precio || 0),
@@ -914,13 +940,13 @@ export async function renderPlantillaFormView({ id } = {}) {
           },
           onCellChange: async ({ row }) => {
             if (!row.id || row.__isNew) return;
+            const prodIds = getTarifaVarIds(row).map(Number).filter(n => n > 0);
             try {
-              await api('/api/producto-proveedores', {
-                method: 'POST',
+              await api(`/api/producto-proveedores/${row.id}`, {
+                method: 'PUT',
                 body: {
-                  id: row.id,
                   plantilla_id: Number(id),
-                  producto_id: row.producto_id ? Number(row.producto_id) : null,
+                  producto_ids: prodIds,
                   contacto_id: Number(row.contacto_id),
                   codigo_proveedor: row.codigo_proveedor || '',
                   precio: Number(row.precio || 0),
@@ -944,6 +970,22 @@ export async function renderPlantillaFormView({ id } = {}) {
               toast(err.message, true);
             }
           },
+        });
+      }
+
+      const recEl = root.querySelector('#pt-recetas-table');
+      if (recEl) {
+        renderDataTable(recEl, {
+          rows: recetas || [],
+          selectable: false,
+          paginate: false,
+          emptyText: 'Sin recetas todavía.',
+          columns: [
+            { label: 'Receta', render: r => `<strong>${esc(r.nombre)}</strong>` },
+            { label: 'Estado', render: r => r.activa ? '<span class="badge badge-ok">Activa</span>' : '<span class="badge badge-muted">Inactiva</span>' },
+            { label: 'Líneas', align: 'right', render: r => String(r.lineas_count ?? 0) },
+            { label: 'Acciones', render: r => renderActionBtn({ icon: 'view', title: 'Abrir receta', href: `/recetas/${r.id}` }) },
+          ],
         });
       }
 

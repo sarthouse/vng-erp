@@ -1,0 +1,206 @@
+# Especificaciones Técnicas — Vanguard Production
+
+> Especificación de modelos de datos (`src/db/models.js`), endpoints REST (`src/routes/`), localización fiscal Argentina (`src/services/afip/fiscalRules.js`) y contratos de los motores UI (`public/lib/engine/`).
+
+---
+
+## 1. Modelo de Datos (`MODELS` y `VIEWS` en `src/db/models.js`)
+
+### Diagrama Entidad-Relación (Núcleo ERP / MES)
+
+```mermaid
+erDiagram
+    PRODUCTO_PLANTILLAS ||--o{ PRODUCTOS : "variantes/SKU"
+    PRODUCTO_PLANTILLAS ||--o{ RECETAS : "formula"
+    RECETAS ||--o{ RECETA_LINEAS : "insumos"
+    RECETAS ||--o{ RECETA_ETAPAS : "etapas"
+    PEDIDOS ||--o{ PEDIDO_LINEAS : "detalle"
+    PEDIDOS ||--o{ ORDENES_PRODUCCION : "lanza"
+    ORDENES_PRODUCCION ||--o{ ORDEN_LINEAS : "items"
+    ORDENES_PRODUCCION ||--o{ ORDEN_ETAPAS : "avance"
+
+    PRODUCTOS ||--o{ STOCK_QUANTS : "saldo"
+    UBICACIONES ||--o{ STOCK_QUANTS : "almacena"
+    LOTES ||--o{ STOCK_QUANTS : "traza"
+    OPERACIONES_STOCK ||--o{ OPERACION_STOCK_LINEAS : "items"
+    OPERACIONES_STOCK ||--o{ MOVIMIENTOS_STOCK : "ledger"
+
+    CONTACTOS ||--o{ VENTAS : "cliente"
+    VENTAS ||--o{ VENTA_LINEAS : "items"
+    CONTACTOS ||--o{ ORDENES_COMPRA : "proveedor"
+    ORDENES_COMPRA ||--o{ COMPRAS : "factura"
+    COMPRAS ||--o{ COMPRA_LINEAS : "items"
+
+    COBROS ||--o{ COBRO_LINEAS : "medios"
+    PAGOS ||--o{ PAGO_LINEAS : "medios"
+    ASIENTOS ||--o{ ASIENTO_LINEAS : "partida doble"
+    PLAN_CUENTAS ||--o{ ASIENTO_LINEAS : "imputa"
+```
+
+### Mapa completo de Tablas por Dominio (`MODELS`)
+
+| Dominio | Tablas |
+|---|---|
+| **Sistema / Auth / Meta** | `usuarios`, `grupos`, `sesiones`, `password_resets`, `notas_internas`, `adjuntos`, `empresa_config`, `puntos_venta`, `secuencias`, `jurisdicciones`, `afip_xml_logs`, `custom_field_defs` |
+| **Catálogo y Precios** | `categorias`, `unidades_medida`, `variantes`, `producto_plantillas`, `productos`, `producto_variantes`, `plantilla_impuestos`, `producto_historial_precios`, `producto_proveedores`, `terminos_pago`, `metodos_pago`, `listas_precios`, `lista_precio_items` |
+| **Contactos y Reglas** | `contactos`, `metodos_envio`, `cupones`, `recargos_pago`, `impuestos_config`, `padron_alicuotas` |
+| **Inventario** | `ubicaciones`, `lotes`, `stock_quants`, `movimientos_stock`, `operaciones_stock`, `operacion_stock_lineas` |
+| **Producción** | `etapas_config`, `recetas`, `receta_etapas`, `receta_lineas`, `receta_linea_variantes`, `pedidos`, `pedido_lineas`, `pedido_insumos`, `entregas`, `entrega_lineas`, `presupuestos`, `presupuesto_lineas`, `presupuesto_items`, `ordenes_produccion`, `orden_lineas`, `orden_etapas` |
+| **Comercial** | `compras`, `compra_lineas`, `compra_impuestos`, `ventas`, `venta_lineas`, `venta_impuestos`, `ordenes_compra`, `orden_compra_lineas` |
+| **Tesorería, Contabilidad y Activos** | `cuentas`, `diarios`, `plan_cuentas`, `cobros`, `cobro_lineas`, `pagos`, `pago_lineas`, `pago_retenciones`, `cheques`, `imputaciones`, `flujo_proyecciones`, `asientos`, `asiento_lineas`, `cotizaciones_moneda`, `extracto_movimientos`, `cierres_ejercicio`, `activos_fijos`, `activo_amortizaciones` |
+| **RRHH y Tareas** | `empleados`, `empleado_licencias`, `nomina_conceptos`, `liquidaciones_sueldos`, `liquidacion_recibos`, `liquidacion_recibo_lineas`, `tareas` |
+| **E-Commerce (Woo & MeLi)** | `woo_config`, `woo_clientes`, `woo_productos`, `woo_pedidos`, `woo_cupones`, `woo_descuentos`, `woo_metodos_envio`, `woo_metodos_pago`, `woo_sync_logs`, `meli_config`, `meli_publicaciones`, `meli_ordenes`, `meli_sync_logs` |
+
+**Vistas SQL (`VIEWS`):**
+- `v_producto_stock`: suma `stock_quants.cantidad` en ubicaciones `interna` y `dedicada`.
+- `v_plantillas`: `producto_plantillas` con categoría y unidad de medida resueltas.
+- `v_productos`: variantes (`productos`) con stock físico agregado.
+
+---
+
+## 2. Catálogo de Endpoints REST (`/api/*`)
+
+La autorización RBAC por prefijo se resuelve en `src/routes/api.js` (donde `GET` exige `*.ver` y `POST/PUT/DELETE` exigen `*.editar`, salvo excepciones explícitas).
+
+### Auth, Bases de Datos y Meta
+
+| Método | Ruta | Permiso | Servicio / Descripción |
+|---|---|---|---|
+| `GET/POST` | `/api/auth/status`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, `/api/auth/setup`, `/api/auth/register`, `/api/auth/forgot-password`, `/api/auth/reset-password` | Público / Sesión | `authService` — Ciclo de sesión HMAC (`calc_sid`) y setup inicial |
+| `GET/POST/PUT/DELETE` | `/api/permisos`, `/api/grupos`, `/api/grupos/:id`, `/api/usuarios`, `/api/usuarios/:id` | `sistema.usuarios` | `authService` — Administración RBAC |
+| `GET/POST/DELETE` | `/api/databases/*` (`/current`, `/unlock`, `/select`, etc.) | `DB_MASTER_KEY` | `dbManagerService` — Multi-base SQLite (`calc_db`) |
+| `GET/POST/DELETE` | `/api/notas`, `/api/adjuntos`, `/api/auditoria` | Sesión | `metaService` — Notas internas, adjuntos y auditoría |
+
+### Configuración, Catálogo, Intercambio JSON y AFIP
+
+| Método | Ruta | Permiso | Servicio / Descripción |
+|---|---|---|---|
+| `GET/PUT/POST/DELETE` | `/api/config`, `/api/empresa`, `/api/categorias`, `/api/unidades`, `/api/variantes`, `/api/puntos-venta`, `/api/secuencias`, `/api/impuestos`, `/api/etapas`, `/api/custom-fields` | Lectura sesión / Escritura `sistema.config` | `configService`, `customFieldService` |
+| `POST` | `/api/importar/{contactos,proveedores,productos,clientes}` | `sistema.config` | `importService` — Importación CSV atómica |
+| `GET/POST` | `/api/json/entidades`, `/api/json/plantilla/:entidad`, `/api/json/exportar/:entidad`, `/api/json/importar/:entidad` | `sistema.config` | `jsonExchangeService` — Intercambio JSON round-trip |
+| `GET/POST/PUT` | `/api/afip/{config,generar-keys,csr/download,subir-crt,entorno,estado,padron/:cuit,xml,xml/:id/download}` | `sistema.config` | `afipService` — Certificados, Padrón A5 y logs XML |
+
+### Inventario, Producción y Tareas
+
+| Método | Ruta | Permiso | Servicio / Descripción |
+|---|---|---|---|
+| `GET/POST/PUT/DELETE` | `/api/plantillas/*`, `/api/productos/*`, `/api/productos/:id/historial-precios` | `inventario.ver` / `inventario.editar` | `ProductoService` |
+| `GET/POST/PUT/DELETE` | `/api/ubicaciones/*`, `/api/lotes/*`, `/api/stock-quants`, `/api/movimientos-stock`, `/api/inventario/*` | `inventario.ver` / `inventario.editar` | `InventarioBaseService` |
+| `GET/POST/PUT/DELETE` | `/api/operaciones-stock`, `/api/operaciones-stock/:id/{confirmar,anular,archivar}`, `/api/remitos` | `inventario.ver` / `inventario.editar` | `OperacionStockService` |
+| `GET/POST/PUT/DELETE` | `/api/recetas/*`, `/api/curva/*`, `/api/presupuestos/*`, `/api/pedidos/*`, `/api/ordenes/*`, `/api/orden-etapas/*`, `/api/cronograma-compras`, `/api/pendientes` | `produccion.ver` / `produccion.editar` | `recetaService`, `curvaService`, `PresupuestoService`, `PedidoService`, `ProduccionService` (`POST/PUT/DELETE /api/entregas` → `410 Gone`) |
+| `GET/POST/PUT/DELETE` | `/api/tareas`, `/api/tareas/responsables`, `/api/tareas/:id` | Sesión | `tareaService` |
+
+### Comercial, Finanzas, Fiscal, RRHH e Integraciones
+
+| Método | Ruta | Permiso | Servicio / Descripción |
+|---|---|---|---|
+| `GET/POST/PUT/DELETE` | `/api/contactos/*` | `comercial.ver` / `comercial.editar` | `ContactoService` |
+| `GET/POST/PUT/DELETE` | `/api/ventas/*`, `/api/ventas/:id/{cae,archivar,nota-credito}`, `/api/ventas/{envios,cupones,recargos}` | `comercial.ver` / `comercial.editar` | `VentaService`, `comercialReglasService` |
+| `GET/POST/PUT/DELETE` | `/api/terminos-pago/*`, `/api/metodos-pago/*`, `/api/listas-precios/*`, `/api/producto-proveedores/*` | `comercial.ver` / `comercial.editar` | `condicionesComercialesService` |
+| `GET/POST/PUT/DELETE` | `/api/compras/*`, `/api/compras/constatar`, `/api/compras/:id/{confirmar,anular,archivar,nota-credito,constatar}` | `comercial.ver` / `comercial.editar` | `CompraService` |
+| `GET/POST/PUT/DELETE` | `/api/ordenes-compra/*`, `/api/ordenes-compra/:id/{lineas,enviar,cancelar,convertir-compra}` | `comercial.ver` / `comercial.editar` | `OrdenCompraService` |
+| `GET/POST/PUT/DELETE` | `/api/tesoreria/{cuentas,cobros,pagos,cheques,imputaciones,transferencias,proyecciones}/*` | `tesoreria.ver` / `tesoreria.editar` | `CuentasService`, `CobrosService`, `PagosService`, `ChequeService`, `ImputacionService` |
+| `GET/POST/PUT/DELETE` | `/api/tesoreria/{asientos,balance,libro-mayor,estado-resultados,plan-cuentas,diarios}/*` | `contabilidad.ver` / `contabilidad.editar` | `AsientoService`, `CuentasService` |
+| `GET/POST/PUT/DELETE` | `/api/fiscal/*` (`jurisdicciones`, `padron`, `libro-iva`, `sicore`, `sifere`, `posicion-iva`, `conciliacion`, `cotizaciones`, `cierres`), `/api/activos/*` | `contabilidad.ver` / `contabilidad.editar` | `libroIvaService`, `contabilidadAvanzadaService`, `ActivoFijoService` |
+| `GET/POST/PUT/DELETE` | `/api/nomina/{parametros,conceptos,empleados,licencias,liquidaciones,recibos,recibo-lineas}/*` | `rrhh.ver` / `rrhh.editar` | `NominaService`, `libroSueldosDigitalService` |
+| `GET/POST/PUT` | `/api/woo/*`, `/api/meli/*` | `sistema.config` (`/config`, `/oauth`) / `comercial.*` | `wooService`, `meliService` |
+
+### Impresión PDF (`POST`, respuesta `application/pdf` inline)
+
+| Ruta | Servicio | Documento |
+|---|---|---|
+| `/api/print/remito-pdf` | `remitoPdfService` | Remito X / R (CAI automático desde `puntos_venta`) |
+| `/api/print/venta-pdf` | `ventaPdfService` | Factura / NC / ND (A4/ticket80/ticket58, QR AFIP, RG 5003) |
+| `/api/print/presupuesto-pdf` | `presupuestoPdfService` | Presupuesto de producción |
+| `/api/print/orden-pdf` | `ordenPdfService` | Orden de producción |
+| `/api/print/cuenta-corriente-pdf` | `cuentaCorrientePdfService` | Extracto de cuenta corriente |
+| `/api/print/existencias-pdf` | `existenciasPdfService` | Existencias valorizadas multipágina |
+| `/api/print/tesoreria-pdf` | `tesoreriaPdfService` | Recibo de cobro / Orden de pago |
+
+---
+
+## 3. Especificación Fiscal Argentina (`fiscalRules.js` + `jurisdicciones.js`)
+
+### Matriz Emisor × Receptor (`resolveLetraFiscal`)
+
+| Emisor (`condicion_iva`) | Receptor | Letra obligatoria | Notas normativas |
+|---|---|---|---|
+| **Responsable Inscripto (`RI`)** | `RI` o `MONO` | **`A`** (o `M`) | Si receptor es `MONO`, `isFacturaAMonotributo()` activa leyenda obligatoria **RG 5003/21** |
+| **Responsable Inscripto (`RI`)** | `CF`, `EXENTO`, `NO_ALCANZADO`, `OTRO` | **`B`** | RG 1415 |
+| **Monotributista / Exento / No Alcanzado** | Cualquiera | **`C`** | RG 1415 |
+| Comprobantes internos (`caracter = 'interno'`) | Cualquiera | **`X`** | `FX`, `NCX`, `NDX`, `INT` (sin validez fiscal ARCA) |
+
+- **Jurisdicciones SSOT (`public/lib/jurisdicciones.js`):** 24 jurisdicciones argentinas con `codigo` SIFERE (`901`–`924`), `letra` ISO 3166-2:AR (`C`, `B`, `K`, etc. usada por WooCommerce/MeLi) y `nombre`.
+- **Retenciones / Percepciones:** calculadas desde `impuestos_config` y `padron_alicuotas`, registradas en `pago_retenciones` y exportables para **Libro IVA Digital**, **SICORE** y **SIFERE**.
+
+---
+
+## 4. Contratos de Motores UI (`public/lib/engine/`)
+
+### `renderDataTable(container, opts)` (`tableEngine.js`)
+
+| Opción | Tipo / Default | Descripción |
+|---|---|---|
+| `columns` | `Array<{ key, label, render?, sortValue?, align?, hidden?, lock?, resizable? }>` | Definición de columnas (`lock: true` impide ocultarla; ocultar/mostrar y anchos se persisten en `localStorage` por `tableKey`) |
+| `rows` | `Array<object>` | Filas a renderizar |
+| `selectable`, `getRowId`, `bulkActions` | `true`, `fn`, `Array<{ label, onClick(ids) }>` | Selección múltiple (Shift+Click) y acciones masivas |
+| `sortable`, `resizable`, `paginate`, `pageSize`, `pageSizeOptions` | `true`, `true`, `true`, `25`, `[25, 50, 100, 0]` | Ordenamiento, redimensionamiento manual de ancho (`min-width: 60px`) con botón **"Restaurar columnas y anchos"**, y paginación client-side |
+| `groupBy`, `groupByOptions`, `defaultCollapsed`, `renderGroupRow` | `null`, `[]`, `false`, `null` | Agrupamiento jerárquico desplegable |
+| `exportFilename` | `'seleccion.csv'` | Nombre del CSV exportable |
+
+### `renderHierarchyTree(container, opts)` (`viewsEngine.js`)
+
+| Opción | Tipo / Default | Descripción |
+|---|---|---|
+| `items`, `idKey`, `parentKey` | `Array`, `'id'`, `'parent_id'` | Armado de árbol `O(N)` en memoria con `Map` |
+| `searchable`, `searchPlaceholder`, `getSearchText` | `false`, `'Buscar...'`, `fn` | Búsqueda en vivo que expande automáticamente los nodos padre coincidentes |
+| `onAddChild`, `addChildLabel` | `fn \| null`, `'+ Sub-elemento'` | Acción inline por rama para crear nodos hijos directamente |
+| `renderNode`, `emptyText` | `(item, depth) => html`, `string` | Renderizado de cada nodo (todo texto dinámico escapado con `esc()`) |
+
+### `mountDetailView(container, opts)` (`detailEngine.js`)
+
+| Opción | Tipo / Default | Descripción |
+|---|---|---|
+| `breadcrumb`, `title`, `subtitle`, `badge` | `Array \| null`, `string`, `string`, `string \| null` | Encabezado de la ficha ERP |
+| `actions`, `steps`, `currentStep` | `Array<{ label, primary?, href?, className?, onClick? }>`, `Array`, `string` | Barra de estado (`.ve-detail-statusbar`) con acciones y stepper |
+| `smartButtons`, `kpis` | `Array<{ label, count, icon?, href?, onClick? }>`, `[]` | En fichas documentales usar `kpis: []` (regla §7) |
+| `mainHtml`, `tabs`, `defaultTab` | `string`, `Array<{ id, label, html?, render? }>`, `string \| null` | Cuerpo `.ve-doc-sheet` y pestañas con memoria por ruta |
+| `meta` | `{ entidadTipo, entidadId, titulo, record?, render? } \| null` | Inyecta automáticamente la pestaña final **"Auditoría y Notas"** (`id: 'auditoria'`) cuando existen pestañas |
+| `sidebarHtml`, `sidebarPosition`, `onMountSidebar`, `onAfterMount` | `string`, `'right' \| 'bottom'`, `fn`, `fn` | Panel lateral/inferior (ej. `renderMetaPanel`) |
+
+### `mountViewSchema(container, schema)` (`viewEngine.js`)
+
+Motor declarativo basado en esquema (`ViewSchema`) sobre `detailEngine.js` y `tableEngine.js` para fichas y listados sin HTML artesanal ni XML:
+
+| Propiedad de `ViewSchema` | Tipo / Default | Descripción |
+|---|---|---|
+| `title`, `subtitle`, `breadcrumb`, `badge`, `readonly` | `string`, `string`, `object`, `object`, `boolean` | Cabecera de documento y modo lectura/edición |
+| `statusbar`, `kpis`, `smartButtons` | `{ actions, steps, currentStep }`, `Array`, `Array` | Barra de estado con acciones y stepper |
+| `state` | `Object` | Estado reactivo compartido con los campos de `sheet.groups` |
+| `sheet.groups`, `sheet.tabs` | `Array<{ title, columns?, fields: ViewFieldSchema[] }>`, `Array` | Grupos de 2 columnas (`.ve-doc-fields-grid`) y pestañas estilo notebook |
+| `meta` | `{ entidadTipo, entidadId, titulo, record?, render? }` | Inyecta automáticamente la pestaña final **"Auditoría y Notas"** |
+| Widgets en `ViewFieldSchema` | `many2one` \| `tags` \| `stock-indicator` | `many2one` (link en lectura / `mountCombobox` con `detailRoute` en edición), `tags` (`.ve-pill-tag` / `mountMultiSelect`), `stock-indicator` (indicador semáforo en `sheetEngine.js`) |
+| `avatarField`, `hero`, `statusbar.actions[].visible` | `string`, `{ render }`, `fn(state, record)` | Encabezado protagonista con avatar `88x88px` y visibilidad condicional de acciones |
+| `totalsSlot`, `sheet.footerHtml`, `sheet.renderFooter` | `string`, `string`, `fn(host, state)` | Bloque de líneas, totales fiscales o trazabilidad acoplado al pie de la hoja |
+
+**Estándar visual y responsive de `.ve-doc-sheet`:**
+- Todos los controles dentro de `.ve-doc-sheet` y `.form-grid` (`<input>`, `<select>`, `<textarea>`, `.combo-input`, `.ve-ms-control`) usan estilo **subrayado limpio** (`background: transparent; border: none; border-bottom: 1px solid var(--color-border); border-radius: 0; height: var(--control-height)`), reservando las cajas con borde para `renderFilterBar`.
+- En `sheetEngine.js`, las celdas en edición (`td.is-editing`) eliminan el borde de sus inputs internos y marcan el foco únicamente con `box-shadow: inset 0 0 0 2px var(--color-primary)`.
+- Las grillas `.ve-doc-fields-grid` usan `repeat(2, minmax(0, 1fr))` con `min-width: 0` en hijos y colapsan automáticamente a 1 columna en `@media (max-width: 1100px)`.
+- **Vistas migradas a `mountViewSchema`**: `plantillaFormView.js`, `contactosView.js`, `ventasView.js`, `comprasView.js`, `operacionesStockView.js`, `recetaDetalleView.js`, `ordenDetalleView.js`, `pedidoDetalleView.js`, `empleadoDetalleView.js` y `liquidacionDetalleView.js`.
+
+### `renderSpreadsheetTable(container, opts)` (`sheetEngine.js`)
+
+| Opción | Tipo / Default | Descripción |
+|---|---|---|
+| `columns`, `rows`, `getRowId` | `Array`, `Array`, `(r, i) => r?.id ?? i` | Grilla editable inline con navegación por teclado y pegado TSV (`pasteEnabled: true`) |
+| `onCellChange`, `onDeleteRow`, `canDeleteRow`, `onAddRow`, `onCreateRow` | callbacks | Callbacks de mutación inline y fila de alta (`defaultNewRow`) |
+| `tfootHtml`, `tfootId`, `footerHtml`, `extraActions` | `string`, `string`, `string`, `Array` | Totales y acciones al pie |
+| `groupBy`, `renderGroupRow`, `defaultCollapsed` | `string \| fn \| null`, `fn`, `false` | Agrupamiento plegable de líneas |
+
+### `modalEngine.js`
+- `createModal({ title, bodyHtml, footerHtml, size = 'sm', onMount, onCancel })`
+- `showAlertModal(message, { title, okText })`
+- `showConfirmModal(message, opts)` → `Promise<boolean>`
+- `showPromptModal(message, opts)` → `Promise<string | null>`
+- `showFormModal({ title, fields, ... })` → `Promise<object | null>`

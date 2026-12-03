@@ -3,6 +3,7 @@ import { exportRowsToCSV, esc, fmtMoney, fmtNum } from '../../lib/format.js';
 import { renderMetaPanel } from '../../lib/metaPanel.js';
 import { openPdfFromEndpoint } from '../../lib/print/index.js';
 import { mountDetailView } from '../../lib/engine/detailEngine.js';
+import { renderDataTable } from '../../lib/engine/index.js';
 
 export async function renderPresupuestoDetalleView(container, params) {
   const p = await api(`/api/presupuestos/${params.id}`);
@@ -10,44 +11,7 @@ export async function renderPresupuestoDetalleView(container, params) {
   const mainHtml = `
     <div class="card">
       <div class="card-header"><h2>Insumos</h2></div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Producto</th>
-              <th>Categoría</th>
-              <th>Proveedor</th>
-              <th class="num">Precio Unit.</th>
-              <th class="num">Requerido</th>
-              <th class="num">Mín. Compra</th>
-              <th class="num">A Comprar</th>
-              <th>Unidad</th>
-              <th class="num">Subtotal</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${p.items.map(it => `
-              <tr>
-                <td><strong>${esc(it.nombre)}</strong></td>
-                <td>${esc(it.categoria)}</td>
-                <td>${esc(it.proveedor_nombre || '-')}</td>
-                <td class="num">${fmtMoney(it.precio_unitario)}</td>
-                <td class="num">${fmtNum(it.cantidad, 4)}</td>
-                <td class="num">${it.minimo_compra > 0 ? fmtNum(it.minimo_compra, 3) : '-'}</td>
-                <td class="num"><strong>${fmtNum(it.a_comprar ?? it.cantidad, 4)}</strong></td>
-                <td>${esc(it.udm)}</td>
-                <td class="num"><strong>${fmtMoney(it.subtotal)}</strong></td>
-              </tr>
-            `).join('')}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td colspan="8"><strong>Total</strong></td>
-              <td class="num"><strong>${fmtMoney(p.total_monto)}</strong></td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
+      <div id="presupuesto-insumos-table"></div>
       ${p.observaciones ? `<p class="muted sx-404273">Observaciones: ${esc(p.observaciones)}</p>` : ''}
     </div>
   `;
@@ -107,6 +71,25 @@ export async function renderPresupuestoDetalleView(container, params) {
         entidadId: p.id,
         titulo: `Presupuesto #${p.id}`,
         record: p,
+      });
+    },
+    onAfterMount: (rootEl) => {
+      renderDataTable(rootEl.querySelector('#presupuesto-insumos-table'), {
+        rows: p.items || [],
+        selectable: false,
+        paginate: false,
+        emptyText: 'Sin insumos en el presupuesto.',
+        columns: [
+          { label: 'Producto', render: it => `<strong>${esc(it.nombre)}</strong>`, sum: () => '<strong>Total</strong>' },
+          { label: 'Categoría', render: it => esc(it.categoria) },
+          { label: 'Proveedor', render: it => esc(it.proveedor_nombre || '-') },
+          { label: 'Precio Unit.', align: 'right', render: it => fmtMoney(it.precio_unitario) },
+          { label: 'Requerido', align: 'right', render: it => fmtNum(it.cantidad, 4) },
+          { label: 'Mín. Compra', align: 'right', render: it => it.minimo_compra > 0 ? fmtNum(it.minimo_compra, 3) : '-' },
+          { label: 'A Comprar', align: 'right', render: it => `<strong>${fmtNum(it.a_comprar ?? it.cantidad, 4)}</strong>` },
+          { label: 'Unidad', render: it => esc(it.udm) },
+          { label: 'Subtotal', align: 'right', render: it => `<strong>${fmtMoney(it.subtotal)}</strong>`, sum: () => `<strong>${fmtMoney(p.total_monto)}</strong>` },
+        ],
       });
     },
   });

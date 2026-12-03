@@ -1,10 +1,9 @@
 import { api, toast } from '../../lib/api.js';
 import { navigate } from '../../router.js';
 import { esc, fmtMoney, fmtNum, compressImageToDataUrl, mountRichEditor } from '../../lib/format.js';
-import { showConfirmModal, showFormModal, renderSpreadsheetTable } from '../../lib/engine/index.js';
-import { renderMetaPanel } from '../../lib/metaPanel.js';
+import { showConfirmModal, showFormModal, renderSpreadsheetTable, renderDataTable, mountViewSchema } from '../../lib/engine/index.js';
 import { openPdfFromEndpoint } from '../../lib/print/index.js';
-import { mountDetailView } from '../../lib/engine/detailEngine.js';
+import { toProductoOption } from '../../lib/autocomplete.js';
 
 export async function renderRecetaDetalleView({ id }) {
   const root = document.getElementById('app-view');
@@ -66,7 +65,7 @@ export async function renderRecetaDetalleView({ id }) {
   const render = () => {
 
     const headerFormHtml = `
-      <div class="card">
+      <div class="card mb-md">
         <div class="card-header"><h2>Datos de la Receta</h2></div>
         <form id="form-receta-header" class="form-grid">
           <label>
@@ -160,32 +159,7 @@ export async function renderRecetaDetalleView({ id }) {
                 <div class="ve-kpi-value">${fmtMoney(costoGlobal)}</div>
               </div>
             </div>
-            ${byVar.size > 0 ? `
-              <div class="table-wrap">
-                <table class="data-table no-bulk">
-                  <thead>
-                    <tr>
-                      <th>Variante</th>
-                      <th class="num">Insumos Comunes</th>
-                      <th class="num">Insumos Variante</th>
-                      <th class="num">Procesos</th>
-                      <th class="num">Costo Total / u.</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${Array.from(byVar.entries()).map(([varLabel, varCost]) => `
-                      <tr>
-                        <td><span class="badge badge-warn">${esc(varLabel)}</span></td>
-                        <td class="num">${fmtMoney(costoComunes)}</td>
-                        <td class="num">${fmtMoney(varCost)}</td>
-                        <td class="num">${fmtMoney(costoEtapas)}</td>
-                        <td class="num"><strong>${fmtMoney(costoGlobal + varCost)}</strong></td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-            ` : ''}
+            ${byVar.size > 0 ? `<div id="receta-variantes-cost-table"></div>` : ''}
           </div>
         `;
       })()}
@@ -201,7 +175,7 @@ export async function renderRecetaDetalleView({ id }) {
               method: 'POST',
               body: { aplicar: true },
             });
-            toast(`Costo aplicado ($${res.costo_total.toLocaleString('es-AR')} = Insumos $${res.costo_insumos.toLocaleString('es-AR')} + Etapas $${res.costo_etapas.toLocaleString('es-AR')}) en ${res.aplicados} variante(s)`);
+            toast(`Costo aplicado (${fmtMoney(res.costo_total)} = Insumos ${fmtMoney(res.costo_insumos)} + Etapas ${fmtMoney(res.costo_etapas)}) en ${res.aplicados} variante(s)`);
           } catch (err) { toast(err.message, true); }
         },
       },
@@ -250,6 +224,50 @@ export async function renderRecetaDetalleView({ id }) {
       onClick: () => openPdfFromEndpoint(`/api/recetas/${id}/pdf?con_costos=0`, `ficha-taller-${id}.pdf`),
     });
     actions.push({
+      label: 'Duplicar Receta',
+      className: 'btn',
+      onClick: async () => {
+        const vals = await showFormModal({
+          title: 'Duplicar Receta',
+          submitText: 'Duplicar',
+          initialState: {
+            nombre: `${receta.nombre} (Copia)`,
+            referencia: receta.referencia ? `${receta.referencia}-COPIA` : '',
+            plantilla_id: String(receta.plantilla_id),
+            activa: false,
+          },
+          fields: [
+            { name: 'nombre', label: 'Nombre de la nueva receta', type: 'text', required: true },
+            { name: 'referencia', label: 'Referencia / Código', type: 'text' },
+            {
+              name: 'plantilla_id',
+              label: 'Producto / Plantilla',
+              type: 'select',
+              required: true,
+              options: plantillas.map(pt => ({ value: String(pt.id), label: pt.nombre })),
+            },
+            { name: 'activa', label: 'Marcar como receta activa del producto', type: 'checkbox' },
+          ],
+        });
+        if (!vals) return;
+        try {
+          const res = await api(`/api/recetas/${id}/duplicar`, {
+            method: 'POST',
+            body: {
+              nombre: vals.nombre,
+              referencia: vals.referencia || '',
+              plantilla_id: Number(vals.plantilla_id),
+              activa: Boolean(vals.activa),
+            },
+          });
+          toast('Receta duplicada');
+          navigate(`/recetas/${res.id}`);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      },
+    });
+    actions.push({
       label: 'Eliminar Receta',
       className: 'btn btn-danger',
       onClick: async () => {
@@ -264,7 +282,8 @@ export async function renderRecetaDetalleView({ id }) {
       },
     });
 
-    mountDetailView(root, {
+    mountViewSchema(root, {
+      entity: 'recetas',
       breadcrumb: { label: 'Volver a Recetas', href: '/recetas' },
       title: receta.nombre,
       subtitle: `Producto: <strong>${esc(receta.plantilla_nombre)}</strong>${receta.producto_id ? ` · Variante: <strong>${esc(receta.producto_nombre || receta.producto_combinacion)}</strong>` : ''}${receta.referencia ? ` · Ref: <strong>${esc(receta.referencia)}</strong>` : ''}`,
@@ -272,7 +291,7 @@ export async function renderRecetaDetalleView({ id }) {
         text: receta.activa ? 'Activa' : 'Inactiva',
         className: receta.activa ? 'badge-ok' : 'badge-muted',
       },
-      actions,
+      statusbar: { actions },
       smartButtons: [
         { label: 'Insumos', count: lineas.length, onClick: () => root.querySelector('[data-tab-id="insumos"]')?.click() },
         { label: 'Etapas', count: etapas.length, onClick: () => root.querySelector('[data-tab-id="etapas"]')?.click() },
@@ -283,22 +302,21 @@ export async function renderRecetaDetalleView({ id }) {
         { label: 'Costo Total / u.', value: fmtMoney(receta.costo_total_unidad ?? costoBase), tone: 'ok' },
         { label: 'Etapas / Insumos', value: `${etapas.length} / ${lineas.length}` },
       ],
-      tabs: [
-        { id: 'insumos', label: 'Insumos', badge: lineas.length, html: insumosHtml, onMount: () => { activeTab = 'insumos'; } },
-        { id: 'etapas', label: 'Etapas', badge: etapas.length, html: etapasHtml, onMount: () => { activeTab = 'etapas'; } },
-        { id: 'ficha', label: 'Ficha Técnica', html: fichaHtml, onMount: () => { activeTab = 'ficha'; } },
-        { id: 'cabecera', label: 'Cabecera', html: headerFormHtml, onMount: () => { activeTab = 'cabecera'; } },
-      ],
+      record: receta,
+      sheet: {
+        footerHtml: headerFormHtml,
+        tabs: [
+          { id: 'insumos', label: 'Insumos', badge: lineas.length, html: insumosHtml, onMount: () => { activeTab = 'insumos'; } },
+          { id: 'etapas', label: 'Etapas', badge: etapas.length, html: etapasHtml, onMount: () => { activeTab = 'etapas'; } },
+          { id: 'ficha', label: 'Ficha Técnica', html: fichaHtml, onMount: () => { activeTab = 'ficha'; } },
+        ],
+      },
       defaultTab: activeTab,
-      sidebarPosition: 'bottom',
-      sidebarHtml: '<div id="receta-meta-panel"></div>',
-      onMountSidebar: (sidebarEl) => {
-        renderMetaPanel(sidebarEl.querySelector('#receta-meta-panel'), {
-          entidadTipo: 'receta',
-          entidadId: id,
-          titulo: `Receta ${receta.nombre}`,
-          record: receta,
-        });
+      meta: {
+        entidadTipo: 'receta',
+        entidadId: id,
+        titulo: `Receta ${receta.nombre}`,
+        record: receta,
       },
       onAfterMount: (container) => {
         container.querySelector('#hdr-plt-select')?.addEventListener('change', (e) => {
@@ -326,6 +344,34 @@ export async function renderRecetaDetalleView({ id }) {
             toast(err.message, true);
           }
         });
+
+        const varCostHost = container.querySelector('#receta-variantes-cost-table');
+        if (varCostHost) {
+          const comunes = lineas.filter(l => !l.variantes || l.variantes.length === 0);
+          const costoComunes = comunes.reduce((s, l) => s + (Number(l.costo_par) || 0), 0);
+          const costoEtapas = etapas.reduce((s, e) => s + (Number(e.costo_unidad) || 0), 0);
+          const costoGlobal = costoComunes + costoEtapas;
+          const byVar = new Map();
+          for (const l of lineas) {
+            if (!l.variantes || l.variantes.length === 0) continue;
+            for (const v of l.variantes) {
+              const label = typeof v === 'string' ? v : `${v.atributo}: ${v.valor}`;
+              byVar.set(label, (byVar.get(label) || 0) + (Number(l.costo_par) || 0));
+            }
+          }
+          renderDataTable(varCostHost, {
+            rows: Array.from(byVar.entries()).map(([varLabel, varCost]) => ({ varLabel, varCost })),
+            selectable: false,
+            paginate: false,
+            columns: [
+              { label: 'Variante', render: r => `<span class="badge badge-warn">${esc(r.varLabel)}</span>` },
+              { label: 'Insumos Comunes', align: 'right', render: () => fmtMoney(costoComunes) },
+              { label: 'Insumos Variante', align: 'right', render: r => fmtMoney(r.varCost) },
+              { label: 'Procesos', align: 'right', render: () => fmtMoney(costoEtapas) },
+              { label: 'Costo Total / u.', align: 'right', render: r => `<strong>${fmtMoney(costoGlobal + r.varCost)}</strong>` },
+            ],
+          });
+        }
 
         const etapasSheetHost = container.querySelector('#receta-etapas-sheet');
         if (etapasSheetHost) {
@@ -503,7 +549,7 @@ export async function renderRecetaDetalleView({ id }) {
           const usedIds = new Set(lineas.map(l => String(l.producto_id)));
           const availInsumoOpts = insumoProductos
             .filter(p => !usedIds.has(String(p.id)))
-            .map(p => ({ value: String(p.id), label: p.nombre, raw: p }));
+            .map(toProductoOption);
 
           renderSpreadsheetTable(sheetHost, {
             rows: lineas,
@@ -519,11 +565,12 @@ export async function renderRecetaDetalleView({ id }) {
               variantes: [],
             }),
             onCreateRow: async ({ row }) => {
-              if (!row.producto_id) return false;
+              const prodId = Number(row.producto_id);
+              if (!Number.isInteger(prodId) || prodId <= 0) return false;
               await api(`/api/recetas/${id}/lineas`, {
                 method: 'POST',
                 body: {
-                  producto_id: Number(row.producto_id),
+                  producto_id: prodId,
                   receta_etapa_id: row.receta_etapa_id ? Number(row.receta_etapa_id) : null,
                   coeficiente: Number(row.coeficiente) || 1,
                   udm_receta: row.udm_receta || 'unidades',
@@ -663,7 +710,7 @@ export async function renderRecetaDetalleView({ id }) {
             return;
           }
           const defaultPtId = String(multiPlantillas[0].id);
-          const defaultEtId = formEtapaId ? String(formEtapaId) : '';
+          const defaultEtId = etapas[0]?.id ? String(etapas[0].id) : '';
           const vals = await showFormModal({
             title: 'Mapear plantilla de insumo por variante',
             submitText: 'Generar líneas',

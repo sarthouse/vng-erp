@@ -160,9 +160,17 @@ describe('Contabilidad, Notas de Crédito/Débito y Remito Unificado', () => {
         se_fabrica: false,
         proveedor_id: provId,
         precio: 500,
-        stock: 10,
       });
       const insumoProd = prodSvc.listProductos({ plantilla_id: insumoPltId })[0];
+      const depCentral = new BaseRepository({ model: MODELS.ubicaciones }).query().where('codigo', 'DEP-CENTRAL').get();
+      opStockSvc.createOperacionStock({
+        fecha: '2026-11-14',
+        tipo: 'recepcion',
+        ubicacion_destino_id: depCentral.id,
+        estado: 'Confirmado',
+        motivo: 'Stock inicial test contabilidad',
+        lineas: [{ producto_id: insumoProd.id, cantidad: 10 }],
+      });
 
       const modPltId = prodSvc.createPlantilla({
         nombre: 'Modelo Automatizado',
@@ -488,10 +496,17 @@ describe('Contabilidad, Notas de Crédito/Débito y Remito Unificado', () => {
         se_vende: 0,
         proveedor_id: provId,
         lead_time_dias: 4,
-        stock: 2,
         stock_minimo: 8,
       });
       const hiloMinProd = prodSvc.listProductos({ plantilla_id: hiloMinPltId })[0];
+      opStockSvc.createOperacionStock({
+        fecha: '2026-11-14',
+        tipo: 'recepcion',
+        ubicacion_destino_id: depCentral.id,
+        estado: 'Confirmado',
+        motivo: 'Stock inicial Hilo MRP',
+        lineas: [{ producto_id: hiloMinProd.id, cantidad: 2 }],
+      });
 
       const mrp = produccionSvc.computeCronogramaCompras();
       const consCuero = mrp.consolidado.find(c => c.producto_id === cueroMrpProd.id);

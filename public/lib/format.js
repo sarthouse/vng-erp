@@ -125,6 +125,20 @@ export function fmtDateAr(val) {
 
 export const fmtDate = fmtDateAr;
 
+export function fmtDateTimeAr(val) {
+  if (!val) return '';
+  const d = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toLocaleString('es-AR');
+}
+
+export function fmtMonthYearAr(val) {
+  if (!val) return '';
+  const d = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toLocaleDateString('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
 export function esc(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -714,3 +728,6 @@ export function buildArchivarBulkActions({ api, toast, endpointPrefix, onDone, s
   }
   return actions;
 }
+
+export { ICONS, renderActionBtn } from './icons.js';
+export { mountAvatarUploader } from './avatarUploader.js';

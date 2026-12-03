@@ -1,14 +1,10 @@
+import { apiBlob } from '../api.js';
+
 export async function openPdfFromEndpoint(endpoint, payload = {}, downloadName = 'comprobante.pdf') {
-  const res = await fetch(endpoint, {
+  const blob = await apiBlob(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: payload,
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Error al generar PDF (${res.status})`);
-  }
-  const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const win = window.open(url, '_blank');
   if (!win) {

@@ -874,5 +874,33 @@ export function listMeliPublicaciones() {
 }
 
 export function listMeliSyncLogs() {
-  return meliLogRepo.query().orderBy('id', 'DESC').limit(200).all();
+  return defaultMeliService.listMeliSyncLogs();
 }
+
+export class MeliService {
+  constructor(deps = {}) {
+    this.meliConfigRepo = deps.meliConfigRepo || meliConfigRepo;
+    this.meliPubRepo = deps.meliPubRepo || meliPubRepo;
+    this.meliOrdenRepo = deps.meliOrdenRepo || meliOrdenRepo;
+    this.meliLogRepo = deps.meliLogRepo || meliLogRepo;
+  }
+
+  getMeliConfig(opts) {
+    return getMeliConfig(opts);
+  }
+
+  listMeliPublicaciones() {
+    return this.meliPubRepo.query('mp')
+      .select('mp.*', 'pt.nombre as plantilla_nombre', 'p.sku as local_sku', 'p.precio as local_precio')
+      .leftJoin('producto_plantillas', 'pt', 'pt.id', 'mp.plantilla_id')
+      .leftJoin('productos', 'p', 'p.id', 'mp.producto_id')
+      .orderBy('mp.id', 'DESC')
+      .all();
+  }
+
+  listMeliSyncLogs() {
+    return this.meliLogRepo.query().orderBy('id', 'DESC').limit(200).all();
+  }
+}
+
+export const defaultMeliService = new MeliService();

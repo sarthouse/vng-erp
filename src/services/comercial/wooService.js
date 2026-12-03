@@ -1141,5 +1141,29 @@ export function updateWooMetodoPago(id, b = {}, user = null) {
 }
 
 export function listWooSyncLogs() {
-  return wooSyncLogRepo.query().orderBy('id', 'DESC').limit(200).all();
+  return defaultWooService.listWooSyncLogs();
 }
+
+export class WooService {
+  constructor(deps = {}) {
+    this.wooConfigRepo = deps.wooConfigRepo || wooConfigRepo;
+    this.wooProductoRepo = deps.wooProductoRepo || wooProductoRepo;
+    this.wooClienteRepo = deps.wooClienteRepo || wooClienteRepo;
+    this.wooPedidoRepo = deps.wooPedidoRepo || wooPedidoRepo;
+    this.wooSyncLogRepo = deps.wooSyncLogRepo || wooSyncLogRepo;
+  }
+
+  getWooConfig(opts) {
+    return getWooConfig(opts);
+  }
+
+  updateWooMetodoPago(id, b = {}, user = null) {
+    return updateWooMetodoPago(id, b, user);
+  }
+
+  listWooSyncLogs() {
+    return this.wooSyncLogRepo.query().orderBy('id', 'DESC').limit(200).all();
+  }
+}
+
+export const defaultWooService = new WooService();

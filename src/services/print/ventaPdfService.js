@@ -1,4 +1,5 @@
 import { PdfDocument, PAGE_SIZES_MM, fmtDateAr, fmtNumAr, wrapTextMm } from './pdfBuilder.js';
+import { ESTADOS_VENTA } from '../../core/stateMachine.js';
 import { splitComprobanteNumero } from './remitoPdfService.js';
 import { isFacturaAMonotributo } from '../afip/fiscalRules.js';
 import { encodeQrMatrix } from './qrEncoder.js';
@@ -15,7 +16,7 @@ function resolveLetraAndTitulo(venta = {}) {
   const caracter = venta.caracter || 'fiscal';
   const tipo = String(venta.tipo_comprobante || '').toUpperCase();
   const clase = venta.clase_documento || 'factura';
-  const isPresupuesto = venta.estado === 'Presupuesto' || venta.estado === 'Borrador';
+  const isPresupuesto = venta.estado === ESTADOS_VENTA.PRESUPUESTO || venta.estado === ESTADOS_VENTA.BORRADOR;
 
   let letra = 'X';
   if (caracter === 'fiscal' && !isPresupuesto) {

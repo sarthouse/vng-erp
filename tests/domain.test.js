@@ -26,8 +26,7 @@ const TEST_DB = 'test_suite_domain';
 function cleanupDb() {
   closeConnection(TEST_DB);
   for (const ext of ['', '-shm', '-wal']) {
-    const f = `./db/${TEST_DB}.sqlite${ext}`;
-    if (fs.existsSync(f)) fs.unlinkSync(f);
+    try { fs.rmSync(`./db/${TEST_DB}.sqlite${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
   }
 }
 

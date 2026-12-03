@@ -525,5 +525,32 @@ export function updateImpuesto(id, b) {
 }
 
 export function deleteImpuesto(id) {
-  impuestoConfigRepo.delete(id);
+  return defaultConfigService.deleteImpuesto(id);
 }
+
+export class ConfigService {
+  constructor(deps = {}) {
+    this.secuenciaRepo = deps.secuenciaRepo || secuenciaRepo;
+    this.etapaConfigRepo = deps.etapaConfigRepo || etapaConfigRepo;
+    this.empresaRepo = deps.empresaRepo || empresaRepo;
+    this.categoriaRepo = deps.categoriaRepo || categoriaRepo;
+    this.unidadRepo = deps.unidadRepo || unidadRepo;
+    this.varianteRepo = deps.varianteRepo || varianteRepo;
+    this.impuestoConfigRepo = deps.impuestoConfigRepo || impuestoConfigRepo;
+    this.puntoVentaRepo = deps.puntoVentaRepo || puntoVentaRepo;
+  }
+
+  getEmpresaConfig() {
+    return this.empresaRepo.findById(1);
+  }
+
+  listImpuestos() {
+    return this.impuestoConfigRepo.findAll();
+  }
+
+  deleteImpuesto(id) {
+    this.impuestoConfigRepo.delete(id);
+  }
+}
+
+export const defaultConfigService = new ConfigService();

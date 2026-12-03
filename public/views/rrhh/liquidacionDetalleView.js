@@ -1,9 +1,9 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, fmtDate } from '../../lib/format.js';
+import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
 import { navigate } from '../../router.js';
 import { openPdfFromEndpoint } from '../../lib/print/index.js';
 import {
-  mountPageView,
+  mountViewSchema,
   renderDataTable,
   renderSpreadsheetTable,
   showConfirmModal,
@@ -28,53 +28,81 @@ export async function renderLiquidacionDetalleView(params = {}) {
     const hoy = new Date().toISOString().slice(0, 10);
     const periodoDef = hoy.slice(0, 7);
 
-    mountPageView(root, {
+    mountDetailView(root, {
       breadcrumb: { href: '/rrhh/liquidaciones', label: 'Liquidaciones' },
       title: 'Nueva Liquidación de Haberes',
       subtitle: 'Configurá el período, tipo de liquidación y elegí si liquidar de forma masiva o a empleados específicos.',
-      bodyHtml: `
-        <div class="card mb-md">
-          <div class="card-header"><h2>Parámetros de la Liquidación</h2></div>
-          <form id="form-new-liq" class="form-grid">
-            <label><span>Período (YYYY-MM) *</span><input type="text" name="periodo" value="${esc(periodoDef)}" required /></label>
-            <label><span>Tipo de Liquidación</span>
-              <select name="tipo_liquidacion">
-                ${['Mensual', 'Primera Quincena', 'Segunda Quincena', 'SAC / Aguinaldo', 'Vacaciones', 'Liquidación Final'].map(v => `<option value="${v}">${v}</option>`).join('')}
-              </select>
-            </label>
-            <label><span>Fecha de Liquidación *</span><input type="date" name="fecha_liquidacion" value="${hoy}" required /></label>
-            <label><span>Fecha de Pago *</span><input type="date" name="fecha_pago" value="${hoy}" required /></label>
-            <label><span>Banco Depósito Aportes</span><input type="text" name="banco_deposito_aportes" value="${esc(paramsPrev.nomina_ultimo_dep_banco || '')}" /></label>
-            <label><span>Alcance</span>
-              <select name="alcance" id="new-liq-alcance">
-                <option value="masiva">Masiva — Todos los empleados activos (${empleados.length})</option>
-                <option value="seleccion">Individual / Selección manual de empleados</option>
-              </select>
-            </label>
-            <label class="full"><span>Observaciones</span><input type="text" name="observaciones" placeholder="Ej: Liquidación mensual, vacaciones, ajuste..." /></label>
-
-            <div class="full hidden" id="new-liq-emp-box">
-              <div class="card">
-                <div class="card-header">
-                  <h2>Seleccionar Empleados a Liquidar</h2>
-                </div>
-                <div class="checkbox-group">
-                  ${empleados.length ? empleados.map(e => `
-                    <label class="checkbox-field">
-                      <input type="checkbox" name="empleado_ids" value="${e.id}" checked />
-                      <span>${e.legajo ? `<code>${esc(e.legajo)}</code> · ` : ''}${esc(e.apellido || '')} ${esc(e.nombre || '')} (${esc(e.sector || '')} — ${fmtMoney(e.sueldo_basico || 0)})</span>
-                    </label>
-                  `).join('') : '<div class="empty-state">No hay empleados activos en el padrón.</div>'}
-                </div>
+      badge: '<span class="badge badge-parcial">Borrador</span>',
+      steps: [
+        { id: 'Borrador', label: 'Borrador' },
+        { id: 'Confirmada', label: 'Confirmada' },
+      ],
+      currentStep: 'Borrador',
+      kpis: [],
+      mainHtml: `
+        <form id="form-new-liq" class="ve-doc-sheet">
+          <div class="ve-doc-sheet-title">Nueva Liquidación</div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Período (YYYY-MM) *</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="periodo" value="${esc(periodoDef)}" required /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Tipo de Liquidación</label>
+              <div class="ve-doc-field-ctrl">
+                <select name="tipo_liquidacion">
+                  ${['Mensual', 'Primera Quincena', 'Segunda Quincena', 'SAC / Aguinaldo', 'Vacaciones', 'Liquidación Final'].map(v => `<option value="${v}">${v}</option>`).join('')}
+                </select>
               </div>
             </div>
-
-            <div class="actions full">
-              <a href="/rrhh/liquidaciones" data-link class="btn">Cancelar</a>
-              <button type="submit" class="btn btn-primary">Generar Liquidación (Borrador)</button>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha de Liquidación *</label>
+              <div class="ve-doc-field-ctrl"><input type="date" name="fecha_liquidacion" value="${hoy}" required /></div>
             </div>
-          </form>
-        </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha de Pago *</label>
+              <div class="ve-doc-field-ctrl"><input type="date" name="fecha_pago" value="${hoy}" required /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Banco Depósito Aportes</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="banco_deposito_aportes" value="${esc(paramsPrev.nomina_ultimo_dep_banco || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Alcance</label>
+              <div class="ve-doc-field-ctrl">
+                <select name="alcance" id="new-liq-alcance">
+                  <option value="masiva">Masiva — Todos los empleados activos (${empleados.length})</option>
+                  <option value="seleccion">Individual / Selección manual de empleados</option>
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field ve-doc-field-full">
+              <label class="ve-doc-field-label">Observaciones</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="observaciones" placeholder="Ej: Liquidación mensual, vacaciones, ajuste..." /></div>
+            </div>
+          </div>
+
+          <div class="hidden mt-md" id="new-liq-emp-box">
+            <div class="card">
+              <div class="card-header">
+                <h2>Seleccionar Empleados a Liquidar</h2>
+              </div>
+              <div class="checkbox-group">
+                ${empleados.length ? empleados.map(e => `
+                  <label class="checkbox-field">
+                    <input type="checkbox" name="empleado_ids" value="${e.id}" checked />
+                    <span>${e.legajo ? `<code>${esc(e.legajo)}</code> · ` : ''}${esc(e.apellido || '')} ${esc(e.nombre || '')} (${esc(e.sector || '')} — ${fmtMoney(e.sueldo_basico || 0)})</span>
+                  </label>
+                `).join('') : '<div class="empty-state">No hay empleados activos en el padrón.</div>'}
+              </div>
+            </div>
+          </div>
+
+          <div class="ve-doc-sheet-actions">
+            <a href="/rrhh/liquidaciones" data-link class="btn">Cancelar</a>
+            <button type="submit" class="btn btn-primary">Generar Liquidación (Borrador)</button>
+          </div>
+        </form>
       `,
       onAfterMount: () => {
         const alcanceEl = root.querySelector('#new-liq-alcance');
@@ -128,10 +156,11 @@ export async function renderLiquidacionDetalleView(params = {}) {
     ]);
 
     if (!det || !det.liquidacion) {
-      mountPageView(root, {
+      mountViewSchema(root, {
         breadcrumb: { href: '/rrhh/liquidaciones', label: 'Liquidaciones' },
         title: 'Liquidación no encontrada',
-        bodyHtml: '<div class="empty-state">La liquidación solicitada no existe.</div>',
+        kpis: [],
+        sheet: { footerHtml: '<div class="empty-state">La liquidación solicitada no existe.</div>' },
       });
       return;
     }
@@ -175,19 +204,69 @@ export async function renderLiquidacionDetalleView(params = {}) {
       });
     }
 
-    mountPageView(root, {
+    const steps = liq.estado === 'Anulada'
+      ? [{ id: 'Borrador', label: 'Borrador' }, { id: 'Anulada', label: 'Anulada' }]
+      : [{ id: 'Borrador', label: 'Borrador' }, { id: 'Confirmada', label: 'Confirmada' }];
+
+    mountViewSchema(root, {
+      entity: 'liquidaciones',
       breadcrumb: { href: '/rrhh/liquidaciones', label: 'Liquidaciones' },
       title: `${liq.numero || `Liquidación #${liq.id}`} — ${liq.periodo}`,
-      subtitle: `${liq.tipo_liquidacion || 'Mensual'} · Fecha Liq: ${fmtDate(liq.fecha_liquidacion)} · Pago: ${fmtDate(liq.fecha_pago)} · Estado: ${liq.estado}`,
-      actions,
-      kpis: [
-        { label: 'Estado', value: liq.estado, tone: liq.estado === 'Confirmada' ? 'success' : 'accent' },
-        { label: 'Total Remunerativo', value: fmtMoney(liq.total_remunerativo || 0) },
-        { label: 'Retenciones', value: fmtMoney(liq.total_retenciones || 0) },
-        { label: 'Contribuciones Patronales', value: fmtMoney(liq.total_contribuciones || 0) },
-        { label: 'Neto a Pagar', value: fmtMoney(liq.total_neto || 0), tone: 'accent' },
-      ],
-      tabs: [
+      subtitle: `${liq.tipo_liquidacion || 'Mensual'} · Fecha Liq: ${fmtDate(liq.fecha_liquidacion)} · Pago: ${fmtDate(liq.fecha_pago)}`,
+      badge: liqEstadoBadge(liq.estado),
+      statusbar: {
+        actions,
+        steps,
+        currentStep: liq.estado,
+      },
+      kpis: [],
+      record: liq,
+      sheet: {
+        footerHtml: `
+        <div class="ve-doc-sheet">
+          <div class="ve-doc-sheet-title">${esc(liq.numero || `Liquidación #${liq.id}`)}</div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Período</span>
+              <div class="ve-doc-field-ctrl"><strong>${esc(liq.periodo)}</strong></div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Tipo</span>
+              <div class="ve-doc-field-ctrl">${esc(liq.tipo_liquidacion || 'Mensual')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Fecha de Liquidación</span>
+              <div class="ve-doc-field-ctrl">${fmtDate(liq.fecha_liquidacion)}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Fecha de Pago</span>
+              <div class="ve-doc-field-ctrl">${fmtDate(liq.fecha_pago)}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Banco Depósito</span>
+              <div class="ve-doc-field-ctrl">${esc(liq.banco_deposito_aportes || 'Sin informar')}</div>
+            </div>
+            <div class="ve-doc-field">
+              <span class="ve-doc-field-label">Asiento Contable</span>
+              <div class="ve-doc-field-ctrl">${liq.asiento_id ? `<a href="/contabilidad" data-link class="badge badge-ok">Asiento #${liq.asiento_id}</a>` : '<span class="muted">Pendiente de confirmación</span>'}</div>
+            </div>
+            ${liq.observaciones ? `
+            <div class="ve-doc-field ve-doc-field-full">
+              <span class="ve-doc-field-label">Observaciones</span>
+              <div class="ve-doc-field-ctrl">${esc(liq.observaciones)}</div>
+            </div>` : ''}
+          </div>
+          <div class="ve-doc-totals-wrap">
+            <div class="ve-doc-totals">
+              <div class="ve-doc-totals-row"><span>Total Remunerativo:</span><strong>${fmtMoney(liq.total_remunerativo || 0)}</strong></div>
+              <div class="ve-doc-totals-row"><span>Retenciones:</span><span>${fmtMoney(liq.total_retenciones || 0)}</span></div>
+              <div class="ve-doc-totals-row"><span>Contribuciones Patronales:</span><span>${fmtMoney(liq.total_contribuciones || 0)}</span></div>
+              <div class="ve-doc-totals-row ve-doc-totals-total"><span>Neto a Pagar:</span><strong>${fmtMoney(liq.total_neto || 0)}</strong></div>
+            </div>
+          </div>
+        </div>
+      `,
+        tabs: [
         {
           id: 'recibos',
           label: 'Recibos y Novedades',
@@ -236,6 +315,13 @@ export async function renderLiquidacionDetalleView(params = {}) {
           `,
         },
       ],
+      },
+      meta: {
+        entidadTipo: 'liquidacion',
+        entidadId: liq.id,
+        titulo: `Liquidación ${liq.numero || '#' + liq.id}`,
+        record: liq,
+      },
       onAfterMount: () => {
         renderSpreadsheetTable(root.querySelector('#liq-recibos-sheet'), {
           rows: recibos,
@@ -266,7 +352,15 @@ export async function renderLiquidacionDetalleView(params = {}) {
               key: '_sel',
               label: 'Novedades',
               readOnly: true,
-              render: r => `<button type="button" class="btn btn-sm ${Number(r.id) === Number(selectedReciboId) ? 'btn-primary' : ''}" data-sel-recibo="${r.id}">${Number(r.id) === Number(selectedReciboId) ? 'Viendo' : 'Editar'}</button>`,
+              render: r => {
+                const isSel = Number(r.id) === Number(selectedReciboId);
+                return renderActionBtn({
+                  icon: isSel ? 'view' : 'edit',
+                  title: isSel ? 'Viendo novedades del recibo' : 'Editar novedades del recibo',
+                  variant: isSel ? 'primary' : 'default',
+                  attrs: { 'data-sel-recibo': r.id },
+                });
+              },
             },
           ],
           onCellChange: async ({ row, key, value }) => {

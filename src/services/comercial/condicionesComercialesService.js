@@ -381,6 +381,23 @@ export function getContactoCondiciones(contactoId) {
 
 // ── Tarifas de Compra por Variante / Plantilla y Proveedor ────────────────────
 
+function parseProductoIdsJson(raw, fallbackProductoId = null) {
+  let list = [];
+  if (Array.isArray(raw)) list = raw;
+  else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch { /* ignore */ }
+  }
+  const ids = [...new Set(list.map(Number).filter(n => Number.isInteger(n) && n > 0))];
+  if (!ids.length && fallbackProductoId) {
+    const fb = Number(fallbackProductoId);
+    if (Number.isInteger(fb) && fb > 0) ids.push(fb);
+  }
+  return ids;
+}
+
 export function listProductoProveedores({ plantilla_id = null, producto_id = null, contacto_id = null } = {}) {
   const qb = productoProveedorRepo.query('pp')
     .select(
@@ -397,9 +414,15 @@ export function listProductoProveedores({ plantilla_id = null, producto_id = nul
     .orderBy('pp.prioridad', 'ASC')
     .orderBy('pp.cantidad_minima', 'ASC')
     .orderBy('pp.id', 'ASC');
-  if (producto_id) qb.where('pp.producto_id', Number(producto_id));
   if (contacto_id) qb.where('pp.contacto_id', Number(contacto_id));
-  let rows = qb.all();
+  let rows = qb.all().map(r => {
+    const ids = parseProductoIdsJson(r.producto_ids_json, r.producto_id);
+    return { ...r, producto_ids: ids };
+  });
+  if (producto_id) {
+    const pid = Number(producto_id);
+    rows = rows.filter(r => Number(r.producto_id) === pid || r.producto_ids.includes(pid));
+  }
   if (plantilla_id) {
     const pid = Number(plantilla_id);
     rows = rows.filter(r => Number(r.plantilla_id) === pid || Number(r.prod_plantilla_id) === pid);
@@ -408,18 +431,24 @@ export function listProductoProveedores({ plantilla_id = null, producto_id = nul
 }
 
 export function createProductoProveedor(b = {}) {
+  if (b.id) {
+    updateProductoProveedor(Number(b.id), b);
+    return Number(b.id);
+  }
   const contactoId = b.contacto_id ? Number(b.contacto_id) : null;
-  const productoId = b.producto_id ? Number(b.producto_id) : null;
+  const productoIds = parseProductoIdsJson(b.producto_ids ?? b.producto_ids_json, b.producto_id);
+  const productoId = productoIds.length === 1 ? productoIds[0] : null;
   let plantillaId = b.plantilla_id ? Number(b.plantilla_id) : null;
   if (!contactoId) throw new Error('Debe seleccionar un proveedor');
-  if (!productoId && !plantillaId) throw new Error('Debe indicar una plantilla o variante');
-  if (productoId && !plantillaId) {
-    const p = productoRepo.query().select('plantilla_id').where('id', productoId).get();
+  if (!productoIds.length && !plantillaId) throw new Error('Debe indicar una plantilla o variante');
+  if (productoIds.length && !plantillaId) {
+    const p = productoRepo.query().select('plantilla_id').where('id', productoIds[0]).get();
     plantillaId = p?.plantilla_id || null;
   }
   return productoProveedorRepo.create({
     plantilla_id: plantillaId,
     producto_id: productoId,
+    producto_ids_json: JSON.stringify(productoIds),
     contacto_id: contactoId,
     codigo_proveedor: String(b.codigo_proveedor || '').trim(),
     precio: Math.max(0, Number(b.precio) || 0),
@@ -429,6 +458,38 @@ export function createProductoProveedor(b = {}) {
     prioridad: Math.max(1, Math.round(Number(b.prioridad) || 1)),
     activo: b.activo === false || b.activo === 0 ? 0 : 1,
   });
+}
+
+export function updateProductoProveedor(id, b = {}) {
+  const existing = productoProveedorRepo.findById(id);
+  if (!existing) return false;
+  const contactoId = b.contacto_id !== undefined ? Number(b.contacto_id) : existing.contacto_id;
+  if (!contactoId) throw new Error('Debe seleccionar un proveedor');
+  const hasIdsInput = b.producto_ids !== undefined || b.producto_ids_json !== undefined || b.producto_id !== undefined;
+  const productoIds = hasIdsInput
+    ? parseProductoIdsJson(b.producto_ids ?? b.producto_ids_json, b.producto_id)
+    : parseProductoIdsJson(existing.producto_ids_json, existing.producto_id);
+  const productoId = productoIds.length === 1 ? productoIds[0] : null;
+  let plantillaId = b.plantilla_id !== undefined ? (b.plantilla_id ? Number(b.plantilla_id) : null) : existing.plantilla_id;
+  if (!productoIds.length && !plantillaId) throw new Error('Debe indicar una plantilla o variante');
+  if (productoIds.length && !plantillaId) {
+    const p = productoRepo.query().select('plantilla_id').where('id', productoIds[0]).get();
+    plantillaId = p?.plantilla_id || null;
+  }
+  productoProveedorRepo.update(id, {
+    plantilla_id: plantillaId,
+    producto_id: productoId,
+    producto_ids_json: JSON.stringify(productoIds),
+    contacto_id: contactoId,
+    codigo_proveedor: b.codigo_proveedor !== undefined ? String(b.codigo_proveedor || '').trim() : (existing.codigo_proveedor || ''),
+    precio: b.precio !== undefined ? Math.max(0, Number(b.precio) || 0) : existing.precio,
+    moneda: b.moneda !== undefined ? String(b.moneda || 'ARS').trim().toUpperCase() : existing.moneda,
+    cantidad_minima: b.cantidad_minima !== undefined ? Math.max(0, Number(b.cantidad_minima) || 1) : existing.cantidad_minima,
+    lead_time_dias: b.lead_time_dias !== undefined ? Math.max(0, Math.round(Number(b.lead_time_dias) || 0)) : existing.lead_time_dias,
+    prioridad: b.prioridad !== undefined ? Math.max(1, Math.round(Number(b.prioridad) || 1)) : existing.prioridad,
+    activo: b.activo !== undefined ? (b.activo === false || b.activo === 0 ? 0 : 1) : existing.activo,
+  });
+  return true;
 }
 
 export function deleteProductoProveedor(id) {
@@ -446,29 +507,26 @@ export function resolverPrecioCompra({ contacto_id = null, producto_id = null, c
 
   let regla = null;
   if (contacto_id && prod?.id) {
-    regla = productoProveedorRepo.query()
+    const candidatas = productoProveedorRepo.query()
       .where('contacto_id', Number(contacto_id))
-      .where('producto_id', prod.id)
       .where('activo', 1)
       .where('cantidad_minima', '<=', qty)
       .orderBy('cantidad_minima', 'DESC')
       .orderBy('prioridad', 'ASC')
       .orderBy('id', 'DESC')
-      .limit(1)
-      .get();
-  }
-  if (!regla && contacto_id && prod?.plantilla_id) {
-    regla = productoProveedorRepo.query()
-      .where('contacto_id', Number(contacto_id))
-      .whereNull('producto_id')
-      .where('plantilla_id', prod.plantilla_id)
-      .where('activo', 1)
-      .where('cantidad_minima', '<=', qty)
-      .orderBy('cantidad_minima', 'DESC')
-      .orderBy('prioridad', 'ASC')
-      .orderBy('id', 'DESC')
-      .limit(1)
-      .get();
+      .all();
+
+    regla = candidatas.find(r => {
+      const ids = parseProductoIdsJson(r.producto_ids_json, r.producto_id);
+      return ids.includes(Number(prod.id));
+    }) || null;
+
+    if (!regla && prod.plantilla_id) {
+      regla = candidatas.find(r => {
+        const ids = parseProductoIdsJson(r.producto_ids_json, r.producto_id);
+        return Number(r.plantilla_id) === Number(prod.plantilla_id) && ids.length === 0;
+      }) || null;
+    }
   }
 
   return {
@@ -480,3 +538,40 @@ export function resolverPrecioCompra({ contacto_id = null, producto_id = null, c
     origen: regla ? (regla.producto_id ? 'tarifa_variante' : 'tarifa_plantilla') : 'costo_catalogo',
   };
 }
+
+export class CondicionesComercialesService {
+  constructor(deps = {}) {
+    this.terminoPagoRepo = deps.terminoPagoRepo || terminoPagoRepo;
+    this.metodoPagoRepo = deps.metodoPagoRepo || metodoPagoRepo;
+    this.listaPrecioRepo = deps.listaPrecioRepo || listaPrecioRepo;
+    this.listaPrecioItemRepo = deps.listaPrecioItemRepo || listaPrecioItemRepo;
+    this.productoProveedorRepo = deps.productoProveedorRepo || productoProveedorRepo;
+    this.productoRepo = deps.productoRepo || productoRepo;
+    this.contactoRepo = deps.contactoRepo || contactoRepo;
+  }
+
+  listTerminosPago({ solo_activos = false } = {}) {
+    const all = this.terminoPagoRepo.findAll();
+    return solo_activos ? all.filter(r => Number(r.activo) !== 0) : all;
+  }
+
+  listMetodosPago({ solo_activos = false } = {}) {
+    const all = this.metodoPagoRepo.findAll();
+    return solo_activos ? all.filter(r => Number(r.activo) !== 0) : all;
+  }
+
+  listListasPrecios({ solo_activos = false } = {}) {
+    const all = this.listaPrecioRepo.findAll();
+    return solo_activos ? all.filter(r => Number(r.activo) !== 0) : all;
+  }
+
+  resolverPrecioLista(params) {
+    return resolverPrecioLista(params);
+  }
+
+  resolverPrecioCompra(params) {
+    return resolverPrecioCompra(params);
+  }
+}
+
+export const defaultCondicionesComercialesService = new CondicionesComercialesService();

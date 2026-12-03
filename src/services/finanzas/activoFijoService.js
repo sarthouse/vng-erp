@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_ACTIVO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { defaultAsientoService } from './asientoService.js';
 
@@ -53,13 +53,29 @@ function enrichActivo(a) {
   };
 }
 
-export function listActivosFijos({ estado } = {}) {
-  const q = activoRepo.query().orderBy('id', 'DESC');
-  if (estado) q.where('estado', estado);
-  return q.all().map(enrichActivo);
-}
+export class ActivoFijoService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    activoRepo: aRepo = activoRepo,
+    amortRepo: amRepo = amortRepo,
+    planCuentaRepo: pcRepo = planCuentaRepo,
+    asientoService = defaultAsientoService,
+  } = {}) {
+    this.activoRepo = aRepo;
+    this.amortRepo = amRepo;
+    this.planCuentaRepo = pcRepo;
+    this.asientoService = asientoService;
+  }
 
-export function listAmortizacionesPeriodo(periodo = null) {
+  listActivosFijos({ estado } = {}) {
+    const q = this.activoRepo.query().orderBy('id', 'DESC');
+    if (estado) q.where('estado', estado);
+    return q.all().map(enrichActivo);
+  }
+
+  listAmortizacionesPeriodo(periodo = null) {
   const q = amortRepo.query('am')
     .select('am.*', 'af.codigo as activo_codigo', 'af.nombre as activo_nombre')
     .leftJoin('activos_fijos', 'af', 'af.id', 'am.activo_id')
@@ -69,7 +85,7 @@ export function listAmortizacionesPeriodo(periodo = null) {
   return q.all();
 }
 
-export function getActivoFijoById(id) {
+  getActivoFijoById(id) {
   const activo = activoRepo.findById(id);
   if (!activo) return null;
   const amortizaciones = amortRepo.query()
@@ -79,7 +95,7 @@ export function getActivoFijoById(id) {
   return { activo: enrichActivo(activo), amortizaciones };
 }
 
-export function createActivoFijo(b, user = null) {
+  createActivoFijo(b, user = null) {
   const { ctaActivo, ctaAmortAcum, ctaGasto } = getDefaultCuentasActivo();
   const valorOrigen = Number(b.valor_origen || 0);
   const valorResidual = Number(b.valor_residual || 0);
@@ -111,10 +127,10 @@ export function createActivoFijo(b, user = null) {
   return activoRepo.create(payload, user);
 }
 
-export function updateActivoFijo(id, b, user = null) {
+  updateActivoFijo(id, b, user = null) {
   const existing = activoRepo.findById(id);
   if (!existing) return false;
-  if (existing.estado === 'Dado de Baja') {
+  if (existing.estado === ESTADOS_ACTIVO.DADO_DE_BAJA) {
     throw new Error('No se puede modificar un activo fijo dado de baja.');
   }
 
@@ -141,16 +157,16 @@ export function updateActivoFijo(id, b, user = null) {
   return activoRepo.update(id, patch, user);
 }
 
-export function deleteActivoFijo(id) {
-  const existing = activoRepo.find(id);
-  if (!existing) return false;
-  if (amortRepo.exists({ activo_id: Number(id) }) || Number(existing.amortizacion_acumulada || 0) > 0) {
-    throw new Error('No se puede eliminar un activo fijo que ya tiene amortizaciones; utilizá Dar de Baja.');
+  deleteActivoFijo(id) {
+    const existing = this.activoRepo.find(id);
+    if (!existing) return false;
+    if (this.amortRepo.exists({ activo_id: Number(id) }) || Number(existing.amortizacion_acumulada || 0) > 0) {
+      throw new Error('No se puede eliminar un activo fijo que ya tiene amortizaciones; utilizá Dar de Baja.');
+    }
+    return this.activoRepo.delete(id);
   }
-  return activoRepo.delete(id);
-}
 
-export function amortizarPeriodo(periodo, { fecha = null } = {}, user = null) {
+  amortizarPeriodo(periodo, { fecha = null } = {}, user = null) {
   const per = String(periodo || '').trim();
   if (!/^\d{4}-\d{2}$/.test(per)) {
     throw new Error('El período debe tener formato YYYY-MM.');
@@ -250,7 +266,7 @@ export function amortizarPeriodo(periodo, { fecha = null } = {}, user = null) {
   });
 }
 
-export function darDeBajaActivo(id, { fecha = null, motivo = '' } = {}, user = null) {
+  darDeBajaActivo(id, { fecha = null, motivo = '' } = {}, user = null) {
   const existing = activoRepo.findById(id);
   if (!existing) throw new Error('Activo fijo no encontrado');
   ACTIVO_SM.assertTransition(existing.estado, 'Dado de Baja');
@@ -319,4 +335,16 @@ export function darDeBajaActivo(id, { fecha = null, motivo = '' } = {}, user = n
       asiento_id: asientoId,
     };
   });
+  }
 }
+
+export const defaultActivoFijoService = new ActivoFijoService();
+
+export const listActivosFijos = (...args) => defaultActivoFijoService.listActivosFijos(...args);
+export const listAmortizacionesPeriodo = (...args) => defaultActivoFijoService.listAmortizacionesPeriodo(...args);
+export const getActivoFijoById = (...args) => defaultActivoFijoService.getActivoFijoById(...args);
+export const createActivoFijo = (...args) => defaultActivoFijoService.createActivoFijo(...args);
+export const updateActivoFijo = (...args) => defaultActivoFijoService.updateActivoFijo(...args);
+export const deleteActivoFijo = (...args) => defaultActivoFijoService.deleteActivoFijo(...args);
+export const amortizarPeriodo = (...args) => defaultActivoFijoService.amortizarPeriodo(...args);
+export const darDeBajaActivo = (...args) => defaultActivoFijoService.darDeBajaActivo(...args);

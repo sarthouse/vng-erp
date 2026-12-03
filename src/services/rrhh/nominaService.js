@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_NOMINA } from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { defaultAsientoService } from '../finanzas/asientoService.js';
@@ -56,7 +56,37 @@ function validateCbu(raw) {
 
 // ── Parámetros Previsionales ──────────────────────────────────────────────────
 
-export function getParametrosPrevisionales() {
+export class NominaService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    empleadoRepo: eRepo = empleadoRepo,
+    licenciaRepo: lRepo = licenciaRepo,
+    conceptoRepo: cRepo = conceptoRepo,
+    liquidacionRepo: liqRepo = liquidacionRepo,
+    reciboRepo: rRepo = reciboRepo,
+    reciboLineaRepo: rlRepo = reciboLineaRepo,
+    empresaRepo: empRepo = empresaRepo,
+    planCuentaRepo: pcRepo = planCuentaRepo,
+    asientoService = defaultAsientoService,
+    bus = domainBus,
+    registerSubscribers = registerDomainSubscribers,
+  } = {}) {
+    this.empleadoRepo = eRepo;
+    this.licenciaRepo = lRepo;
+    this.conceptoRepo = cRepo;
+    this.liquidacionRepo = liqRepo;
+    this.reciboRepo = rRepo;
+    this.reciboLineaRepo = rlRepo;
+    this.empresaRepo = empRepo;
+    this.planCuentaRepo = pcRepo;
+    this.asientoService = asientoService;
+    this.domainBus = bus;
+    this.registerSubscribers = registerSubscribers;
+  }
+
+  getParametrosPrevisionales() {
   const emp = empresaRepo.query().where('id', 1).get() || {};
   return {
     nomina_base_min: Number(emp.nomina_base_min ?? 100000),
@@ -70,7 +100,7 @@ export function getParametrosPrevisionales() {
   };
 }
 
-export function updateParametrosPrevisionales(b = {}) {
+  updateParametrosPrevisionales(b = {}) {
   const patch = {};
   if (b.nomina_base_min !== undefined) patch.nomina_base_min = Math.max(0, Number(b.nomina_base_min || 0));
   if (b.nomina_base_max !== undefined) patch.nomina_base_max = Math.max(0, Number(b.nomina_base_max || 0));
@@ -89,13 +119,13 @@ export function updateParametrosPrevisionales(b = {}) {
 
 // ── Conceptos ARCA LSD ────────────────────────────────────────────────────────
 
-export function listConceptos({ soloActivos = false } = {}) {
+  listConceptos({ soloActivos = false } = {}) {
   const q = conceptoRepo.query().orderBy('codigo_interno', 'ASC');
   if (soloActivos) q.where('activo', 1);
   return q.all();
 }
 
-export function createConcepto(b, user = null) {
+  createConcepto(b, user = null) {
   const payload = {
     codigo_interno: String(b.codigo_interno || '').trim().toUpperCase(),
     descripcion: String(b.descripcion || '').trim(),
@@ -116,7 +146,7 @@ export function createConcepto(b, user = null) {
   return conceptoRepo.create(payload, user);
 }
 
-export function updateConcepto(id, b, user = null) {
+  updateConcepto(id, b, user = null) {
   const ex = conceptoRepo.findById(id);
   if (!ex) return false;
   const patch = {};
@@ -133,7 +163,7 @@ export function updateConcepto(id, b, user = null) {
   return conceptoRepo.update(id, patch, user);
 }
 
-export function deleteConcepto(id) {
+  deleteConcepto(id) {
   const usado = reciboLineaRepo.query().where('concepto_id', Number(id)).count() > 0;
   if (usado) {
     throw new Error('El concepto ya fue utilizado en recibos; desactivalo en lugar de eliminarlo.');
@@ -143,7 +173,7 @@ export function deleteConcepto(id) {
 
 // ── Empleados ─────────────────────────────────────────────────────────────────
 
-export function listEmpleados({ soloActivos = false } = {}) {
+  listEmpleados({ soloActivos = false } = {}) {
   const q = empleadoRepo.query('e')
     .select('e.*', "COALESCE(pc.codigo || ' — ' || pc.nombre, '') as cuenta_nombre")
     .leftJoin('plan_cuentas', 'pc', 'pc.id', 'e.cuenta_sueldos_id')
@@ -154,7 +184,7 @@ export function listEmpleados({ soloActivos = false } = {}) {
   return q.all();
 }
 
-export function createEmpleado(b, user = null) {
+  createEmpleado(b, user = null) {
   const payload = {
     legajo: String(b.legajo || '').trim() || getNextNumeroDocumento('legajo', null, { advance: true }).numero,
     cuil: formatCuil(b.cuil),
@@ -184,7 +214,7 @@ export function createEmpleado(b, user = null) {
   return empleadoRepo.create(payload, user);
 }
 
-export function updateEmpleado(id, b, user = null) {
+  updateEmpleado(id, b, user = null) {
   const ex = empleadoRepo.findById(id);
   if (!ex) return false;
   const patch = {};
@@ -208,7 +238,7 @@ export function updateEmpleado(id, b, user = null) {
   return empleadoRepo.update(id, patch, user);
 }
 
-export function deleteEmpleado(id) {
+  deleteEmpleado(id) {
   const usado = reciboRepo.query().where('empleado_id', Number(id)).count() > 0;
   if (usado) {
     throw new Error('El empleado tiene recibos asociados; desactivalo en lugar de eliminarlo.');
@@ -216,7 +246,7 @@ export function deleteEmpleado(id) {
   return empleadoRepo.delete(id);
 }
 
-export function getEmpleadoDetalle(id) {
+  getEmpleadoDetalle(id) {
   const emp = empleadoRepo.findById(Number(id));
   if (!emp) return null;
   const licencias = licenciaRepo.where('empleado_id', emp.id).orderBy('fecha_desde', 'DESC').orderBy('id', 'DESC').all();
@@ -230,7 +260,7 @@ export function getEmpleadoDetalle(id) {
   return { empleado: emp, licencias, recibos };
 }
 
-export function listLicencias({ empleado_id, periodo, tipo, estado } = {}) {
+  listLicencias({ empleado_id, periodo, tipo, estado } = {}) {
   const qb = licenciaRepo.query('lic')
     .select('lic.*', 'e.legajo', 'e.nombre as empleado_nombre', 'e.apellido as empleado_apellido', 'e.sector')
     .innerJoin('empleados', 'e', 'e.id', 'lic.empleado_id')
@@ -246,7 +276,7 @@ export function listLicencias({ empleado_id, periodo, tipo, estado } = {}) {
   }));
 }
 
-export function createLicencia(b = {}, user = null) {
+  createLicencia(b = {}, user = null) {
   const empId = Number(b.empleado_id || 0);
   if (!empId) throw new Error('Debe seleccionar un empleado');
   const fechaDesde = String(b.fecha_desde || new Date().toISOString().slice(0, 10)).slice(0, 10);
@@ -266,7 +296,7 @@ export function createLicencia(b = {}, user = null) {
   return licenciaRepo.create(payload, user);
 }
 
-export function updateLicencia(id, b = {}, user = null) {
+  updateLicencia(id, b = {}, user = null) {
   const ex = licenciaRepo.findById(Number(id));
   if (!ex) return false;
   const patch = {};
@@ -283,20 +313,20 @@ export function updateLicencia(id, b = {}, user = null) {
   return licenciaRepo.update(Number(id), patch, user);
 }
 
-export function deleteLicencia(id) {
+  deleteLicencia(id) {
   return licenciaRepo.delete(Number(id));
 }
 
 // ── Motor de Cálculo de Recibos y Topes Previsionales ─────────────────────────
 
-function topearBase(monto, minBase, maxBase) {
+  _topearBase(monto, minBase, maxBase) {
   if (!(monto > 0)) return 0;
   const low = Math.max(0, Number(minBase || 0));
   const high = Number(maxBase || 0) > 0 ? Number(maxBase) : Infinity;
   return Number(Math.min(high, Math.max(low, monto)).toFixed(2));
 }
 
-function buildLineasCalculadas({ emp, diasTrabajados, conceptosByCode, manualLineas = [], params }) {
+  _buildLineasCalculadas({ emp, diasTrabajados, conceptosByCode, manualLineas = [], params }) {
   const dias = Math.max(0, Math.min(30, Number(diasTrabajados ?? 30)));
   const basicoProp = Number(((Number(emp.sueldo_basico || 0) * dias) / 30).toFixed(2));
   const cMap = conceptosByCode;
@@ -358,11 +388,11 @@ function buildLineasCalculadas({ emp, diasTrabajados, conceptosByCode, manualLin
     }
   }
 
-  const base1 = topearBase(sumSipa, params.nomina_base_min, params.nomina_base_max);
+  const base1 = this._topearBase(sumSipa, params.nomina_base_min, params.nomina_base_max);
   const base2 = Number(sumSipa.toFixed(2));
   const base3 = Number(sumInssjp.toFixed(2));
-  const base4 = topearBase(sumOs, params.nomina_base_min, params.nomina_base_max);
-  const base5 = topearBase(sumInssjp, params.nomina_base_min, params.nomina_base_max);
+  const base4 = this._topearBase(sumOs, params.nomina_base_min, params.nomina_base_max);
+  const base5 = this._topearBase(sumInssjp, params.nomina_base_min, params.nomina_base_max);
   const base8 = Number(sumOs.toFixed(2));
   const base9 = Number(sumLrt.toFixed(2));
 
@@ -474,7 +504,7 @@ function buildLineasCalculadas({ emp, diasTrabajados, conceptosByCode, manualLin
   };
 }
 
-function syncCabeceraTotales(liqId, user = null) {
+  _syncCabeceraTotales(liqId, user = null) {
   const recibos = reciboRepo.query().where('liquidacion_id', Number(liqId)).all();
   const tot = {
     total_remunerativo: 0,
@@ -497,14 +527,14 @@ function syncCabeceraTotales(liqId, user = null) {
 
 // ── Liquidaciones y Recibos ───────────────────────────────────────────────────
 
-export function listLiquidaciones() {
+  listLiquidaciones() {
   return liquidacionRepo.query()
     .orderBy('periodo', 'DESC')
     .orderBy('id', 'DESC')
     .all();
 }
 
-export function getLiquidacionById(id) {
+  getLiquidacionById(id) {
   const liquidacion = liquidacionRepo.findById(id);
   if (!liquidacion) return null;
   const recibos = reciboRepo.query('r')
@@ -556,7 +586,7 @@ export function getLiquidacionById(id) {
   return { liquidacion, recibos };
 }
 
-export function createLiquidacion(b = {}, user = null) {
+  createLiquidacion(b = {}, user = null) {
   const periodo = String(b.periodo || new Date().toISOString().slice(0, 7)).trim();
   if (!/^\d{4}-\d{2}$/.test(periodo)) {
     throw new Error('El período debe tener formato YYYY-MM.');
@@ -613,7 +643,7 @@ export function createLiquidacion(b = {}, user = null) {
         .reduce((s, l) => s + Number(l.dias || 0), 0);
       const defaultDias = Math.max(0, 30 - diasSinGoce);
 
-      const calc = buildLineasCalculadas({
+      const calc = this._buildLineasCalculadas({
         emp,
         diasTrabajados: nov?.dias_trabajados ?? defaultDias,
         conceptosByCode,
@@ -657,16 +687,16 @@ export function createLiquidacion(b = {}, user = null) {
       }
     }
 
-    syncCabeceraTotales(liqId, user);
+    this._syncCabeceraTotales(liqId, user);
     return liqId;
   });
 }
 
-function recalcularReciboInternal(reciboId, user = null) {
+  _recalcularReciboInternal(reciboId, user = null) {
   const rec = reciboRepo.findById(reciboId);
   if (!rec) return false;
   const liq = liquidacionRepo.findById(rec.liquidacion_id);
-  if (!liq || liq.estado !== 'Borrador') {
+  if (!liq || liq.estado !== ESTADOS_NOMINA.BORRADOR) {
     throw new Error('Solo se pueden editar recibos en estado Borrador.');
   }
   const emp = empleadoRepo.findById(rec.empleado_id);
@@ -682,7 +712,7 @@ function recalcularReciboInternal(reciboId, user = null) {
     .all();
   const manualLineas = existingLineas.filter(l => !autoCodes.has(l.codigo_interno));
 
-  const calc = buildLineasCalculadas({
+  const calc = this._buildLineasCalculadas({
     emp,
     diasTrabajados: rec.dias_trabajados,
     conceptosByCode,
@@ -722,15 +752,15 @@ function recalcularReciboInternal(reciboId, user = null) {
     neto_a_pagar: calc.neto_a_pagar,
   });
 
-  syncCabeceraTotales(rec.liquidacion_id, user);
+  this._syncCabeceraTotales(rec.liquidacion_id, user);
   return true;
 }
 
-export function updateRecibo(reciboId, patch = {}, user = null) {
+  updateRecibo(reciboId, patch = {}, user = null) {
   const rec = reciboRepo.findById(reciboId);
   if (!rec) return false;
   const liq = liquidacionRepo.findById(rec.liquidacion_id);
-  if (!liq || liq.estado !== 'Borrador') {
+  if (!liq || liq.estado !== ESTADOS_NOMINA.BORRADOR) {
     throw new Error('Solo se pueden editar recibos en estado Borrador.');
   }
 
@@ -740,13 +770,13 @@ export function updateRecibo(reciboId, patch = {}, user = null) {
     if (patch.forma_pago !== undefined) upd.forma_pago = patch.forma_pago;
     if (Object.keys(upd).length > 0) reciboRepo.update(Number(reciboId), upd);
     if (patch.dias_trabajados !== undefined) {
-      recalcularReciboInternal(reciboId, user);
+      this._recalcularReciboInternal(reciboId, user);
     }
     return true;
   });
 }
 
-function calcAntiguedadAnios(fechaIngreso, fechaRef) {
+  _calcAntiguedadAnios(fechaIngreso, fechaRef) {
   if (!fechaIngreso) return 0;
   const d1 = new Date(`${String(fechaIngreso).slice(0, 10)}T00:00:00`);
   const d2 = fechaRef ? new Date(`${String(fechaRef).slice(0, 10)}T00:00:00`) : new Date();
@@ -757,11 +787,11 @@ function calcAntiguedadAnios(fechaIngreso, fechaRef) {
   return Math.max(0, years);
 }
 
-export function addReciboNovedad(reciboId, novedad = {}, user = null) {
+  addReciboNovedad(reciboId, novedad = {}, user = null) {
   const rec = reciboRepo.findById(reciboId);
   if (!rec) throw new Error('Recibo no encontrado');
   const liq = liquidacionRepo.findById(rec.liquidacion_id);
-  if (!liq || liq.estado !== 'Borrador') {
+  if (!liq || liq.estado !== ESTADOS_NOMINA.BORRADOR) {
     throw new Error('Solo se pueden agregar novedades en estado Borrador.');
   }
   const emp = empleadoRepo.findById(rec.empleado_id);
@@ -776,7 +806,7 @@ export function addReciboNovedad(reciboId, novedad = {}, user = null) {
     const basicoProp = Number(((Number(emp?.sueldo_basico || 0) * Number(rec.dias_trabajados ?? 30)) / 30).toFixed(2));
     baseCalculo = basicoProp;
     if (conc.codigo_interno === 'ANTIGUEDAD') {
-      const anios = calcAntiguedadAnios(emp?.fecha_ingreso, liq.fecha_liquidacion);
+      const anios = this._calcAntiguedadAnios(emp?.fecha_ingreso, liq.fecha_liquidacion);
       const cantAnios = cantidad > 1 ? cantidad : Math.max(1, anios);
       cantidad = cantAnios;
       importeHaber = Number(((basicoProp * Number(conc.valor_default || 1) * cantAnios) / 100).toFixed(2));
@@ -799,17 +829,17 @@ export function addReciboNovedad(reciboId, novedad = {}, user = null) {
       importe_descuento: importeDescuento,
       importe_contribucion: Math.max(0, Number(novedad.importe_contribucion || 0)),
     });
-    recalcularReciboInternal(reciboId, user);
+    this._recalcularReciboInternal(reciboId, user);
     return true;
   });
 }
 
-export function updateReciboLinea(lineaId, patch = {}, user = null) {
+  updateReciboLinea(lineaId, patch = {}, user = null) {
   const linea = reciboLineaRepo.findById(lineaId);
   if (!linea) return false;
   const rec = reciboRepo.findById(linea.recibo_id);
   const liq = rec ? liquidacionRepo.findById(rec.liquidacion_id) : null;
-  if (!liq || liq.estado !== 'Borrador') {
+  if (!liq || liq.estado !== ESTADOS_NOMINA.BORRADOR) {
     throw new Error('Solo se pueden editar líneas en estado Borrador.');
   }
   const updates = {};
@@ -827,29 +857,29 @@ export function updateReciboLinea(lineaId, patch = {}, user = null) {
 
   return reciboRepo.transaction(() => {
     reciboLineaRepo.update(Number(lineaId), updates);
-    recalcularReciboInternal(rec.id, user);
+    this._recalcularReciboInternal(rec.id, user);
     return true;
   });
 }
 
-export function deleteReciboLinea(lineaId, user = null) {
+  deleteReciboLinea(lineaId, user = null) {
   const linea = reciboLineaRepo.findById(lineaId);
   if (!linea) return false;
   const rec = reciboRepo.findById(linea.recibo_id);
   const liq = rec ? liquidacionRepo.findById(rec.liquidacion_id) : null;
-  if (!liq || liq.estado !== 'Borrador') {
+  if (!liq || liq.estado !== ESTADOS_NOMINA.BORRADOR) {
     throw new Error('Solo se pueden quitar líneas en estado Borrador.');
   }
   return reciboRepo.transaction(() => {
     reciboLineaRepo.delete(lineaId);
-    recalcularReciboInternal(rec.id, user);
+    this._recalcularReciboInternal(rec.id, user);
     return true;
   });
 }
 
 // ── Contabilidad, StateMachine y EventBus ─────────────────────────────────────
 
-export function generarAsientoNomina({ liquidacion, recibos }, user = null) {
+  generarAsientoNomina({ liquidacion, recibos }, user = null) {
   const ctaSueldosProd = defaultAsientoService.resolveDefaultCuenta('cta_mano_obra_id', '5.1.02')
     || ensureCuenta('5.1.02', { nombre: 'Gastos de Producción y Taller', tipo: 'egreso', naturaleza: 'deudora' });
   const ctaSueldosAdmin = defaultAsientoService.resolveDefaultCuenta('cta_sueldos_admin_id', '5.2.06')
@@ -944,47 +974,77 @@ export function generarAsientoNomina({ liquidacion, recibos }, user = null) {
   return asientoId;
 }
 
-export function confirmarLiquidacion(id, user = null) {
-  const det = getLiquidacionById(id);
-  if (!det) return false;
-  NOMINA_SM.assertTransition(det.liquidacion.estado, 'Confirmada');
-  if (!det.recibos.length) {
-    throw new Error('La liquidación no tiene recibos cargados.');
+  confirmarLiquidacion(id, user = null) {
+    const det = this.getLiquidacionById(id);
+    if (!det) return false;
+    NOMINA_SM.assertTransition(det.liquidacion.estado, 'Confirmada');
+    if (!det.recibos.length) {
+      throw new Error('La liquidación no tiene recibos cargados.');
+    }
+
+    return this.liquidacionRepo.transaction(() => {
+      this.registerSubscribers();
+      this.liquidacionRepo.update(id, { estado: 'Confirmada' }, user);
+      this.domainBus.emit('nomina.confirmada', {
+        liquidacion: { ...det.liquidacion, estado: 'Confirmada' },
+        recibos: det.recibos,
+        user,
+      });
+      return true;
+    });
   }
 
-  return liquidacionRepo.transaction(() => {
-    registerDomainSubscribers();
-    liquidacionRepo.update(id, { estado: 'Confirmada' }, user);
-    domainBus.emit('nomina.confirmada', {
-      liquidacion: { ...det.liquidacion, estado: 'Confirmada' },
-      recibos: det.recibos,
-      user,
+  anularLiquidacion(id, user = null) {
+    const det = this.getLiquidacionById(id);
+    if (!det) return false;
+    NOMINA_SM.assertTransition(det.liquidacion.estado, 'Anulada');
+
+    return this.liquidacionRepo.transaction(() => {
+      this.registerSubscribers();
+      this.domainBus.emit('nomina.anulada', {
+        liquidacion: det.liquidacion,
+        user,
+      });
+      this.liquidacionRepo.update(id, { estado: 'Anulada' }, user);
+      return true;
     });
-    return true;
-  });
-}
-
-export function anularLiquidacion(id, user = null) {
-  const det = getLiquidacionById(id);
-  if (!det) return false;
-  NOMINA_SM.assertTransition(det.liquidacion.estado, 'Anulada');
-
-  return liquidacionRepo.transaction(() => {
-    registerDomainSubscribers();
-    domainBus.emit('nomina.anulada', {
-      liquidacion: det.liquidacion,
-      user,
-    });
-    liquidacionRepo.update(id, { estado: 'Anulada' }, user);
-    return true;
-  });
-}
-
-export function deleteLiquidacion(id) {
-  const liq = liquidacionRepo.findById(id);
-  if (!liq) return false;
-  if (liq.estado !== 'Borrador') {
-    throw new Error('No se puede eliminar físicamente una liquidación Confirmada o Anulada; utilizá Anular.');
   }
-  return liquidacionRepo.delete(id);
+
+  deleteLiquidacion(id) {
+    const liq = this.liquidacionRepo.findById(id);
+    if (!liq) return false;
+    if (liq.estado !== ESTADOS_NOMINA.BORRADOR) {
+      throw new Error('No se puede eliminar físicamente una liquidación Confirmada o Anulada; utilizá Anular.');
+    }
+    return this.liquidacionRepo.delete(id);
+  }
 }
+
+export const defaultNominaService = new NominaService();
+
+export const getParametrosPrevisionales = (...args) => defaultNominaService.getParametrosPrevisionales(...args);
+export const updateParametrosPrevisionales = (...args) => defaultNominaService.updateParametrosPrevisionales(...args);
+export const listConceptos = (...args) => defaultNominaService.listConceptos(...args);
+export const createConcepto = (...args) => defaultNominaService.createConcepto(...args);
+export const updateConcepto = (...args) => defaultNominaService.updateConcepto(...args);
+export const deleteConcepto = (...args) => defaultNominaService.deleteConcepto(...args);
+export const listEmpleados = (...args) => defaultNominaService.listEmpleados(...args);
+export const createEmpleado = (...args) => defaultNominaService.createEmpleado(...args);
+export const updateEmpleado = (...args) => defaultNominaService.updateEmpleado(...args);
+export const deleteEmpleado = (...args) => defaultNominaService.deleteEmpleado(...args);
+export const getEmpleadoDetalle = (...args) => defaultNominaService.getEmpleadoDetalle(...args);
+export const listLicencias = (...args) => defaultNominaService.listLicencias(...args);
+export const createLicencia = (...args) => defaultNominaService.createLicencia(...args);
+export const updateLicencia = (...args) => defaultNominaService.updateLicencia(...args);
+export const deleteLicencia = (...args) => defaultNominaService.deleteLicencia(...args);
+export const listLiquidaciones = (...args) => defaultNominaService.listLiquidaciones(...args);
+export const getLiquidacionById = (...args) => defaultNominaService.getLiquidacionById(...args);
+export const createLiquidacion = (...args) => defaultNominaService.createLiquidacion(...args);
+export const updateRecibo = (...args) => defaultNominaService.updateRecibo(...args);
+export const addReciboNovedad = (...args) => defaultNominaService.addReciboNovedad(...args);
+export const updateReciboLinea = (...args) => defaultNominaService.updateReciboLinea(...args);
+export const deleteReciboLinea = (...args) => defaultNominaService.deleteReciboLinea(...args);
+export const generarAsientoNomina = (...args) => defaultNominaService.generarAsientoNomina(...args);
+export const confirmarLiquidacion = (...args) => defaultNominaService.confirmarLiquidacion(...args);
+export const anularLiquidacion = (...args) => defaultNominaService.anularLiquidacion(...args);
+export const deleteLiquidacion = (...args) => defaultNominaService.deleteLiquidacion(...args);

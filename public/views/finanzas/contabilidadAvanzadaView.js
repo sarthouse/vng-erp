@@ -1,6 +1,6 @@
 import { api, toast, refreshKPIs } from '../../lib/api.js';
-import { esc, fmtMoney, fmtDate } from '../../lib/format.js';
-import { mountPageView, showConfirmModal, renderSpreadsheetTable } from '../../lib/engine/index.js';
+import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
+import { mountPageView, showConfirmModal, renderSpreadsheetTable, renderDataTable } from '../../lib/engine/index.js';
 
 function currentMonthRange() {
   const now = new Date();
@@ -48,23 +48,31 @@ export async function renderPosicionIvaView() {
             <button type="button" class="btn sx-834563" id="btn-contabilizar-iva">Contabilizar Liquidación</button>
           </form>
 
-          <div class="table-wrap">
-            <table class="data-table">
-              <tbody>
-                <tr><td>Neto Gravado Ventas</td><td class="num">${fmtMoney(d.ventas_neto)}</td></tr>
-                <tr><td><strong>IVA Débito Fiscal</strong></td><td class="num"><strong>${fmtMoney(d.debito_fiscal)}</strong></td></tr>
-                <tr><td>Neto Gravado Compras</td><td class="num">${fmtMoney(d.compras_neto)}</td></tr>
-                <tr><td>(-) IVA Crédito Fiscal</td><td class="num">${fmtMoney(d.credito_fiscal)}</td></tr>
-                <tr><td>(-) Saldo Técnico Período Anterior</td><td class="num">${fmtMoney(d.saldo_tecnico_anterior)}</td></tr>
-                <tr><td><strong>Saldo Técnico del Período</strong></td><td class="num"><strong>${d.saldo_tecnico_a_pagar > 0 ? `${fmtMoney(d.saldo_tecnico_a_pagar)} (A Pagar)` : `${fmtMoney(d.saldo_tecnico_a_favor)} (A Favor)`}</strong></td></tr>
-                <tr><td>(-) Percepciones de IVA Sufridas</td><td class="num">${fmtMoney(d.percepciones_iva_sufridas)}</td></tr>
-                <tr><td>(-) Saldo de Libre Disponibilidad Anterior</td><td class="num">${fmtMoney(d.saldo_libre_anterior)}</td></tr>
-                <tr><td><strong>Resultado Final F.2002</strong></td><td class="num"><strong>${d.saldo_a_pagar > 0 ? `${fmtMoney(d.saldo_a_pagar)} A PAGAR` : `${fmtMoney(d.saldo_libre_a_favor)} LIBRE DISPONIBILIDAD`}</strong></td></tr>
-              </tbody>
-            </table>
-          </div>
+          <div id="pos-iva-table"></div>
         </div>
       `,
+    });
+
+    const ivaRows = [
+      { label: 'Neto Gravado Ventas', val: fmtMoney(d.ventas_neto) },
+      { label: '<strong>IVA Débito Fiscal</strong>', val: `<strong>${fmtMoney(d.debito_fiscal)}</strong>` },
+      { label: 'Neto Gravado Compras', val: fmtMoney(d.compras_neto) },
+      { label: '(-) IVA Crédito Fiscal', val: fmtMoney(d.credito_fiscal) },
+      { label: '(-) Saldo Técnico Período Anterior', val: fmtMoney(d.saldo_tecnico_anterior) },
+      { label: '<strong>Saldo Técnico del Período</strong>', val: `<strong>${d.saldo_tecnico_a_pagar > 0 ? `${fmtMoney(d.saldo_tecnico_a_pagar)} (A Pagar)` : `${fmtMoney(d.saldo_tecnico_a_favor)} (A Favor)`}</strong>` },
+      { label: '(-) Percepciones de IVA Sufridas', val: fmtMoney(d.percepciones_iva_sufridas) },
+      { label: '(-) Saldo de Libre Disponibilidad Anterior', val: fmtMoney(d.saldo_libre_anterior) },
+      { label: '<strong>Resultado Final F.2002</strong>', val: `<strong>${d.saldo_a_pagar > 0 ? `${fmtMoney(d.saldo_a_pagar)} A PAGAR` : `${fmtMoney(d.saldo_libre_a_favor)} LIBRE DISPONIBILIDAD`}</strong>` },
+    ];
+    renderDataTable(root.querySelector('#pos-iva-table'), {
+      rows: ivaRows,
+      selectable: false,
+      sortable: false,
+      paginate: false,
+      columns: [
+        { label: 'Concepto', render: r => r.label },
+        { label: 'Importe', align: 'right', render: r => r.val },
+      ],
     });
 
     root.querySelector('#form-pos-iva')?.addEventListener('submit', (e) => {
@@ -149,45 +157,41 @@ export async function renderConciliacionBancariaView() {
 
       <div class="card">
         <div class="card-header"><h2>Movimientos del Extracto (${extractos.length}) · Sin conciliar en sistema: ${sisMovs.length}</h2></div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Descripción Extracto</th>
-                <th>Ref.</th>
-                <th class="num">Monto</th>
-                <th>Estado</th>
-                <th>Vinculado a</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${extractos.length ? extractos.map(e => `
-                <tr>
-                  <td>${fmtDate(e.fecha)}</td>
-                  <td><strong>${esc(e.descripcion)}</strong></td>
-                  <td><code>${esc(e.referencia || '-')}</code></td>
-                  <td class="num"><strong>${fmtMoney(e.monto)}</strong></td>
-                  <td><span class="badge ${e.estado === 'conciliado' ? 'badge-ok' : e.estado === 'ignorado' ? 'badge-muted' : 'badge-warn'}">${esc(e.estado)}</span></td>
-                  <td>${e.entidad_tipo ? `<code>${esc(e.entidad_tipo)} #${e.entidad_id || ''}</code>` : (e.estado === 'pendiente' && sisMovs.length ? `
-                    <select class="conc-pick-sis sx-ac5a41" data-id="${e.id}">
-                      <option value="">-- Vincular movimiento --</option>
-                      ${sisMovs.map(m => `<option value="${esc(m.entidad_tipo)}:${m.entidad_id}">${fmtDate(m.fecha)} · ${esc(m.numero || m.concepto)} (${fmtMoney(m.monto)})</option>`).join('')}
-                    </select>
-                  ` : '-')}</td>
-                  <td>
-                    <div class="actions">
-                      ${e.estado === 'pendiente' ? `<button type="button" class="btn btn-sm" data-ignorar="${e.id}">Ignorar</button>` : `<button type="button" class="btn btn-sm" data-desconciliar="${e.id}">Deshacer</button>`}
-                    </div>
-                  </td>
-                </tr>
-              `).join('') : '<tr><td colspan="7" class="muted text-center">Sin movimientos importados para esta cuenta.</td></tr>'}
-            </tbody>
-          </table>
-        </div>
+        <div id="conc-extractos-table"></div>
       </div>
     `;
+
+    renderDataTable(root.querySelector('#conc-extractos-table'), {
+      rows: extractos,
+      selectable: false,
+      emptyText: 'Sin movimientos importados para esta cuenta.',
+      columns: [
+        { label: 'Fecha', render: e => fmtDate(e.fecha) },
+        { label: 'Descripción Extracto', render: e => `<strong>${esc(e.descripcion)}</strong>` },
+        { label: 'Ref.', render: e => `<code>${esc(e.referencia || '-')}</code>` },
+        { label: 'Monto', align: 'right', render: e => `<strong>${fmtMoney(e.monto)}</strong>` },
+        { label: 'Estado', render: e => `<span class="badge ${e.estado === 'conciliado' ? 'badge-ok' : e.estado === 'ignorado' ? 'badge-muted' : 'badge-warn'}">${esc(e.estado)}</span>` },
+        {
+          label: 'Vinculado a',
+          render: e => e.entidad_tipo ? `<code>${esc(e.entidad_tipo)} #${e.entidad_id || ''}</code>` : (e.estado === 'pendiente' && sisMovs.length ? `
+            <select class="conc-pick-sis sx-ac5a41" data-id="${e.id}">
+              <option value="">-- Vincular movimiento --</option>
+              ${sisMovs.map(m => `<option value="${esc(m.entidad_tipo)}:${m.entidad_id}">${fmtDate(m.fecha)} · ${esc(m.numero || m.concepto)} (${fmtMoney(m.monto)})</option>`).join('')}
+            </select>
+          ` : '-'),
+        },
+        {
+          label: 'Acciones',
+          render: e => `
+            <div class="actions">
+              ${e.estado === 'pendiente'
+                ? renderActionBtn({ icon: 'close', title: 'Ignorar movimiento', attrs: { 'data-ignorar': e.id } })
+                : renderActionBtn({ icon: 'history', title: 'Deshacer conciliación', attrs: { 'data-desconciliar': e.id } })}
+            </div>
+          `,
+        },
+      ],
+    });
 
     root.querySelector('#conc-cuenta')?.addEventListener('change', (e) => { state.cuentaId = e.target.value; render(); });
     root.querySelector('#conc-estado')?.addEventListener('change', (e) => { state.estado = e.target.value; render(); });
@@ -265,47 +269,7 @@ export async function renderCierresYMonedasView() {
       ${cuadre ? `
         <div class="card mb-md">
           <div class="card-header"><h2>Cuadre Contable y Antigüedad de Saldos</h2></div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Rubro</th>
-                  <th class="num">Saldo Balance</th>
-                  <th class="num">Pend. Facturas</th>
-                  <th class="num">Anticipos</th>
-                  <th class="num">Saldo Operativo</th>
-                  <th class="num">Diferencia</th>
-                  <th>Estado</th>
-                  <th class="num">A vencer</th>
-                  <th class="num">1-30d</th>
-                  <th class="num">31-60d</th>
-                  <th class="num">61-90d</th>
-                  <th class="num">+90d</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${[
-                  { label: 'Clientes', d: cuadre.clientes },
-                  { label: 'Proveedores', d: cuadre.proveedores },
-                ].map(({ label, d }) => `
-                  <tr>
-                    <td><strong>${esc(label)}</strong></td>
-                    <td class="num">${fmtMoney(d.saldo_contable)}</td>
-                    <td class="num">${fmtMoney(d.pendiente_facturas)}</td>
-                    <td class="num">${fmtMoney(d.anticipos_sin_imputar)}</td>
-                    <td class="num"><strong>${fmtMoney(d.saldo_operativo)}</strong></td>
-                    <td class="num">${fmtMoney(d.diferencia)}</td>
-                    <td><span class="badge ${d.cuadrado ? 'badge-ok' : 'badge-warn'}">${d.cuadrado ? 'Cuadrado' : 'Desfasado'}</span></td>
-                    <td class="num">${fmtMoney(d.aging.corriente)}</td>
-                    <td class="num">${fmtMoney(d.aging.d1_30)}</td>
-                    <td class="num">${fmtMoney(d.aging.d31_60)}</td>
-                    <td class="num">${fmtMoney(d.aging.d61_90)}</td>
-                    <td class="num">${fmtMoney(d.aging.mas_90)}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
+          <div id="cierres-cuadre-table"></div>
         </div>
       ` : ''}
 
@@ -322,23 +286,7 @@ export async function renderCierresYMonedasView() {
             </div>
           </form>
           <div id="cierre-preview-box" class="mb-md"></div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th>Período</th><th>Descripción</th><th class="num">Resultado</th><th>Asiento</th><th>Estado</th><th>Acciones</th></tr></thead>
-              <tbody>
-                ${cierres.length ? cierres.map(c => `
-                  <tr>
-                    <td>${fmtDate(c.fecha_desde)} → ${fmtDate(c.fecha_hasta)}</td>
-                    <td>${esc(c.descripcion)}</td>
-                    <td class="num"><strong>${fmtMoney(c.resultado_neto)}</strong></td>
-                    <td><code>${esc(c.asiento_numero || '-')}</code></td>
-                    <td><span class="badge ${c.estado === 'cerrado' ? 'badge-ok' : 'badge-muted'}">${esc(c.estado)}</span></td>
-                    <td>${c.estado === 'cerrado' ? `<button type="button" class="btn btn-sm" data-reabrir="${c.id}">Reabrir</button>` : '-'}</td>
-                  </tr>
-                `).join('') : '<tr><td colspan="6" class="muted text-center">Sin cierres registrados.</td></tr>'}
-              </tbody>
-            </table>
-          </div>
+          <div id="cierres-hist-table"></div>
         </div>
 
         <div class="card">
@@ -352,6 +300,47 @@ export async function renderCierresYMonedasView() {
         </div>
       </div>
     `;
+
+    if (cuadre) {
+      renderDataTable(root.querySelector('#cierres-cuadre-table'), {
+        rows: [
+          { label: 'Clientes', d: cuadre.clientes },
+          { label: 'Proveedores', d: cuadre.proveedores },
+        ],
+        selectable: false,
+        sortable: false,
+        paginate: false,
+        columns: [
+          { label: 'Rubro', render: ({ label }) => `<strong>${esc(label)}</strong>` },
+          { label: 'Saldo Balance', align: 'right', render: ({ d }) => fmtMoney(d.saldo_contable) },
+          { label: 'Pend. Facturas', align: 'right', render: ({ d }) => fmtMoney(d.pendiente_facturas) },
+          { label: 'Anticipos', align: 'right', render: ({ d }) => fmtMoney(d.anticipos_sin_imputar) },
+          { label: 'Saldo Operativo', align: 'right', render: ({ d }) => `<strong>${fmtMoney(d.saldo_operativo)}</strong>` },
+          { label: 'Diferencia', align: 'right', render: ({ d }) => fmtMoney(d.diferencia) },
+          { label: 'Estado', render: ({ d }) => `<span class="badge ${d.cuadrado ? 'badge-ok' : 'badge-warn'}">${d.cuadrado ? 'Cuadrado' : 'Desfasado'}</span>` },
+          { label: 'A vencer', align: 'right', render: ({ d }) => fmtMoney(d.aging.corriente) },
+          { label: '1-30d', align: 'right', render: ({ d }) => fmtMoney(d.aging.d1_30) },
+          { label: '31-60d', align: 'right', render: ({ d }) => fmtMoney(d.aging.d31_60) },
+          { label: '61-90d', align: 'right', render: ({ d }) => fmtMoney(d.aging.d61_90) },
+          { label: '+90d', align: 'right', render: ({ d }) => fmtMoney(d.aging.mas_90) },
+        ],
+      });
+    }
+
+    renderDataTable(root.querySelector('#cierres-hist-table'), {
+      rows: cierres,
+      selectable: false,
+      paginate: false,
+      emptyText: 'Sin cierres registrados.',
+      columns: [
+        { label: 'Período', render: c => `${fmtDate(c.fecha_desde)} → ${fmtDate(c.fecha_hasta)}` },
+        { label: 'Descripción', render: c => esc(c.descripcion) },
+        { label: 'Resultado', align: 'right', render: c => `<strong>${fmtMoney(c.resultado_neto)}</strong>` },
+        { label: 'Asiento', render: c => `<code>${esc(c.asiento_numero || '-')}</code>` },
+        { label: 'Estado', render: c => `<span class="badge ${c.estado === 'cerrado' ? 'badge-ok' : 'badge-muted'}">${esc(c.estado)}</span>` },
+        { label: 'Acciones', render: c => c.estado === 'cerrado' ? renderActionBtn({ icon: 'history', title: 'Reabrir período', attrs: { 'data-reabrir': c.id } }) : '-' },
+      ],
+    });
 
     root.querySelector('#btn-preview-cierre')?.addEventListener('click', async () => {
       const form = root.querySelector('#form-cierre-ej');

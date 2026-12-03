@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_PEDIDO } from '../../core/stateMachine.js';
 import { convertUnitFromDb } from '../config/configService.js';
 import { listProductosFabricablesConCurva } from './curvaService.js';
 import { resolveVariantForPlantilla } from './presupuestoService.js';
@@ -74,7 +75,33 @@ function sanitizeLineas(lineas) {
     .filter(l => l.producto_id > 0 && l.cantidad > 0);
 }
 
-export function snapshotInsumosForPedido(pedidoId, plantillaId, lineas, explicitRecetaId = null) {
+export class PedidoService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    pedidoRepo: pRepo = pedidoRepo,
+    entregaRepo: eRepo = entregaRepo,
+    ordenRepo: oRepo = ordenRepo,
+    pedidoInsumoRepo: piRepo = pedidoInsumoRepo,
+    pedidoLineaRepo: plRepo = pedidoLineaRepo,
+    entregaLineaRepo: elRepo = entregaLineaRepo,
+    plantillaRepo: plaRepo = plantillaRepo,
+    productoRepo: prRepo = productoRepo,
+    recetaLineaRepo: rlRepo = recetaLineaRepo,
+  } = {}) {
+    this.pedidoRepo = pRepo;
+    this.entregaRepo = eRepo;
+    this.ordenRepo = oRepo;
+    this.pedidoInsumoRepo = piRepo;
+    this.pedidoLineaRepo = plRepo;
+    this.entregaLineaRepo = elRepo;
+    this.plantillaRepo = plaRepo;
+    this.productoRepo = prRepo;
+    this.recetaLineaRepo = rlRepo;
+  }
+
+  snapshotInsumosForPedido(pedidoId, plantillaId, lineas, explicitRecetaId = null) {
   pedidoInsumoRepo.query().where('pedido_id', pedidoId).delete();
   const plantillaRow = plantillaId
     ? plantillaRepo.findById(Number(plantillaId))
@@ -167,7 +194,7 @@ export function snapshotInsumosForPedido(pedidoId, plantillaId, lineas, explicit
   }
 }
 
-export function listPedidos() {
+  listPedidos() {
   const rows = pedidoRepo.query('ped')
     .select("ped.*, COALESCE(pt.nombre, '') as plantilla_nombre, COALESCE(c.nombre, '') as contacto_nombre")
     .leftJoin('producto_plantillas', 'pt', 'pt.id', 'ped.plantilla_id')
@@ -186,7 +213,7 @@ export function listPedidos() {
   }));
 }
 
-export function getPedidoDetalle(id) {
+  getPedidoDetalle(id) {
   const pedido = pedidoRepo.query('ped')
     .select("ped.*, COALESCE(pt.nombre, '') as plantilla_nombre, COALESCE(c.nombre, '') as contacto_nombre")
     .leftJoin('producto_plantillas', 'pt', 'pt.id', 'ped.plantilla_id')
@@ -233,7 +260,7 @@ export function getPedidoDetalle(id) {
   return { pedido, lineas, snapshot, entregas, pendiente, ordenes };
 }
 
-export function createPedido(b) {
+  createPedido(b) {
   const maxRow = pedidoRepo.query().select('pedido').orderBy('pedido', 'DESC').limit(1).get();
   const nextPedido = b.pedido ? Number(b.pedido) : ((maxRow?.pedido || 0) + 1);
   const fecha = b.fecha || new Date().toISOString().slice(0, 10);
@@ -265,7 +292,7 @@ export function createPedido(b) {
   });
 }
 
-export function createPedidosFromCurva({ presupuesto_id, fecha, fecha_est, observaciones } = {}) {
+  createPedidosFromCurva({ presupuesto_id, fecha, fecha_est, observaciones } = {}) {
   const f = fecha || new Date().toISOString().slice(0, 10);
   const fEst = fecha_est || addDaysISO(f, 40);
   const curvaRows = listProductosFabricablesConCurva(presupuesto_id).filter(r => r.cantidad > 0);
@@ -299,7 +326,7 @@ export function createPedidosFromCurva({ presupuesto_id, fecha, fecha_est, obser
   });
 }
 
-export function updatePedido(id, b) {
+  updatePedido(id, b) {
   const existing = pedidoRepo.findById(id);
   if (!existing) return false;
   return pedidoRepo.transaction(() => {
@@ -326,15 +353,15 @@ export function updatePedido(id, b) {
   });
 }
 
-export function deletePedido(id) {
-  return pedidoRepo.delete(id);
-}
+  deletePedido(id) {
+    return this.pedidoRepo.delete(id);
+  }
 
-export function cancelarPedido(id) {
+  cancelarPedido(id) {
   const existing = pedidoRepo.findById(id);
   if (!existing) return false;
-  if (existing.estado === 'Cancelado') throw new Error('El pedido ya está cancelado');
-  if (existing.estado === 'Entregado') throw new Error('No se puede cancelar un pedido ya entregado');
+  if (existing.estado === ESTADOS_PEDIDO.CANCELADO) throw new Error('El pedido ya está cancelado');
+  if (existing.estado === ESTADOS_PEDIDO.ENTREGADO) throw new Error('No se puede cancelar un pedido ya entregado');
   const entregas = entregaRepo.findWhere({ lote: existing.pedido });
   if (entregas.length > 0) {
     throw new Error('No se puede cancelar un pedido con entregas registradas; eliminá las entregas primero');
@@ -350,15 +377,15 @@ export function cancelarPedido(id) {
   return true;
 }
 
-export function archivarPedido(id, archivado = true) {
-  return pedidoRepo.setArchivado(id, archivado);
-}
+  archivarPedido(id, archivado = true) {
+    return this.pedidoRepo.setArchivado(id, archivado);
+  }
 
-export function toggleSnapshotComprado(snapId, comprado) {
+  toggleSnapshotComprado(snapId, comprado) {
   pedidoInsumoRepo.update(snapId, { comprado: comprado ? 1 : 0 });
 }
 
-export function listEntregas() {
+  listEntregas() {
   const rows = entregaRepo.query('e')
     .select("e.*, COALESCE(pt.nombre, '') as plantilla_nombre")
     .leftJoin('pedidos', 'ped', 'ped.id', 'e.pedido_id')
@@ -374,7 +401,7 @@ export function listEntregas() {
   return rows.map(e => ({ ...e, total: totalByEnt.get(e.id) || 0 }));
 }
 
-export function getEntregaById(id) {
+  getEntregaById(id) {
   const row = entregaRepo.findById(id);
   if (!row) return null;
   const lineas = entregaLineaRepo.query('el')
@@ -386,7 +413,7 @@ export function getEntregaById(id) {
   return { ...row, lineas, total: lineas.reduce((s, l) => s + Number(l.cantidad || 0), 0) };
 }
 
-export function createEntrega(b) {
+  createEntrega(b) {
   const maxRow = entregaRepo.query().select('nro_entrega').orderBy('nro_entrega', 'DESC').limit(1).get();
   const nextNro = b.nro_entrega ? Number(b.nro_entrega) : ((maxRow?.nro_entrega || 0) + 1);
   const fecha = b.fecha || new Date().toISOString().slice(0, 10);
@@ -408,11 +435,11 @@ export function createEntrega(b) {
     return entId;
   });
 
-  syncPedidoEstadoByLote(lote, fecha);
+  this._syncPedidoEstadoByLote(lote, fecha);
   return { id, nro_entrega: nextNro };
 }
 
-export function updateEntrega(id, b) {
+  updateEntrega(id, b) {
   const existing = entregaRepo.findById(id);
   if (!existing) return false;
   const lote = b.lote !== undefined ? Number(b.lote) : existing.lote;
@@ -436,18 +463,18 @@ export function updateEntrega(id, b) {
     }
   });
 
-  syncPedidoEstadoByLote(existing.lote, fecha);
-  if (lote !== existing.lote) syncPedidoEstadoByLote(lote, fecha);
+  this._syncPedidoEstadoByLote(existing.lote, fecha);
+  if (lote !== existing.lote) this._syncPedidoEstadoByLote(lote, fecha);
   return true;
 }
 
-export function deleteEntrega(id) {
+  deleteEntrega(id) {
   const existing = entregaRepo.findById(id);
   entregaRepo.delete(id);
-  if (existing) syncPedidoEstadoByLote(existing.lote);
+  if (existing) this._syncPedidoEstadoByLote(existing.lote);
 }
 
-export function computePendientes() {
+  computePendientes() {
   const pedidos = pedidoRepo.query('ped')
     .select("ped.*, COALESCE(pt.nombre, '') as plantilla_nombre")
     .leftJoin('producto_plantillas', 'pt', 'pt.id', 'ped.plantilla_id')
@@ -510,22 +537,42 @@ export function computePendientes() {
   });
 }
 
-function syncPedidoEstadoByLote(lote, fallbackFecha) {
-  const pedidoRow = pedidoRepo.query().where('pedido', lote).get();
-  if (!pedidoRow) return;
-  const pend = computePendientes().find(p => p.lote === lote);
-  if (!pend) return;
+  _syncPedidoEstadoByLote(lote, fallbackFecha) {
+    const pedidoRow = this.pedidoRepo.query().where('pedido', lote).get();
+    if (!pedidoRow) return;
+    const pend = this.computePendientes().find(p => p.lote === lote);
+    if (!pend) return;
 
-  if (pend.total <= 0 && pend.pedido_total > 0) {
-    pedidoRepo.update(pedidoRow.id, {
-      estado: 'Entregado',
-      compl: pedidoRow.compl ?? (fallbackFecha || new Date().toISOString().slice(0, 10)),
-    });
-  } else if (pend.entregado_total > 0) {
-    if (pedidoRow.estado !== 'Cancelado') {
-      pedidoRepo.update(pedidoRow.id, { estado: 'Entrega Parcial' });
+    if (pend.total <= 0 && pend.pedido_total > 0) {
+      this.pedidoRepo.update(pedidoRow.id, {
+        estado: 'Entregado',
+        compl: pedidoRow.compl ?? (fallbackFecha || new Date().toISOString().slice(0, 10)),
+      });
+    } else if (pend.entregado_total > 0) {
+      if (pedidoRow.estado !== ESTADOS_PEDIDO.CANCELADO) {
+        this.pedidoRepo.update(pedidoRow.id, { estado: ESTADOS_PEDIDO.ENTREGA_PARCIAL });
+      }
+    } else if (pend.entregado_total === 0 && pedidoRow.estado === ESTADOS_PEDIDO.ENTREGA_PARCIAL) {
+      this.pedidoRepo.update(pedidoRow.id, { estado: ESTADOS_PEDIDO.CONFIRMADO });
     }
-  } else if (pend.entregado_total === 0 && pedidoRow.estado === 'Entrega Parcial') {
-    pedidoRepo.update(pedidoRow.id, { estado: 'Confirmado' });
   }
 }
+
+export const defaultPedidoService = new PedidoService();
+
+export const snapshotInsumosForPedido = (...args) => defaultPedidoService.snapshotInsumosForPedido(...args);
+export const listPedidos = (...args) => defaultPedidoService.listPedidos(...args);
+export const getPedidoDetalle = (...args) => defaultPedidoService.getPedidoDetalle(...args);
+export const createPedido = (...args) => defaultPedidoService.createPedido(...args);
+export const createPedidosFromCurva = (...args) => defaultPedidoService.createPedidosFromCurva(...args);
+export const updatePedido = (...args) => defaultPedidoService.updatePedido(...args);
+export const deletePedido = (...args) => defaultPedidoService.deletePedido(...args);
+export const cancelarPedido = (...args) => defaultPedidoService.cancelarPedido(...args);
+export const archivarPedido = (...args) => defaultPedidoService.archivarPedido(...args);
+export const toggleSnapshotComprado = (...args) => defaultPedidoService.toggleSnapshotComprado(...args);
+export const listEntregas = (...args) => defaultPedidoService.listEntregas(...args);
+export const getEntregaById = (...args) => defaultPedidoService.getEntregaById(...args);
+export const createEntrega = (...args) => defaultPedidoService.createEntrega(...args);
+export const updateEntrega = (...args) => defaultPedidoService.updateEntrega(...args);
+export const deleteEntrega = (...args) => defaultPedidoService.deleteEntrega(...args);
+export const computePendientes = (...args) => defaultPedidoService.computePendientes(...args);

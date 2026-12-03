@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_OP_STOCK } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import {
   anularOperacionStock,
@@ -184,8 +185,8 @@ export function anularEfectosVenta({ id, asientoId = null, user = null }) {
     .where('referencia_id', Number(id))
     .all();
   for (const op of ops) {
-    if (op.estado === 'Confirmado') anularOperacionStock(op.id, user);
-    else if (op.estado === 'Borrador') deleteOperacionStock(op.id);
+    if (op.estado === ESTADOS_OP_STOCK.CONFIRMADO) anularOperacionStock(op.id, user);
+    else if (op.estado === ESTADOS_OP_STOCK.BORRADOR) deleteOperacionStock(op.id);
   }
   if (asientoId) {
     try { defaultAsientoService.revertirAsiento(asientoId, { motivo: 'Anulación de venta' }); }
@@ -199,7 +200,7 @@ export function confirmarOperacionesPendientesVenta(id, user = null) {
     .where('referencia_id', Number(id))
     .all();
   for (const op of existingOps) {
-    if (op.estado === 'Borrador') confirmarOperacionStock(op.id, user);
+    if (op.estado === ESTADOS_OP_STOCK.BORRADOR) confirmarOperacionStock(op.id, user);
   }
   return existingOps;
 }

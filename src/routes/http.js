@@ -27,6 +27,26 @@ export function parseBody(req, maxBytes = 2e6) {
   });
 }
 
+export function parseBinaryBody(req, maxBytes = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', chunk => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        const err = new Error('La imagen supera el tamaño máximo permitido de 2 MB.');
+        err.status = 413;
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 export function cookieFlags(maxAge) {
   return `HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${ENV.COOKIE_SECURE ? '; Secure' : ''}`;
 }

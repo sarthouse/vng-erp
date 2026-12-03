@@ -1,7 +1,20 @@
-import { enhanceAllSelects, observeSelects } from './lib/autocomplete.js';
+import { enhanceAllSelects, observeSelects, cleanupOrphanComboMenus } from './lib/autocomplete.js';
 import { esc } from './lib/format.js';
 
 const routes = [];
+let activeUnmount = null;
+
+export function registerRouteUnmount(fn) {
+  activeUnmount = typeof fn === 'function' ? fn : null;
+}
+
+function runActiveUnmount() {
+  if (typeof activeUnmount === 'function') {
+    try { activeUnmount(); } catch { /* ignore cleanup errors */ }
+  }
+  activeUnmount = null;
+  cleanupOrphanComboMenus();
+}
 
 function renderStatusPage(container, { code, title, message, pathname }) {
   if (!container) return;
@@ -70,6 +83,7 @@ export async function resolveRoute() {
 
   const container = document.getElementById('app-view');
   if (container) container.scrollTop = 0;
+  runActiveUnmount();
   for (const r of routes) {
     const match = pathname.match(r.regex);
     if (match) {
@@ -77,7 +91,7 @@ export async function resolveRoute() {
         container.innerHTML = `
           <div class="card">
             <div class="card-header"><h2>Acceso Denegado</h2></div>
-            <div class="empty-state">No tenés permiso (<code>${r.permission}</code>) para acceder a esta sección.</div>
+            <div class="empty-state">No tenés permiso (<code>${esc(r.permission)}</code>) para acceder a esta sección.</div>
           </div>
         `;
         return;
@@ -85,7 +99,14 @@ export async function resolveRoute() {
       const params = {};
       r.keys.forEach((k, idx) => { params[k] = decodeURIComponent(match[idx + 1]); });
       try {
-        await r.handler(container, params, searchParams);
+        const result = await r.handler(container, params, searchParams);
+        if (typeof result === 'function') {
+          activeUnmount = result;
+        } else if (result && typeof result.unmount === 'function') {
+          activeUnmount = () => result.unmount();
+        } else if (result && typeof result.destroy === 'function') {
+          activeUnmount = () => result.destroy();
+        }
         enhanceAllSelects(container);
       } catch (err) {
         if (err?.status === 404 || /no encontrad[oa]/i.test(err?.message || '')) {

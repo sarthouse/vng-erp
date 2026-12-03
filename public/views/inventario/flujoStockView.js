@@ -196,6 +196,7 @@ export async function renderFlujoStockView() {
           title: prodSel ? `Evolución Detallada — ${prodSel.nombre} (${prodSel.udm})` : 'Evolución Detallada de Stock',
           subtitle: 'Pasá el cursor sobre cada barra o nodo para inspeccionar cantidades exactas por período.',
           showMinLine: true,
+          minLabel: 'Stock Mínimo',
         });
 
         container.querySelectorAll('[data-fs-gran]').forEach(btn => {

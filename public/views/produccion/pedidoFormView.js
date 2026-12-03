@@ -2,7 +2,7 @@ import { api, toast, refreshKPIs } from '../../lib/api.js';
 import { esc } from '../../lib/format.js';
 import { navigate } from '../../router.js';
 import { mountCombobox, quickCreateCliente } from '../../lib/autocomplete.js';
-import { renderSpreadsheetTable } from '../../lib/engine/index.js';
+import { mountDetailView, renderSpreadsheetTable } from '../../lib/engine/index.js';
 
 export async function renderPedidoFormView({ id } = {}) {
   const root = document.getElementById('app-view');
@@ -35,80 +35,92 @@ export async function renderPedidoFormView({ id } = {}) {
     const prodRecetas = recetas.filter(r => String(r.plantilla_id) === String(selectedPlantillaId));
     const variantes = productos.filter(p => String(p.plantilla_id) === String(selectedPlantillaId));
 
-    root.innerHTML = `
-      <div class="page-header">
-        <div>
-          <div class="mb-xs">
-            <a href="${isEdit ? `/pedidos/${id}` : '/pedidos'}" data-link class="muted text-md">← Volver</a>
+    mountDetailView(root, {
+      breadcrumb: { label: isEdit ? 'Volver al Pedido' : 'Volver a Pedidos', href: isEdit ? `/pedidos/${id}` : '/pedidos' },
+      title: isEdit ? `Editar Pedido #${pedido.pedido}` : 'Nuevo Pedido de Producción',
+      subtitle: isEdit ? 'Editá cantidades, fechas o estado.' : 'Al registrar el pedido se guarda un snapshot de los insumos de la receta.',
+      badge: { text: pedido.estado || 'Borrador', className: 'badge-muted' },
+      steps: [
+        { key: 'Borrador', label: 'Borrador' },
+        { key: 'Confirmado', label: 'Confirmado' },
+        { key: 'En Producción', label: 'En Producción' },
+        { key: 'Entrega Parcial', label: 'Parcial' },
+        { key: 'Entregado', label: 'Entregado' },
+      ],
+      currentStep: pedido.estado || 'Borrador',
+      kpis: [],
+      mainHtml: `
+        <form id="form-pedido" class="ve-doc-sheet">
+          <div class="ve-doc-sheet-title">${isEdit ? `Pedido #${esc(pedido.pedido)}` : 'Nuevo Pedido de Producción'}</div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Producto *</label>
+              <div class="ve-doc-field-ctrl">
+                <select name="plantilla_id" id="pedido-plantilla-select" required>
+                  <option value="">-- Seleccionar producto --</option>
+                  ${plantillas.map(p => `<option value="${p.id}" ${String(p.id) === String(selectedPlantillaId) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Cliente</label>
+              <div class="ve-doc-field-ctrl"><div id="pedido-cli-combo"></div></div>
+            </div>
+
+            ${!isEdit ? `
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">Receta Técnica para Snapshot</label>
+                <div class="ve-doc-field-ctrl">
+                  <select name="receta_id">
+                    <option value="">Usar receta activa del producto</option>
+                    ${prodRecetas.map(r => `<option value="${r.id}" ${r.activa ? 'selected' : ''}>${esc(r.nombre)}${r.activa ? ' (Activa)' : ''}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+            ` : `
+              <div class="ve-doc-field">
+                <label class="ve-doc-field-label">Estado</label>
+                <div class="ve-doc-field-ctrl">
+                  <select name="estado">
+                    ${['Borrador', 'Confirmado', 'En Producción', 'Entrega Parcial', 'Entregado', 'Cancelado'].map(st =>
+                      `<option value="${st}" ${pedido.estado === st ? 'selected' : ''}>${st}</option>`
+                    ).join('')}
+                  </select>
+                </div>
+              </div>
+            `}
+
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha de Pedido *</label>
+              <div class="ve-doc-field-ctrl"><input type="date" name="fecha" required value="${esc(pedido.fecha || '')}" /></div>
+            </div>
+
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha Estimada de Entrega</label>
+              <div class="ve-doc-field-ctrl"><input type="date" name="fecha_est" value="${esc(pedido.fecha_est || '')}" /></div>
+            </div>
+
+            <div class="ve-doc-field ve-doc-field-full">
+              <label class="ve-doc-field-label">Observaciones</label>
+              <div class="ve-doc-field-ctrl"><textarea name="observaciones" rows="2" placeholder="Observaciones del pedido...">${esc(pedido.observaciones || '')}</textarea></div>
+            </div>
           </div>
-          <h1>${isEdit ? `Editar Pedido #${pedido.pedido}` : 'Nuevo Pedido de Producción'}</h1>
-          <p class="muted">${isEdit ? 'Editá cantidades, fechas o estado.' : 'Al registrar el pedido se guarda un snapshot de los insumos de la receta.'}</p>
-        </div>
-      </div>
 
-      <div class="card">
-        <form id="form-pedido" class="form-grid">
-          <label>
-            <span>Producto *</span>
-            <select name="plantilla_id" id="pedido-plantilla-select" required>
-              <option value="">-- Seleccionar producto --</option>
-              ${plantillas.map(p => `<option value="${p.id}" ${String(p.id) === String(selectedPlantillaId) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
-            </select>
-          </label>
-
-          <label>
-            <span>Cliente</span>
-            <div id="pedido-cli-combo"></div>
-          </label>
-
-          ${!isEdit ? `
-            <label>
-              <span>Receta Técnica para Snapshot</span>
-              <select name="receta_id">
-                <option value="">Usar receta activa del producto</option>
-                ${prodRecetas.map(r => `<option value="${r.id}" ${r.activa ? 'selected' : ''}>${esc(r.nombre)}${r.activa ? ' (Activa)' : ''}</option>`).join('')}
-              </select>
-            </label>
-          ` : `
-            <label>
-              <span>Estado</span>
-              <select name="estado">
-                ${['Borrador', 'Confirmado', 'En Producción', 'Entrega Parcial', 'Entregado', 'Cancelado'].map(st =>
-                  `<option value="${st}" ${pedido.estado === st ? 'selected' : ''}>${st}</option>`
-                ).join('')}
-              </select>
-            </label>
-          `}
-
-          <label>
-            <span>Fecha de Pedido *</span>
-            <input type="date" name="fecha" required value="${esc(pedido.fecha || '')}" />
-          </label>
-
-          <label>
-            <span>Fecha Estimada de Entrega</span>
-            <input type="date" name="fecha_est" value="${esc(pedido.fecha_est || '')}" />
-          </label>
-
-          <div class="full">
+          <div class="mt-md">
             <span class="sx-999b07">
               Cantidades por Variante
             </span>
             <div id="pedido-var-sheet"></div>
           </div>
 
-          <label class="full">
-            <span>Observaciones</span>
-            <textarea name="observaciones" rows="2" placeholder="Observaciones del pedido...">${esc(pedido.observaciones || '')}</textarea>
-          </label>
-
-          <div class="full modal-footer">
+          <div class="ve-doc-sheet-actions">
             <a href="${isEdit ? `/pedidos/${id}` : '/pedidos'}" data-link class="btn">Cancelar</a>
             <button type="submit" class="btn btn-primary">${isEdit ? 'Guardar Cambios' : 'Registrar Pedido'}</button>
           </div>
         </form>
-      </div>
-    `;
+      `,
+      onAfterMount: () => {
 
     mountCombobox(root.querySelector('#pedido-cli-combo'), {
       name: 'contacto_id',
@@ -197,6 +209,8 @@ export async function renderPedidoFormView({ id } = {}) {
       } catch (err) {
         toast(err.message, true);
       }
+    });
+      },
     });
   };
 

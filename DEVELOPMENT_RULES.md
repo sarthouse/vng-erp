@@ -16,6 +16,7 @@
     - Joins y selección: `select(...)`, `leftJoin(...)`, `innerJoin(...)`, `groupBy(...)`, `orderBy(col, dir)`, `limit(n)`.
     - Filtros seguros (operadores whitelisteados `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`, `IS`, `IS NOT`): `where(...)`, `orWhere(...)`, `whereIn(...)`, `whereNotIn(...)`, `whereNull(...)`, `whereNotNull(...)`, `whereBetween(col, [min, max])`.
     - Terminadores: `all()`, `get()` / `first()` (`LIMIT 1`, retorna objeto o `null`), `count(col?)`, `sum(col)`, `pluck(col)`, `exists()`, `insert(data)`, `update(data)`, `delete()`.
+- **Uso de `QueryBuilder.insert/update/delete`**: en servicios de dominio, preferir siempre `BaseRepository.create/update/delete` para garantizar `validate()` contra `MODELS` y campos de auditoría (`actor`, `updated_at`); reservar `QueryBuilder.insert/update/delete` para operaciones internas de `BaseRepository` o bajas en lote controladas.
 - Si un query necesita un operador o cláusula que `QueryBuilder` no soporta, extender `QueryBuilder.js` (con validación de identificadores) antes que escribir SQL crudo en un servicio.
 - **Propiedades ACID obligatorias en Base de Datos (`node:sqlite`)**:
   - **Atomicidad:** Toda operación compuesta (documento + líneas + stock + asiento contable + `domainBus`) debe ejecutarse dentro de un único `repo.transaction(...)` (con `SAVEPOINT`s re-entrantes); si falla cualquier paso, se revierte todo.
@@ -28,8 +29,12 @@
   - `src/routes/*.js`: solo parseo HTTP, autorización y respuesta JSON/PDF; sin lógica de negocio ni queries.
   - `src/services/<dominio>/*Service.js`: reglas de negocio puras del dominio.
   - `src/services/print/*.js`: únicamente maquetación PDF sobre `PdfDocument` (`pdfBuilder.js`).
-- **OCP / LSP / DIP**:
-  - Los servicios de dominio principales deben poder recibir repositorios inyectables en su constructor (como `ContactoService`, `AsientoService`, `InventarioBaseService`) para permitir tests unitarios sin SQLite.
+- **OCP / LSP / DIP y Patrón POO de Servicios**:
+  - Todo servicio de dominio principal (`*Service.js`) debe implementarse como `export class <Nombre>Service` recibiendo repositorios, `domainBus`, `registerSubscribers` y sub-servicios inyectables en su `constructor(deps = {})` con defaults de producción (como `ContactoService`, `AsientoService`, `InventarioBaseService`, `VentaService`, `CompraService`, `OrdenCompraService`).
+  - Exportar una instancia singleton (`export const default<Nombre>Service = new <Nombre>Service()`) y wrappers de funciones compatibles hacia atrás para no acoplar rutas ni romper consumidores existentes.
+  - **Servicios 100% *stateless***: las clases `*Service` solo almacenan dependencias inyectadas en `this.*` durante el `constructor`; **prohibido** guardar estado mutable por request (`this.currentUser`, `this.tx`, cachés temporales) en propiedades de la instancia singleton.
+  - **Resolución lazy ante ciclos ESM**: si un servicio inyecta otro servicio hermano con posible importación circular (ej. `OrdenCompraService` → `CompraService`), usar default `null` en el `constructor` y resolver `this.<servicio> || default<Servicio>` en tiempo de ejecución, nunca al evaluar el módulo.
+  - **Tipado estático incremental (`checkJs`)**: el proyecto mantiene `tsconfig.json` (`allowJs: true`, `checkJs: true`, `noEmit: true`) sobre `src/**/*.js` sin agregar dependencias de producción; documentar constructores y contratos con JSDoc.
 - **Patrón Facade + Helpers Especializados**:
   - Los servicios principales (`*Service.js` como `tesoreriaService.js`, `ventaService.js`, `compraService.js`, `produccionService.js`, `inventarioService.js`) actúan como **fachada pública (Facade / Barrel)** re-exportando su API hacia rutas y tests, y delegando responsabilidades internas cohesivas en `*Helper.js` o sub-servicios (`cuentasService.js`, `pagosService.js`, `cobrosService.js`, `ventaEfectosHelper.js`, `compraEfectosHelper.js`, `produccionStockHelper.js`, `produccionCierreHelper.js`, `stockQuantHelper.js`, `stockProyeccionHelper.js`) para evitar archivos monolíticos y preservar SSOT.
 - **Integridad Transaccional / Documental**:
@@ -47,8 +52,9 @@
   - `src/services/{afip,auth,comercial,config,finanzas,inventario,print,produccion,rrhh,tareas}/`: servicios Facade + sub-servicios y `*Helper.js` especializados por dominio.
   - `src/routes/`: enrutadores por módulo.
 - **Frontend (`public/`)**:
-  - `public/lib/engine/`: motores reutilizables (`pageEngine.js`, `detailEngine.js`, `tableEngine.js`, `formEngine.js`, `modalEngine.js`, `ganttEngine.js`). **Prohibido** crear modales ad-hoc o `alert`/`confirm` nativos fuera de `modalEngine.js`.
-  - `public/lib/`: utilidades compartidas (`api.js`, `format.js`, `autocomplete.js`, `remitoPrint.js`, `metaPanel.js`, `comprobantesAr.js`).
+  - `public/lib/engine/`: motores reutilizables (`pageEngine.js`, `detailEngine.js`, `tableEngine.js`, `formEngine.js`, `modalEngine.js`, `ganttEngine.js`, `sheetEngine.js`, `layoutEngine.js`, `matrixEngine.js`, `chartEngine.js`, `viewsEngine.js`). **Prohibido** crear modales ad-hoc o `alert`/`confirm` nativos fuera de `modalEngine.js`.
+  - `public/lib/`: utilidades compartidas (`api.js`, `format.js`, `autocomplete.js`, `comprobanteFormHelper.js`, `remitoPrint.js`, `metaPanel.js`, `comprobantesAr.js`).
+  - `public/styles/`: CSS modular particionado por responsabilidad (`tokens.css`, `layout.css`, `components.css`, `engines.css`, `views.css`, `utilities.css`, `responsive.css`), orquestado desde el manifiesto `public/styles.css` (sin superar 950 líneas por archivo ni duplicar reglas entre módulos).
   - `public/views/<modulo>/`: vistas modulares por dominio.
 
 ## 5. Seed e Inicialización Productiva (`src/db/seed.js`)
@@ -59,4 +65,54 @@
 
 ## 6. Verificación Obligatoria
 - Ejecutar `node --check <archivo>` sobre todo JS modificado.
+- Todo servicio migrado a clase POO debe sumar su test unitario sin SQLite (inyectando repositorios/servicios mockeados) en `tests/solid.test.js`.
 - Ejecutar `node --test` y verificar que toda la suite pase sin errores antes de cerrar una tarea.
+- *(Opcional si TypeScript está disponible en el entorno)*: ejecutar `tsc --noEmit` contra `tsconfig.json` para validar contratos JSDoc (`checkJs`).
+
+## 7. Vistas de Detalle (`mountDetailView`) y Documentos Comerciales
+- **Cabecera siempre visible en `.ve-doc-sheet` (nunca en tab separado):** En todas las pantallas de detalle que usen `mountDetailView`, la cabecera / datos generales del documento debe renderizarse en `mainHtml` (en formato ficha 2 columnas `.ve-doc-sheet`), nunca dentro de una pestaña (`tab`) separada llamada `Cabecera`. Si el documento tiene una sola sección principal, usar `tabs: []` sin pestaña única redundante.
+- **Sin KPIs en pantallas de detalle:** Las tarjetas KPI (`kpis`) se reservan para listados y dashboards; las fichas de detalle de documentos usan `kpis: []` y muestran el estado mediante `.ve-detail-statusbar` (acciones a la izquierda y stepper de máquina de estados `steps` / `currentStep` a la derecha).
+- **Impuestos reales, Descuentos y Totales en Documentos con Líneas:** Todo documento comercial con ítems (Órdenes de Compra, Compras, Ventas, Presupuestos) debe incluir columna de `Impuestos` (`chips` desde `impuestos_config`), columna `Dto. %` (`descuento_pct`) y bloque único de totales a la derecha (`renderDocTotalsBlock` con `Subtotal Neto`, desglose por impuesto y `Total`, más `Margen` en Ventas).
+- **Panel Meta / Auditoría (`renderMetaPanel`):** Toda entidad que monte `renderMetaPanel` debe estar registrada en `VALID_ENTIDADES` dentro de `src/services/auth/metaService.js` y pasar `record` para evitar `404 Endpoint no encontrado`.
+
+## 8. Frontend (`public/`) — SSOT, Seguridad y Ciclo de Vida
+- **SSOT de HTTP (`api.js`)**: Todo llamado al backend desde `public/views/**` y `public/lib/engine/**` debe pasar por `public/lib/api.js` (`api()`, `toast()`). **Prohibido** usar `fetch()` nativo directamente en vistas o motores.
+- **Prevención de XSS en templates**: Todo dato dinámico proveniente de la API o de inputs debe sanitizarse con `esc()` (o `sanitizeRichHtml()` para HTML enriquecido) de `public/lib/format.js` antes de interpolarse en `innerHTML` / `insertAdjacentHTML`, o bien asignarse vía `textContent`.
+- **Ciclo de vida y limpieza de listeners**: Toda vista o motor que registre listeners globales (`window.addEventListener`, `document.addEventListener`, `setInterval`) debe limpiarlos al desmontarse (vía `unmount()`/`destroy()` o `AbortController`) para evitar memory leaks en la SPA.
+- **SSOT de formatos y estados (`format.js`)**: Todo formateo de moneda (`fmtMoney`), fechas (`fmtDateAr`), documentos (`formatDocumento`) y badges de estado (`badgeForEstado`, `badgeForTipo`, `renderDocEstadoBadges`) debe consumirse desde `public/lib/format.js` (sin `toLocaleString` ni mapeos de color ad-hoc por vista).
+- **Motores agnósticos al dominio (`public/lib/engine/`)**: `viewEngine`, `tableEngine`, `formEngine`, `detailEngine`, `modalEngine` y `layoutEngine` deben ser 100% independientes del dominio (sin `if (modulo === ...)`). La lógica específica de negocio se inyecta desde `public/views/<modulo>/` mediante callbacks o configuración declarativa. Las nuevas vistas declarativas de detalle/listado deben usar `mountViewSchema` (`viewEngine.js`) como estándar (vistas migradas: `plantillaFormView`, `contactosView`, `ventasView`, `comprasView`, `operacionesStockView`, `recetaDetalleView`, `ordenDetalleView`, `pedidoDetalleView`, `empleadoDetalleView`, `liquidacionDetalleView`).
+- **Estándar de inputs subrayados y grilla responsive en `.ve-doc-sheet`**: Todo `<input>`, `<select>`, `.combo-input` y `.ve-ms-control` dentro de `.ve-doc-sheet` y `.form-grid` debe mantener el estilo subrayado limpio (`height: var(--control-height)`, sin caja gris), y las celdas de `sheetEngine.js` en edición no deben renderizar bordes internos. Las grillas de 2 columnas deben usar `minmax(0, 1fr)` + `min-width: 0` en sus hijos y colapsar a 1 columna bajo `1100px`.
+- **Auditoría integrada en pestaña (`meta`)**: Cuando una vista de detalle tenga pestañas (`tabs`), **prohibido** renderizar bloques sueltos de `renderMetaPanel` debajo del notebook (`sidebarPosition: 'bottom'`). Debe usarse la opción `meta` de `mountDetailView` / `mountViewSchema` para inyectar automáticamente la pestaña final **"Auditoría y Notas"**.
+- **Reutilización estricta de motores y CSS modular**: **Prohibido** escribir etiquetas `<table>` manuales o inputs de búsqueda/filtro artesanales en `public/views/**` (usar `renderDataTable`, `renderSpreadsheetTable` y `renderFilterBar`/`mountPageView`). **Prohibido** usar `style="..."` inline en template literals o colores hardcodeados fuera de `public/styles/tokens.css`; usar clases utilitarias de `public/styles/utilities.css` y tokens `var(--...)`.
+- **UX defensiva (doble envío y errores)**: Todo botón de acción transaccional debe deshabilitarse (`disabled` + estado de carga) mientras espera respuesta de `api.js` (p. ej. vía `withButtonLock` en `comprobanteFormHelper.js`), y todo fallo HTTP debe mostrarse al usuario vía `toast()` o `modalEngine.js`, nunca silenciarse en consola.
+
+### Estándar de Vistas ABM (Catálogos y Maestros)
+1. **ABM Simple / Catálogo Plano** (`categorias`, `unidades`, `variantes`, `etapas`, `impuestos`, `terminos_pago`, `metodos_pago`, `ubicaciones`): debe implementarse exclusivamente con `renderSpreadsheetTable` (`sheetEngine.js`) usando `defaultNewRow` + `onCreateRow` (fila vacía al pie, edición inline en celda y acción de desactivar/eliminar en la fila). **Prohibido** agregar `<form>` superior, botón `+ Agregar` externo o modales de alta/edición.
+2. **ABM Maestro / Entidad Compleja** (`productos`, `contactos`, `recetas`, `activos_fijos`, `empleados`): debe usar listado con `mountPageView` + `renderDataTable` (`tableEngine.js`) y ficha con `mountDetailView` (`detailEngine.js`) o `showFormModal` (`modalEngine.js`). **Prohibido** armar formularios CRUD artesanales fuera de los motores.
+3. **Baja lógica (`activo = 0`)**: los registros maestros o de catálogo referenciados por movimientos/documentos no se borran físicamente; se desactivan (`activo = 0`) y se filtran mediante `renderFilterBar`.
+
+### Higiene de Pantallas, Vistas y Botones
+- **Cero botones redundantes**: **Prohibido** agregar botones `+ Nuevo` / `+ Agregar` externos cuando la grilla usa `renderSpreadsheetTable` con `defaultNewRow`. **Prohibido** duplicar botones de exportar CSV o limpiar filtros que ya proveen `tableEngine` y `renderFilterBar`.
+- **Jerarquía de acciones**: máximo **una** acción principal (`.btn-primary`) por cabecera de página.
+- **Vistas especializadas con criterio real**: usar `renderGanttChart`, `renderKanbanBoard` o `renderGroupedList` únicamente cuando el modelo de datos tenga fechas reales de inicio/fin o estados de flujo reales.
+
+### Estándar de Grillas (`tableEngine.js`)
+- **Filtros unificados**: todo filtrado en listados debe canalizarse vía `renderFilterBar` (con debounce y botón `Limpiar`).
+- **Selector de columnas**: toda grilla `renderDataTable` soporta selector de columnas visibles persistido en `localStorage`, respetando columnas clave bloqueadas (`lock: true`).
+- **Redimensionamiento de columnas (`resizable`)**: soporte nativo de ajuste manual de ancho por columna persistido en `localStorage`, con botón **"Restaurar columnas y anchos"** en el menú del selector para restablecer los valores por defecto.
+
+## 9. Motores de Importación y Exchange (`importService.js` / `jsonExchangeService.js`)
+- **Atomicidad y Simulación (`dryRun`)**: Toda importación masiva debe ejecutarse dentro de un único `repo.transaction(...)` (todo o nada) y soportar un modo `dryRun: true` que ejecute parseo, resolución de FKs y `BaseRepository.validate()` sin commitear, devolviendo errores detallados por fila y columna.
+- **Resolución por Clave Natural sin N+1**: El intercambio entre bases debe resolver referencias exclusivamente por clave natural (`sku`, `codigo`, `cuit`, `nombre` normalizado) precargando mapas en memoria (`Map`) al inicio de la transacción, prohibiendo queries `SELECT` dentro del bucle de filas.
+- **Orden Topológico e Idempotencia Protegida**: Procesar entidades compuestas en orden topológico (catálogos base → entidades raíz → líneas/etapas). En modo `upsert`/`update`, proteger campos estructurales inmutables (ej. `tipo` de producto con movimientos o `naturaleza` de cuenta con asientos).
+- **Cero Stock o Saldos Directos**: Prohibido escribir directamente en `stock_quants`, `productos.stock` o `cuentas.saldo` durante una importación. Todo stock inicial debe canalizarse mediante `operaciones_stock` (`tipo: 'ajuste'`) y todo saldo inicial mediante asientos balanceados (`Debe === Haber`).
+- **Seguridad y Normalización Regional (AR)**:
+  - Proteger contra **CSV Formula Injection** (sanitizar o rechazar celdas de texto que inicien con `=`, `+`, `-`, `@`), límites de tamaño/filas y filtrado de llaves peligrosas (`__proto__`, `constructor`, `prototype`) al parsear JSON.
+  - Limpiar BOM (`\uFEFF`), autodetectar delimitador (`,` vs `;`), normalizar números argentinos (`1.250,50` → `1250.50`), validar CUIT/CUIL y cruzar jurisdicciones contra `JURISDICCIONES_AR`.
+- **Batching de Eventos (`domainBus`)**: Prohibido disparar eventos individuales hacia workers externos (WooCommerce / Mercado Libre) por cada fila importada; emitir un único evento agregado por lote tras el commit o marcar sincronización diferida.
+
+## 10. Integraciones Externas (`wooService.js` / `meliService.js`)
+- **Workers salientes post-commit (fuera de transacción)**: Toda sincronización saliente ante eventos de dominio debe ejecutarse de forma asíncrona tras el commit (`setImmediate` + `runWithDatabase(dbId, ...)`), **nunca** dentro de `repo.transaction(...)` ni de un `SAVEPOINT`, de modo que un fallo HTTP externo no revierta operaciones locales.
+- **Idempotencia por ID externo**: Toda importación de catálogo, cliente, pedido o pago debe resolver y deduplicar por su identificador externo (`woo_id` / `meli_id`) antes de crear registros locales.
+- **Normalización territorial AR**: El mapeo de provincias recibidas desde plataformas externas debe resolverse contra `JURISDICCIONES_AR` (`src/core/fiscalRules.js`).
+- **Enmascaramiento obligatorio de credenciales**: Todo endpoint `GET` de configuración de integraciones debe enmascarar secretos, tokens y claves privadas (`****` / últimos 4 caracteres), preservando el valor almacenado si el cliente reenvía el valor enmascarado en `PUT`/`POST`.

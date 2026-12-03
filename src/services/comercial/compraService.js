@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_COMPRA, ESTADOS_PAGO } from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { getNextNumeroDocumento, resolveNumeroDocumento } from '../config/configService.js';
@@ -32,8 +32,28 @@ function sanitizeCompraLineas(lineas, caracter = 'fiscal', tipoComp = 'FA-A') {
   });
 }
 
-export function listCompras({ contacto_id, proveedor_id } = {}) {
-  const qb = compraRepo.query('c')
+export class CompraService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    compraRepo: cRepo = compraRepo,
+    compraLineaRepo: clRepo = compraLineaRepo,
+    compraImpuestoRepo: ciRepo = compraImpuestoRepo,
+    pagoRepo: pRepo = pagoRepo,
+    bus = domainBus,
+    registerSubscribers = registerDomainSubscribers,
+  } = {}) {
+    this.compraRepo = cRepo;
+    this.compraLineaRepo = clRepo;
+    this.compraImpuestoRepo = ciRepo;
+    this.pagoRepo = pRepo;
+    this.domainBus = bus;
+    this.registerSubscribers = registerSubscribers;
+  }
+
+  listCompras({ contacto_id, proveedor_id } = {}) {
+    const qb = this.compraRepo.query('c')
     .select('c.*', 'co.nombre as proveedor_nombre', 'co.nombre as contacto_nombre')
     .innerJoin('contactos', 'co', 'co.id', 'c.contacto_id')
     .orderBy('c.fecha', 'DESC')
@@ -52,7 +72,7 @@ export function listCompras({ contacto_id, proveedor_id } = {}) {
   });
 }
 
-export function getCompraById(id) {
+  getCompraById(id) {
   const compra = compraRepo.query('c')
     .select(
       'c.*',
@@ -87,7 +107,7 @@ export function getCompraById(id) {
     .all();
 
   const impuestos = compraImpuestoRepo.findWhere({ compra_id: Number(id) }, { orderBy: 'id ASC' });
-  const pagadoFromPagos = pagos.filter(p => p.estado === 'Confirmado').reduce((s, p) => s + Number(p.monto || 0), 0);
+  const pagadoFromPagos = pagos.filter(p => p.estado === ESTADOS_PAGO.CONFIRMADO).reduce((s, p) => s + Number(p.monto || 0), 0);
   const pagado = Math.max(pagadoFromPagos, getFacturaImputado('compras', id));
   return {
     compra: {
@@ -101,7 +121,7 @@ export function getCompraById(id) {
   };
 }
 
-export function createCompra(b, user = null) {
+  createCompra(b, user = null) {
   const contactoId = Number(b.contacto_id || b.proveedor_id || 0);
   if (!contactoId) throw new Error('Debe seleccionar un proveedor');
 
@@ -193,7 +213,9 @@ export function createCompra(b, user = null) {
         cantidad: l.cantidad,
         udm: l.udm,
         precio_unitario: l.precio_unitario,
+        descuento_pct: l.descuento_pct || 0,
         alicuota_iva: l.alicuota_iva,
+        impuestos_json: l.impuestos_json || '[]',
         iva_monto: l.iva_monto,
         subtotal: l.subtotal,
       });
@@ -228,7 +250,7 @@ export function createCompra(b, user = null) {
           }
         }
       }
-      registerDomainSubscribers();
+      this.registerSubscribers();
       domainBus.emit('compra.confirmada', {
         compra: {
           id,
@@ -254,10 +276,10 @@ export function createCompra(b, user = null) {
   });
 }
 
-export function updateCompra(id, b, user = null) {
-  const ex = getCompraById(id);
+  updateCompra(id, b, user = null) {
+  const ex = this.getCompraById(id);
   if (!ex) return false;
-  if (ex.compra.estado !== 'Borrador') {
+  if (ex.compra.estado !== ESTADOS_COMPRA.BORRADOR) {
     throw new Error('Solo se pueden editar compras en estado Borrador');
   }
 
@@ -321,7 +343,9 @@ export function updateCompra(id, b, user = null) {
         cantidad: l.cantidad,
         udm: l.udm,
         precio_unitario: l.precio_unitario,
+        descuento_pct: l.descuento_pct || 0,
         alicuota_iva: l.alicuota_iva,
+        impuestos_json: l.impuestos_json || '[]',
         iva_monto: l.iva_monto,
         subtotal: l.subtotal,
       });
@@ -342,8 +366,8 @@ export function updateCompra(id, b, user = null) {
   });
 }
 
-export function confirmarCompra(id, b = {}, user = null) {
-  const ex = getCompraById(id);
+  confirmarCompra(id, b = {}, user = null) {
+  const ex = this.getCompraById(id);
   if (!ex) return false;
   COMPRA_SM.assertTransition(ex.compra.estado, 'Confirmado');
 
@@ -368,7 +392,7 @@ export function confirmarCompra(id, b = {}, user = null) {
       estado: 'Confirmado',
     }, user);
 
-    registerDomainSubscribers();
+    this.registerSubscribers();
     if (ex.compra.clase_documento === 'nota_credito' && ex.compra.comprobante_origen_id) {
       const facOrig = compraRepo.findById(Number(ex.compra.comprobante_origen_id));
       if (facOrig) {
@@ -404,51 +428,51 @@ export function confirmarCompra(id, b = {}, user = null) {
   });
 }
 
-export function deleteCompra(id, user = null) {
-  const ex = getCompraById(id);
-  if (!ex) return;
-  if (ex.compra.estado !== 'Borrador') {
-    throw new Error('Solo se pueden eliminar compras en estado Borrador; usá Anular o Nota de Crédito.');
+  deleteCompra(id, user = null) {
+    const ex = this.getCompraById(id);
+    if (!ex) return;
+    if (ex.compra.estado !== ESTADOS_COMPRA.BORRADOR) {
+      throw new Error('Solo se pueden eliminar compras en estado Borrador; usá Anular o Nota de Crédito.');
+    }
+    this.compraRepo.transaction(() => {
+      this.registerSubscribers();
+      this.domainBus.emit('compra.anulada', { id, asientoId: null, user });
+      this.compraRepo.delete(id);
+    });
   }
-  compraRepo.transaction(() => {
-    registerDomainSubscribers();
-    domainBus.emit('compra.anulada', { id, asientoId: null, user });
-    compraRepo.delete(id);
-  });
-}
 
-export function anularCompra(id, user = null) {
-  const ex = getCompraById(id);
-  if (!ex) return false;
-  COMPRA_SM.assertTransition(ex.compra.estado, 'Anulada');
-  if (getFacturaImputado('compras', Number(id)) > 0) {
-    throw new Error('No se puede anular directamente una compra con pagos o notas de crédito imputadas; emití una Nota de Crédito del proveedor.');
+  anularCompra(id, user = null) {
+    const ex = this.getCompraById(id);
+    if (!ex) return false;
+    COMPRA_SM.assertTransition(ex.compra.estado, 'Anulada');
+    if (getFacturaImputado('compras', Number(id)) > 0) {
+      throw new Error('No se puede anular directamente una compra con pagos o notas de crédito imputadas; emití una Nota de Crédito del proveedor.');
+    }
+    return this.compraRepo.transaction(() => {
+      this.registerSubscribers();
+      this.domainBus.emit('compra.anulada', { id, asientoId: ex.compra.asiento_id, user });
+      this.compraRepo.update(id, { estado: 'Anulada' }, user);
+      return true;
+    });
   }
-  return compraRepo.transaction(() => {
-    registerDomainSubscribers();
-    domainBus.emit('compra.anulada', { id, asientoId: ex.compra.asiento_id, user });
-    compraRepo.update(id, { estado: 'Anulada' }, user);
-    return true;
-  });
-}
 
-export function archivarCompra(id, archivado = true, user = null) {
-  return compraRepo.setArchivado(id, archivado, user);
-}
+  archivarCompra(id, archivado = true, user = null) {
+    return this.compraRepo.setArchivado(id, archivado, user);
+  }
 
-function mapTipoComprobanteNcCompra(tipo) {
-  const t = String(tipo || '').toUpperCase();
-  if (t.endsWith('-A') || t === 'FA-A') return 'NC-A';
-  if (t.endsWith('-B') || t === 'FA-B') return 'NC-B';
-  if (t.endsWith('-C') || t === 'FA-C') return 'NC-C';
-  return 'NC-X';
-}
+  static mapTipoComprobanteNcCompra(tipo) {
+    const t = String(tipo || '').toUpperCase();
+    if (t.endsWith('-A') || t === 'FA-A') return 'NC-A';
+    if (t.endsWith('-B') || t === 'FA-B') return 'NC-B';
+    if (t.endsWith('-C') || t === 'FA-C') return 'NC-C';
+    return 'NC-X';
+  }
 
-export function generarNotaCreditoDesdeCompra(compraId, b = {}, user = null) {
-  const ex = getCompraById(compraId);
+  generarNotaCreditoDesdeCompra(compraId, b = {}, user = null) {
+    const ex = this.getCompraById(compraId);
   if (!ex) throw new Error('Compra original no encontrada');
   const orig = ex.compra;
-  if (orig.estado !== 'Confirmado') {
+  if (orig.estado !== ESTADOS_COMPRA.CONFIRMADO) {
     throw new Error('Solo se puede emitir Nota de Crédito desde una compra Confirmada.');
   }
   if (orig.clase_documento === 'nota_credito') {
@@ -492,11 +516,11 @@ export function generarNotaCreditoDesdeCompra(compraId, b = {}, user = null) {
     throw new Error('Debe incluir al menos un ítem con cantidad mayor a 0 para emitir la Nota de Crédito.');
   }
 
-  return createCompra({
+  return this.createCompra({
     contacto_id: orig.contacto_id,
     diario_id: b.diario_id ?? orig.diario_id,
     caracter: b.caracter || orig.caracter || 'fiscal',
-    tipo_comprobante: b.tipo_comprobante || mapTipoComprobanteNcCompra(orig.tipo_comprobante),
+    tipo_comprobante: b.tipo_comprobante || CompraService.mapTipoComprobanteNcCompra(orig.tipo_comprobante),
     clase_documento: 'nota_credito',
     comprobante_origen_id: orig.id,
     numero: b.numero || '',
@@ -518,4 +542,17 @@ export function generarNotaCreditoDesdeCompra(compraId, b = {}, user = null) {
       monto: i.monto,
     })),
   }, user);
+  }
 }
+
+export const defaultCompraService = new CompraService();
+
+export const listCompras = (...args) => defaultCompraService.listCompras(...args);
+export const getCompraById = (...args) => defaultCompraService.getCompraById(...args);
+export const createCompra = (...args) => defaultCompraService.createCompra(...args);
+export const updateCompra = (...args) => defaultCompraService.updateCompra(...args);
+export const confirmarCompra = (...args) => defaultCompraService.confirmarCompra(...args);
+export const deleteCompra = (...args) => defaultCompraService.deleteCompra(...args);
+export const anularCompra = (...args) => defaultCompraService.anularCompra(...args);
+export const archivarCompra = (...args) => defaultCompraService.archivarCompra(...args);
+export const generarNotaCreditoDesdeCompra = (...args) => defaultCompraService.generarNotaCreditoDesdeCompra(...args);

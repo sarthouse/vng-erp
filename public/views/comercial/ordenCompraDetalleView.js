@@ -1,0 +1,518 @@
+import { api, toast } from '../../lib/api.js';
+import { esc, fmtMoney, fmtDate } from '../../lib/format.js';
+import { navigate } from '../../router.js';
+import { mountCombobox, quickCreateProveedor, toProductoOption } from '../../lib/autocomplete.js';
+import {
+  parseImpuestosIds,
+  calcLineNet,
+  computeMultiTaxDocTotals,
+  renderDocTotalsBlock,
+} from '../../lib/taxHelper.js';
+import { buildUdmOptionsForRow } from '../../lib/comprobanteFormHelper.js';
+import {
+  mountViewSchema,
+  renderSpreadsheetTable,
+  showConfirmModal,
+} from '../../lib/engine/index.js';
+
+function ocEstadoBadge(estado) {
+  if (estado === 'Facturada') return '<span class="badge badge-ok">Facturada</span>';
+  if (estado === 'Enviada' || estado === 'Recibida Parcial') return `<span class="badge badge-parcial">${esc(estado)}</span>`;
+  if (estado === 'Cancelada') return '<span class="badge badge-muted">Cancelada</span>';
+  return '<span class="badge badge-muted">Borrador</span>';
+}
+
+export async function renderOrdenCompraDetalleView({ id } = {}) {
+  const root = document.getElementById('app-view');
+  const isNew = !id;
+
+  const [detalle, proveedores, productos, impuestos, unidades] = await Promise.all([
+    isNew ? Promise.resolve(null) : api(`/api/ordenes-compra/${id}`).catch(() => null),
+    api('/api/contactos?es_proveedor=1').catch(() => []),
+    api('/api/productos').catch(() => []),
+    api('/api/impuestos?aplica_a=compras&solo_activos=1').catch(() => []),
+    api('/api/unidades').catch(() => []),
+  ]);
+  const prodMap = new Map((productos || []).map(p => [String(p.id), p]));
+
+  if (!isNew && !detalle?.orden) {
+    root.innerHTML = '<div class="empty-state">Orden de Compra no encontrada.</div>';
+    return;
+  }
+
+  const impList = (impuestos || []).map(i => ({ ...i, alicuota: Number(i.alicuota_defecto ?? i.alicuota ?? 0) }));
+  const impMap = new Map(impList.map(i => [Number(i.id), i]));
+  const impOptions = impList.map(i => ({ value: String(i.id), label: `${i.nombre} (${i.alicuota}%)` }));
+  const defaultIvaImp = impList.find(i => i.tipo === 'iva' && Number(i.alicuota) === 21) || impList.find(i => i.tipo === 'iva') || null;
+
+  const orden = isNew
+    ? {
+        numero: 'Borrador',
+        estado: 'Borrador',
+        proveedor_id: proveedores[0]?.id || '',
+        proveedor_nombre: proveedores[0]?.nombre || '',
+        fecha: new Date().toISOString().slice(0, 10),
+        fecha_entrega_est: '',
+        observaciones: '',
+      }
+    : detalle.orden;
+
+  const lineas = isNew ? [] : (detalle.lineas || []);
+  const editable = isNew || !['Facturada', 'Cancelada'].includes(orden.estado);
+  const totals = computeMultiTaxDocTotals(lineas, impMap);
+
+  const cabeceraHtml = `
+    <div class="ve-doc-sheet">
+      <h2 class="ve-doc-sheet-title">${isNew ? 'Nueva Orden de Compra' : esc(orden.numero)}</h2>
+      <form id="form-oc-cabecera">
+        <div class="ve-doc-fields-grid">
+          <div class="ve-doc-field">
+            <span class="ve-doc-field-label">Proveedor *</span>
+            <div class="ve-doc-field-ctrl">
+              ${editable
+                ? '<div id="oc-prov-combo"></div>'
+                : (orden.proveedor_id
+                    ? `<a href="/contactos/${orden.proveedor_id}" data-link class="ve-m2o-link">${esc(orden.proveedor_nombre || '-')}</a>`
+                    : `<span>${esc(orden.proveedor_nombre || '-')}</span>`)}
+            </div>
+          </div>
+          <div class="ve-doc-field">
+            <span class="ve-doc-field-label">Fecha *</span>
+            <div class="ve-doc-field-ctrl">
+              <input type="date" name="fecha" value="${esc(orden.fecha || '')}" ${editable ? '' : 'disabled'} required />
+            </div>
+          </div>
+          <div class="ve-doc-field">
+            <span class="ve-doc-field-label">Entrega Estimada</span>
+            <div class="ve-doc-field-ctrl">
+              <input type="date" name="fecha_entrega_est" value="${esc(orden.fecha_entrega_est || '')}" ${editable ? '' : 'disabled'} />
+            </div>
+          </div>
+          <div class="ve-doc-field">
+            <span class="ve-doc-field-label">Origen</span>
+            <div class="ve-doc-field-ctrl">
+              <input type="text" value="${esc(orden.origen_tipo ? `${orden.origen_tipo} #${orden.origen_id || ''}` : 'Manual')}" disabled />
+            </div>
+          </div>
+          <div class="ve-doc-field ve-doc-field-full">
+            <span class="ve-doc-field-label">Observaciones</span>
+            <div class="ve-doc-field-ctrl">
+              <input type="text" name="observaciones" value="${esc(orden.observaciones || '')}" placeholder="Notas o condiciones de entrega..." ${editable ? '' : 'disabled'} />
+            </div>
+          </div>
+        </div>
+        ${!isNew && editable ? '<div class="ve-doc-sheet-actions"><button type="submit" class="btn btn-sm btn-primary">Guardar Cabecera</button></div>' : ''}
+      </form>
+    </div>
+  `;
+
+  const itemsCardHtml = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2>Ítems de la Orden (${lineas.length})</h2>
+          <span class="muted text-sm">${editable ? 'Buscá por nombre, SKU o código de barras. Click en celda para editar o completá la fila inferior para agregar ítems.' : 'Orden cerrada / solo lectura.'}</span>
+        </div>
+      </div>
+      <div id="oc-det-lines-sheet"></div>
+      <div id="oc-det-totals-host">${renderDocTotalsBlock(totals)}</div>
+    </div>
+  `;
+
+  const actions = [];
+  if (isNew) {
+    actions.push({
+      label: 'Crear Orden de Compra',
+      primary: true,
+      onClick: () => root.querySelector('#form-oc-cabecera')?.requestSubmit(),
+    });
+    actions.push({
+      label: 'Cancelar',
+      href: '/ordenes-compra',
+    });
+  } else {
+    if (orden.estado === 'Borrador') {
+      actions.push({
+        label: 'Marcar como Enviada',
+        className: 'btn btn-secondary',
+        onClick: async () => {
+          try {
+            await api(`/api/ordenes-compra/${id}/enviar`, { method: 'POST', body: '{}' });
+            toast('Orden de Compra marcada como Enviada');
+            await renderOrdenCompraDetalleView({ id });
+          } catch (err) { toast(err.message, true); }
+        },
+      });
+    }
+    if (editable) {
+      actions.push({
+        label: 'Registrar Factura de Compra',
+        primary: true,
+        onClick: async () => {
+          const ok = await showConfirmModal('¿Generar el borrador de Factura de Compra desde esta Orden de Compra y abrir su ficha?');
+          if (!ok) return;
+          try {
+            const res = await api(`/api/ordenes-compra/${id}/convertir-compra`, {
+              method: 'POST',
+              body: JSON.stringify({ estado: 'Borrador' }),
+            });
+            toast('Factura de Compra generada desde OC');
+            navigate(`/compras/${res.compra_id}`);
+          } catch (err) { toast(err.message, true); }
+        },
+      });
+      actions.push({
+        label: 'Cancelar OC',
+        className: 'btn btn-danger',
+        onClick: async () => {
+          if (!(await showConfirmModal('¿Cancelar esta Orden de Compra?', { danger: true }))) return;
+          try {
+            await api(`/api/ordenes-compra/${id}/cancelar`, { method: 'POST', body: '{}' });
+            toast('Orden de Compra cancelada');
+            await renderOrdenCompraDetalleView({ id });
+          } catch (err) { toast(err.message, true); }
+        },
+      });
+    }
+    if (orden.compra_id) {
+      actions.push({
+        label: `Abrir Compra #${orden.compra_id}`,
+        primary: true,
+        href: `/compras/${orden.compra_id}`,
+      });
+    }
+    if (['Borrador', 'Cancelada'].includes(orden.estado)) {
+      actions.push({
+        label: 'Eliminar OC',
+        className: 'btn btn-danger',
+        onClick: async () => {
+          if (!(await showConfirmModal('¿Eliminar esta Orden de Compra?', { danger: true }))) return;
+          try {
+            await api(`/api/ordenes-compra/${id}`, { method: 'DELETE' });
+            toast('Orden de Compra eliminada');
+            navigate('/ordenes-compra');
+          } catch (err) { toast(err.message, true); }
+        },
+      });
+    }
+  }
+
+  const ocSteps = orden.estado === 'Cancelada'
+    ? [{ key: 'Borrador', label: 'Borrador' }, { key: 'Cancelada', label: 'Cancelada' }]
+    : [{ key: 'Borrador', label: 'Borrador' }, { key: 'Enviada', label: 'Enviada' }, { key: 'Facturada', label: 'Facturada' }];
+
+  mountViewSchema(root, {
+    entity: 'ordenes_compra',
+    breadcrumb: { label: 'Volver a Órdenes de Compra', href: '/ordenes-compra' },
+    title: isNew ? 'Nueva Orden de Compra' : orden.numero,
+    badge: isNew ? { text: 'Nuevo', className: 'badge-muted' } : { text: orden.estado, className: orden.estado === 'Facturada' ? 'badge-ok' : (orden.estado === 'Enviada' || orden.estado === 'Recibida Parcial' ? 'badge-parcial' : 'badge-muted') },
+    subtitle: isNew
+      ? 'Completá los datos del proveedor y cargá los ítems con sus impuestos y descuentos.'
+      : `Proveedor: <strong>${esc(orden.proveedor_nombre || '-')}</strong> · Fecha: <strong>${esc(fmtDate(orden.fecha))}</strong>${orden.origen_tipo ? ` · Origen: <strong>${esc(orden.origen_tipo)} #${orden.origen_id || ''}</strong>` : ''}`,
+    statusbar: {
+      actions,
+      steps: ocSteps,
+      currentStep: isNew ? 'Borrador' : (orden.estado === 'Recibida Parcial' ? 'Enviada' : orden.estado),
+    },
+    kpis: [],
+    record: orden,
+    sheet: {
+      footerHtml: isNew ? `${cabeceraHtml}${itemsCardHtml}` : cabeceraHtml,
+      tabs: isNew ? [] : [
+        { id: 'items', label: 'Ítems de la Orden', badge: lineas.length, html: itemsCardHtml },
+      ],
+    },
+    meta: isNew ? null : {
+      entidadTipo: 'orden_compra',
+      entidadId: id,
+      titulo: `Orden de Compra ${orden.numero}`,
+      record: orden,
+    },
+    onAfterMount: () => {
+      if (editable) {
+        mountCombobox(root.querySelector('#oc-prov-combo'), {
+          name: 'proveedor_id',
+          required: true,
+          value: orden.proveedor_id ? String(orden.proveedor_id) : '',
+          placeholder: 'Buscar o crear proveedor...',
+          items: (proveedores || []).map(p => ({ value: String(p.id), label: p.nombre, sublabel: p.cuit || '', raw: p })),
+          detailRoute: '/contactos/:id',
+          onSelect: (it) => { orden.proveedor_id = it ? Number(it.value) : ''; },
+          onCreate: async (q) => {
+            const created = await quickCreateProveedor(q);
+            if (created) {
+              proveedores.push(created.raw);
+              orden.proveedor_id = Number(created.value);
+            }
+            return created;
+          },
+        });
+      }
+      const sheetHost = root.querySelector('#oc-det-lines-sheet');
+      const totalsHost = root.querySelector('#oc-det-totals-host');
+      const formCabecera = root.querySelector('#form-oc-cabecera');
+      const prodOpts = (productos || []).map(toProductoOption);
+
+      const refreshTotals = () => {
+        if (totalsHost) totalsHost.innerHTML = renderDocTotalsBlock(computeMultiTaxDocTotals(lineas, impMap));
+      };
+
+      const renderLinesSheet = () => {
+        if (!sheetHost) return;
+        renderSpreadsheetTable(sheetHost, {
+          rows: lineas,
+          emptyText: 'Sin ítems en esta orden de compra.',
+          compact: true,
+          ...(editable ? {
+            defaultNewRow: () => ({
+              producto_id: '',
+              producto_nombre: '',
+              descripcion: '',
+              cantidad: 1,
+              udm: 'unidades',
+              precio_unitario: 0,
+              descuento_pct: 0,
+              impuestos_ids: defaultIvaImp ? [String(defaultIvaImp.id)] : [],
+              alicuota_iva: defaultIvaImp ? Number(defaultIvaImp.alicuota) : 21,
+            }),
+            onCreateRow: async ({ row }) => {
+              if (!row.producto_id && !String(row.descripcion || '').trim()) return false;
+              const impIds = parseImpuestosIds(row.impuestos_ids);
+              if (isNew) {
+                lineas.push({
+                  id: `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  producto_id: row.producto_id ? Number(row.producto_id) : null,
+                  producto_nombre: row.producto_nombre || '',
+                  descripcion: String(row.descripcion || '').trim(),
+                  cantidad: Math.max(0, Number(row.cantidad || 1)),
+                  udm: row.udm || 'unidades',
+                  precio_unitario: Math.max(0, Number(row.precio_unitario || 0)),
+                  descuento_pct: Math.max(0, Math.min(100, Number(row.descuento_pct || 0))),
+                  impuestos_ids: impIds,
+                  alicuota_iva: impIds.reduce((s, iid) => s + Number(impMap.get(iid)?.alicuota || 0), 0),
+                });
+                refreshTotals();
+                renderLinesSheet();
+                return false;
+              }
+              try {
+                await api(`/api/ordenes-compra/${id}/lineas`, {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    ...row,
+                    impuestos_ids: impIds,
+                  }),
+                });
+                toast('Ítem agregado a la OC');
+                await renderOrdenCompraDetalleView({ id });
+                return false;
+              } catch (err) {
+                toast(err.message, true);
+                throw err;
+              }
+            },
+          } : {}),
+          columns: [
+            {
+              key: 'producto_id',
+              label: 'Producto / Insumo',
+              type: 'combobox',
+              editable: () => editable,
+              placeholder: 'Buscar por nombre, SKU o cód. barras...',
+              options: prodOpts,
+              onPickItem: async (l, p) => {
+                if (!p) return;
+                l.producto_id = p.id;
+                l.producto_nombre = p.nombre;
+                l.descripcion = p.nombre;
+                l.udm = p.udm || 'unidades';
+                const prodImpIds = parseImpuestosIds(p.impuestos_compra_json);
+                if (prodImpIds.length > 0) {
+                  l.impuestos_ids = prodImpIds.map(String);
+                } else if (defaultIvaImp) {
+                  l.impuestos_ids = [String(defaultIvaImp.id)];
+                }
+                const provId = formCabecera?.querySelector('[name="proveedor_id"]')?.value || orden.proveedor_id;
+                let resolvedPrice = Number(p.costo || p.precio || 0);
+                if (provId) {
+                  try {
+                    const res = await api(`/api/producto-proveedores/resolver?contacto_id=${provId}&producto_id=${p.id}&cantidad=${Number(l.cantidad || 1)}&precio_base=${resolvedPrice}`);
+                    if (res?.precio_unitario !== undefined) resolvedPrice = Number(res.precio_unitario);
+                  } catch { /* fallback to product cost */ }
+                }
+                l.precio_unitario = resolvedPrice;
+              },
+              render: l => (l.producto_nombre ? `<strong>${esc(l.producto_nombre)}</strong>` : '<span class="muted">Seleccionar...</span>'),
+            },
+            {
+              key: 'descripcion',
+              label: 'Descripción',
+              type: 'text',
+              editable: () => editable,
+            },
+            {
+              key: 'cantidad',
+              label: 'Cantidad',
+              type: 'number',
+              min: 0.01,
+              step: 0.01,
+              align: 'right',
+              editable: () => editable,
+              parse: v => Math.max(0, Number(v) || 0),
+            },
+            {
+              key: 'udm',
+              label: 'UdM',
+              type: 'select',
+              nowrap: true,
+              editable: () => editable,
+              options: (row) => buildUdmOptionsForRow(row, prodMap, unidades, 'unidades'),
+              render: l => `<span class="badge badge-muted">${esc(l.udm || 'unidades')}</span>`,
+            },
+            {
+              key: 'precio_unitario',
+              label: 'Precio Unit.',
+              type: 'number',
+              min: 0,
+              step: 0.01,
+              align: 'right',
+              editable: () => editable,
+              parse: v => Math.max(0, Number(v) || 0),
+              render: l => fmtMoney(l.precio_unitario || 0),
+            },
+            {
+              key: 'impuestos_ids',
+              label: 'Impuestos',
+              type: 'chips',
+              placeholder: 'Sin impuestos...',
+              editable: () => editable,
+              options: impOptions,
+              getValue: l => parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json).map(String),
+              render: l => {
+                const ids = parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json);
+                if (!ids.length) {
+                  return Number(l.alicuota_iva || 0) > 0
+                    ? `<span class="badge badge-muted">${Number(l.alicuota_iva)}%</span>`
+                    : '<span class="muted">-</span>';
+                }
+                return ids.map(iid => {
+                  const imp = impMap.get(iid);
+                  const txt = imp ? `${imp.nombre} ${imp.alicuota}%` : `#${iid}`;
+                  return `<span class="badge badge-muted sx-4aa43e">${esc(txt)}</span>`;
+                }).join('');
+              },
+            },
+            {
+              key: 'descuento_pct',
+              label: 'Dto. %',
+              type: 'number',
+              min: 0,
+              max: 100,
+              step: 0.01,
+              align: 'right',
+              editable: () => editable,
+              parse: v => Math.max(0, Math.min(100, Number(v) || 0)),
+              render: l => (Number(l.descuento_pct || 0) > 0 ? `${Number(l.descuento_pct)}%` : '<span class="muted">0%</span>'),
+            },
+            {
+              key: 'subtotal',
+              label: 'Subtotal',
+              align: 'right',
+              editable: () => false,
+              render: l => `<strong>${fmtMoney(calcLineNet(l))}</strong>`,
+            },
+          ],
+          onCellChange: async ({ row, key, value }) => {
+            if (isNew) {
+              row[key] = key === 'impuestos_ids' ? parseImpuestosIds(value) : value;
+              refreshTotals();
+              return;
+            }
+            try {
+              const payload = key === 'impuestos_ids'
+                ? { impuestos_ids: parseImpuestosIds(value) }
+                : key === 'producto_id'
+                  ? {
+                      producto_id: row.producto_id ? Number(row.producto_id) : null,
+                      descripcion: row.descripcion,
+                      udm: row.udm,
+                      precio_unitario: Number(row.precio_unitario || 0),
+                      impuestos_ids: parseImpuestosIds(row.impuestos_ids),
+                    }
+                  : { [key]: value };
+              await api(`/api/ordenes-compra/lineas/${row.id}`, {
+                method: 'PUT',
+                body: JSON.stringify(payload),
+              });
+              toast('Línea actualizada');
+              await renderOrdenCompraDetalleView({ id });
+            } catch (err) {
+              toast(err.message, true);
+              throw err;
+            }
+          },
+          canDeleteRow: l => editable && !l.__isNew,
+          onDeleteRow: async (l, idx) => {
+            if (isNew) {
+              lineas.splice(idx, 1);
+              refreshTotals();
+              renderLinesSheet();
+              return;
+            }
+            if (!(await showConfirmModal('¿Quitar este ítem de la Orden de Compra?'))) return;
+            try {
+              await api(`/api/ordenes-compra/lineas/${l.id}`, { method: 'DELETE' });
+              toast('Ítem quitado');
+              await renderOrdenCompraDetalleView({ id });
+            } catch (err) { toast(err.message, true); }
+          },
+        });
+      };
+
+      renderLinesSheet();
+
+      formCabecera?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(formCabecera);
+        const body = {
+          proveedor_id: fd.get('proveedor_id') ? Number(fd.get('proveedor_id')) : null,
+          fecha: fd.get('fecha'),
+          fecha_entrega_est: fd.get('fecha_entrega_est') || '',
+          observaciones: fd.get('observaciones') || '',
+        };
+        if (!body.proveedor_id) {
+          toast('Seleccioná un proveedor', true);
+          return;
+        }
+        try {
+          if (isNew) {
+            body.lineas = lineas.map(l => ({
+              producto_id: l.producto_id || null,
+              descripcion: l.descripcion || '',
+              cantidad: Number(l.cantidad || 1),
+              udm: l.udm || 'unidades',
+              precio_unitario: Number(l.precio_unitario || 0),
+              descuento_pct: Number(l.descuento_pct || 0),
+              impuestos_ids: parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json),
+            }));
+            const res = await api('/api/ordenes-compra', {
+              method: 'POST',
+              body: JSON.stringify(body),
+            });
+            toast('Orden de Compra creada');
+            navigate(`/ordenes-compra/${res.id}`);
+          } else {
+            await api(`/api/ordenes-compra/${id}`, {
+              method: 'PUT',
+              body: JSON.stringify(body),
+            });
+            toast('Cabecera actualizada');
+            await renderOrdenCompraDetalleView({ id });
+          }
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    },
+  });
+}

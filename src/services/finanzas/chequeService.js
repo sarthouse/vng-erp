@@ -1,5 +1,6 @@
 import { MODELS } from '../../db/models.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_CHEQUE } from '../../core/stateMachine.js';
 import { defaultAsientoService } from './asientoService.js';
 import { recalcCuentaSaldo } from './tesoreriaService.js';
 
@@ -126,7 +127,7 @@ export class ChequeService {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
     if (ch.origen !== 'terceros') throw new Error('Solo se pueden depositar cheques de terceros');
-    if (ch.estado !== 'En Cartera') throw new Error(`El cheque debe estar En Cartera para depositarse (estado actual: ${ch.estado})`);
+    if (ch.estado !== ESTADOS_CHEQUE.EN_CARTERA) throw new Error(`El cheque debe estar En Cartera para depositarse (estado actual: ${ch.estado})`);
 
     const cta = this.cuentaRepo.findById(Number(cuenta_id));
     if (!cta) throw new Error('Cuenta bancaria destino no encontrada');
@@ -166,7 +167,7 @@ export class ChequeService {
   acreditarChequeDepositado(id, { fecha } = {}) {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
-    if (ch.origen !== 'terceros' || ch.estado !== 'Depositado') {
+    if (ch.origen !== 'terceros' || ch.estado !== ESTADOS_CHEQUE.DEPOSITADO) {
       throw new Error('Solo se pueden acreditar cheques de terceros en estado Depositado');
     }
     const cta = this.cuentaRepo.findById(ch.cuenta_bancaria_id);
@@ -197,7 +198,7 @@ export class ChequeService {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
     if (ch.origen !== 'terceros') throw new Error('Solo se pueden endosar cheques de terceros');
-    if (ch.estado !== 'En Cartera') throw new Error(`El cheque debe estar En Cartera para endosarse (estado actual: ${ch.estado})`);
+    if (ch.estado !== ESTADOS_CHEQUE.EN_CARTERA) throw new Error(`El cheque debe estar En Cartera para endosarse (estado actual: ${ch.estado})`);
 
     const destinoId = contacto_destino_id ? Number(contacto_destino_id) : null;
     const fechaOp = fecha || todayIso();
@@ -284,7 +285,7 @@ export class ChequeService {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
     if (ch.origen !== 'propio') throw new Error('Solo se pueden debitar cheques propios');
-    if (ch.estado !== 'Emitido') throw new Error(`El cheque debe estar Emitido para debitarse (estado actual: ${ch.estado})`);
+    if (ch.estado !== ESTADOS_CHEQUE.EMITIDO) throw new Error(`El cheque debe estar Emitido para debitarse (estado actual: ${ch.estado})`);
 
     const cta = this.cuentaRepo.findById(ch.cuenta_bancaria_id);
     if (!cta) throw new Error('Cuenta bancaria emisora no encontrada');

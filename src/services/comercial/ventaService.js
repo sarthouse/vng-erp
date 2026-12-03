@@ -1,6 +1,6 @@
 import { db } from '../../db.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_VENTA } from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { resolveNumeroDocumento } from '../config/configService.js';
@@ -48,8 +48,44 @@ function sanitizeVentaLineas(lineas, caracter = 'fiscal', tipoComp = 'FA-B') {
   });
 }
 
-export function listVentas({ contacto_id, cliente_id, estado } = {}) {
-  const qb = ventaRepo.query('v')
+export class VentaService {
+  /**
+   * @param {object} [deps]
+   */
+  constructor({
+    ventaRepo: vRepo = ventaRepo,
+    ventaLineaRepo: vlRepo = ventaLineaRepo,
+    ventaImpuestoRepo: viRepo = ventaImpuestoRepo,
+    productoRepo: pRepo = productoRepo,
+    plantillaRepo: plRepo = plantillaRepo,
+    contactoRepo: cRepo = contactoRepo,
+    empresaRepo: eRepo = empresaRepo,
+    diarioRepo: dRepo = diarioRepo,
+    puntoVentaRepo: pvRepo = puntoVentaRepo,
+    cobroRepo: coRepo = cobroRepo,
+    operacionStockRepo: osRepo = operacionStockRepo,
+    asientoService = defaultAsientoService,
+    bus = domainBus,
+    registerSubscribers = registerDomainSubscribers,
+  } = {}) {
+    this.ventaRepo = vRepo;
+    this.ventaLineaRepo = vlRepo;
+    this.ventaImpuestoRepo = viRepo;
+    this.productoRepo = pRepo;
+    this.plantillaRepo = plRepo;
+    this.contactoRepo = cRepo;
+    this.empresaRepo = eRepo;
+    this.diarioRepo = dRepo;
+    this.puntoVentaRepo = pvRepo;
+    this.cobroRepo = coRepo;
+    this.operacionStockRepo = osRepo;
+    this.asientoService = asientoService;
+    this.domainBus = bus;
+    this.registerSubscribers = registerSubscribers;
+  }
+
+  listVentas({ contacto_id, cliente_id, estado } = {}) {
+    const qb = this.ventaRepo.query('v')
     .select(
       'v.*',
       'c.nombre as cliente_nombre',
@@ -72,7 +108,7 @@ export function listVentas({ contacto_id, cliente_id, estado } = {}) {
   });
 }
 
-export function getVentaById(id) {
+  getVentaById(id) {
   const venta = ventaRepo.query('v')
     .select(
       'v.*',
@@ -123,7 +159,7 @@ export function getVentaById(id) {
   };
 }
 
-export function createVenta(b, user = null) {
+  createVenta(b, user = null) {
   const contactoId = Number(b.contacto_id || b.cliente_id || 0);
   if (!contactoId) throw new Error('Debe seleccionar un cliente');
 
@@ -254,7 +290,9 @@ export function createVenta(b, user = null) {
         cantidad: l.cantidad,
         udm: l.udm,
         precio_unitario: l.precio_unitario,
+        descuento_pct: l.descuento_pct || 0,
         alicuota_iva: l.alicuota_iva,
+        impuestos_json: l.impuestos_json || '[]',
         iva_monto: l.iva_monto,
         subtotal: l.subtotal,
       });
@@ -304,7 +342,7 @@ export function createVenta(b, user = null) {
   });
 }
 
-export function updateVenta(id, b, user = null) {
+  updateVenta(id, b, user = null) {
   const ex = getVentaById(id);
   if (!ex) return false;
   const prev = ex.venta;
@@ -313,7 +351,7 @@ export function updateVenta(id, b, user = null) {
   if (prev.estado !== estado) {
     VENTA_SM.assertTransition(prev.estado, estado);
   }
-  if (prev.estado !== 'Anulada' && estado === 'Anulada') {
+  if (prev.estado !== ESTADOS_VENTA.ANULADA && estado === ESTADOS_VENTA.ANULADA) {
     if ((prev.cae || '').trim()) {
       throw new Error('No se puede anular directamente una venta con CAE emitido; emití una Nota de Crédito.');
     }
@@ -341,7 +379,7 @@ export function updateVenta(id, b, user = null) {
 
   return ventaRepo.transaction(() => {
     registerDomainSubscribers();
-    if (prev.estado !== 'Anulada' && estado === 'Anulada') {
+    if (prev.estado !== ESTADOS_VENTA.ANULADA && estado === ESTADOS_VENTA.ANULADA) {
       domainBus.emit('venta.anulada', { id, asientoId: prev.asiento_id, user });
     }
     ventaRepo.update(id, {
@@ -379,7 +417,9 @@ export function updateVenta(id, b, user = null) {
           cantidad: l.cantidad,
           udm: l.udm,
           precio_unitario: l.precio_unitario,
+          descuento_pct: l.descuento_pct || 0,
           alicuota_iva: l.alicuota_iva,
+          impuestos_json: l.impuestos_json || '[]',
           iva_monto: l.iva_monto,
           subtotal: l.subtotal,
         });
@@ -446,33 +486,33 @@ export function updateVenta(id, b, user = null) {
   });
 }
 
-export function deleteVenta(id, user = null) {
-  const ex = getVentaById(id);
-  if (!ex) return;
-  if (!['Presupuesto', 'Borrador'].includes(ex.venta.estado)) {
-    throw new Error('No se puede eliminar una venta confirmada, entregada o anulada; emití una Nota de Crédito para revertirla.');
+  deleteVenta(id, user = null) {
+    const ex = this.getVentaById(id);
+    if (!ex) return;
+    if (!['Presupuesto', 'Borrador'].includes(ex.venta.estado)) {
+      throw new Error('No se puede eliminar una venta confirmada, entregada o anulada; emití una Nota de Crédito para revertirla.');
+    }
+    this.ventaRepo.transaction(() => {
+      this.registerSubscribers();
+      this.domainBus.emit('venta.anulada', { id, asientoId: null, user });
+      this.ventaRepo.delete(id);
+    });
   }
-  ventaRepo.transaction(() => {
-    registerDomainSubscribers();
-    domainBus.emit('venta.anulada', { id, asientoId: null, user });
-    ventaRepo.delete(id);
-  });
-}
 
-export function archivarVenta(id, archivado = true, user = null) {
-  return ventaRepo.setArchivado(id, archivado, user);
-}
+  archivarVenta(id, archivado = true, user = null) {
+    return this.ventaRepo.setArchivado(id, archivado, user);
+  }
 
-function mapTipoComprobanteNc(tipo) {
-  const t = String(tipo || '').toUpperCase();
-  if (t.endsWith('-A') || t === 'FA-A') return 'NC-A';
-  if (t.endsWith('-B') || t === 'FA-B') return 'NC-B';
-  if (t.endsWith('-C') || t === 'FA-C') return 'NC-C';
-  return 'NC-X';
-}
+  static mapTipoComprobanteNc(tipo) {
+    const t = String(tipo || '').toUpperCase();
+    if (t.endsWith('-A') || t === 'FA-A') return 'NC-A';
+    if (t.endsWith('-B') || t === 'FA-B') return 'NC-B';
+    if (t.endsWith('-C') || t === 'FA-C') return 'NC-C';
+    return 'NC-X';
+  }
 
-export function generarNotaCreditoDesdeVenta(ventaId, b = {}, user = null) {
-  const ex = getVentaById(ventaId);
+  generarNotaCreditoDesdeVenta(ventaId, b = {}, user = null) {
+    const ex = this.getVentaById(ventaId);
   if (!ex) throw new Error('Venta original no encontrada');
   const orig = ex.venta;
   if (!['Confirmada', 'Entregada'].includes(orig.estado)) {
@@ -523,11 +563,11 @@ export function generarNotaCreditoDesdeVenta(ventaId, b = {}, user = null) {
     throw new Error('Debe incluir al menos un ítem con cantidad mayor a 0 para emitir la Nota de Crédito.');
   }
 
-  return createVenta({
+  return this.createVenta({
     contacto_id: orig.contacto_id,
     diario_id: b.diario_id ?? orig.diario_id,
     caracter: b.caracter || orig.caracter || 'fiscal',
-    tipo_comprobante: b.tipo_comprobante || mapTipoComprobanteNc(orig.tipo_comprobante),
+    tipo_comprobante: b.tipo_comprobante || VentaService.mapTipoComprobanteNc(orig.tipo_comprobante),
     clase_documento: 'nota_credito',
     comprobante_origen_id: orig.id,
     punto_venta: b.punto_venta ?? orig.punto_venta,
@@ -547,4 +587,15 @@ export function generarNotaCreditoDesdeVenta(ventaId, b = {}, user = null) {
       monto: i.monto,
     })),
   }, user);
+  }
 }
+
+export const defaultVentaService = new VentaService();
+
+export const listVentas = (...args) => defaultVentaService.listVentas(...args);
+export const getVentaById = (...args) => defaultVentaService.getVentaById(...args);
+export const createVenta = (...args) => defaultVentaService.createVenta(...args);
+export const updateVenta = (...args) => defaultVentaService.updateVenta(...args);
+export const deleteVenta = (...args) => defaultVentaService.deleteVenta(...args);
+export const archivarVenta = (...args) => defaultVentaService.archivarVenta(...args);
+export const generarNotaCreditoDesdeVenta = (...args) => defaultVentaService.generarNotaCreditoDesdeVenta(...args);

@@ -1,6 +1,6 @@
 import { api, toast } from '../../lib/api.js';
-import { esc } from '../../lib/format.js';
-import { showConfirmModal, showPromptModal } from '../../lib/engine/index.js';
+import { esc, fmtDateTimeAr, renderActionBtn } from '../../lib/format.js';
+import { showConfirmModal, showPromptModal, renderDataTable } from '../../lib/engine/index.js';
 
 function fmtSize(bytes) {
   const n = Number(bytes || 0);
@@ -69,43 +69,42 @@ export async function renderDatabasesView(container, { onBack = null, requireSel
 
         <div class="card">
           <div class="card-header"><h2>Bases Disponibles</h2></div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Instancia</th>
-                  <th class="num">Tamaño</th>
-                  <th>Última Modificación</th>
-                  <th>Estado</th>
-                  <th>Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${state.databases.map(d => `
-                  <tr>
-                    <td><strong>${esc(d.name)}</strong><span class="muted">.sqlite</span></td>
-                    <td class="num">${fmtSize(d.sizeBytes)}</td>
-                    <td class="muted">${new Date(d.updatedAt).toLocaleString('es-AR')}</td>
-                    <td>
-                      ${d.isActive ? '<span class="badge badge-ok">Activa en sesión</span>' : '<span class="badge badge-muted">Inactiva</span>'}
-                      ${d.isDefault ? ' <span class="badge badge-confirmado">Por defecto</span>' : ''}
-                    </td>
-                    <td>
-                      <div class="actions">
-                        ${!d.isActive ? `<button type="button" class="btn btn-sm btn-primary" data-db-select="${esc(d.name)}">Usar en esta sesión</button>` : ''}
-                        <a class="btn btn-sm" href="/api/databases/${encodeURIComponent(d.name)}/backup">Backup</a>
-                        <button type="button" class="btn btn-sm" data-db-dup="${esc(d.name)}">Duplicar</button>
-                        ${!d.isActive && !d.isDefault ? `<button type="button" class="btn btn-sm btn-danger" data-db-del="${esc(d.name)}">Eliminar</button>` : ''}
-                      </div>
-                    </td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
+          <div id="db-table-wrap"></div>
         </div>
       `}
     `;
+
+    if (state.unlocked) {
+      renderDataTable(target.querySelector('#db-table-wrap'), {
+        rows: state.databases,
+        selectable: false,
+        paginate: false,
+        emptyText: 'No hay bases de datos disponibles.',
+        columns: [
+          { label: 'Instancia', render: d => `<strong>${esc(d.name)}</strong><span class="muted">.sqlite</span>` },
+          { label: 'Tamaño', align: 'right', render: d => fmtSize(d.sizeBytes) },
+          { label: 'Última Modificación', render: d => `<span class="muted">${esc(fmtDateTimeAr(d.updatedAt))}</span>` },
+          {
+            label: 'Estado',
+            render: d => `
+              ${d.isActive ? '<span class="badge badge-ok">Activa en sesión</span>' : '<span class="badge badge-muted">Inactiva</span>'}
+              ${d.isDefault ? ' <span class="badge badge-confirmado">Por defecto</span>' : ''}
+            `,
+          },
+          {
+            label: 'Acciones',
+            render: d => `
+              <div class="actions">
+                ${!d.isActive ? renderActionBtn({ icon: 'check', title: 'Usar en esta sesión', variant: 'primary', attrs: { 'data-db-select': d.name } }) : ''}
+                ${renderActionBtn({ icon: 'receive', title: 'Descargar Backup', href: `/api/databases/${encodeURIComponent(d.name)}/backup`, dataLink: false })}
+                ${renderActionBtn({ icon: 'duplicate', title: 'Duplicar base', attrs: { 'data-db-dup': d.name } })}
+                ${!d.isActive && !d.isDefault ? renderActionBtn({ icon: 'delete', title: 'Eliminar base', variant: 'danger', attrs: { 'data-db-del': d.name } }) : ''}
+              </div>
+            `,
+          },
+        ],
+      });
+    }
 
     target.querySelector('#btn-db-back')?.addEventListener('click', () => onBack());
 

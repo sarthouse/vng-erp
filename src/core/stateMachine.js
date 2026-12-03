@@ -27,3 +27,101 @@ export function createStateMachine(transitions = {}, { label = 'Documento' } = {
 
   return { canTransition, assertTransition, allowedFrom };
 }
+
+export const ESTADOS_VENTA = Object.freeze({
+  BORRADOR: 'Borrador',
+  PRESUPUESTO: 'Presupuesto',
+  CONFIRMADA: 'Confirmada',
+  ENTREGADA: 'Entregada',
+  ANULADA: 'Anulada',
+});
+
+export const ESTADOS_COMPRA = Object.freeze({
+  BORRADOR: 'Borrador',
+  CONFIRMADO: 'Confirmado',
+  ANULADO: 'Anulado',
+});
+
+export const ESTADOS_OP_STOCK = Object.freeze({
+  BORRADOR: 'Borrador',
+  CONFIRMADO: 'Confirmado',
+  ANULADO: 'Anulado',
+});
+
+export const ESTADOS_ORDEN = Object.freeze({
+  BORRADOR: 'Borrador',
+  PLANIFICADA: 'Planificada',
+  EN_PROCESO: 'En Proceso',
+  COMPLETADA: 'Completada',
+  CANCELADA: 'Cancelada',
+});
+
+export const ESTADOS_ETAPA = Object.freeze({
+  PENDIENTE: 'Pendiente',
+  EN_PROCESO: 'En Proceso',
+  COMPLETADA: 'Completada',
+});
+
+export const ESTADOS_PEDIDO = Object.freeze({
+  BORRADOR: 'Borrador',
+  CONFIRMADO: 'Confirmado',
+  EN_PRODUCCION: 'En Producción',
+  ENTREGA_PARCIAL: 'Entrega Parcial',
+  ENTREGADO: 'Entregado',
+  CANCELADO: 'Cancelado',
+});
+
+export const ESTADOS_PRESUPUESTO = Object.freeze({
+  BORRADOR: 'Borrador',
+  CONFIRMADO: 'Confirmado',
+  APROBADO: 'Aprobado',
+  RECHAZADO: 'Rechazado',
+});
+
+export const ESTADOS_PAGO = Object.freeze({
+  BORRADOR: 'Borrador',
+  CONFIRMADO: 'Confirmado',
+  ANULADO: 'Anulado',
+});
+
+export const ESTADOS_COBRO = Object.freeze({
+  BORRADOR: 'Borrador',
+  CONFIRMADO: 'Confirmado',
+  ANULADO: 'Anulado',
+});
+
+export const ESTADOS_ASIENTO = Object.freeze({
+  BORRADOR: 'Borrador',
+  CONFIRMADO: 'Confirmado',
+  REVERTIDO: 'Revertido',
+});
+
+export const ESTADOS_NOMINA = Object.freeze({
+  BORRADOR: 'Borrador',
+  CONFIRMADA: 'Confirmada',
+  ANULADA: 'Anulada',
+});
+
+export const ESTADOS_ACTIVO = Object.freeze({
+  ACTIVO: 'Activo',
+  AMORTIZADO: 'Amortizado',
+  DADO_DE_BAJA: 'Dado de Baja',
+});
+
+export const ESTADOS_CHEQUE = Object.freeze({
+  EN_CARTERA: 'En Cartera',
+  DEPOSITADO: 'Depositado',
+  ACREDITADO: 'Acreditado',
+  ENDOSADO: 'Endosado',
+  EMITIDO: 'Emitido',
+  DEBITADO: 'Debitado',
+  RECHAZADO: 'Rechazado',
+  ANULADO: 'Anulado',
+});
+
+export const ESTADOS_TAREA = Object.freeze({
+  PENDIENTE: 'Pendiente',
+  EN_PROGRESO: 'En Progreso',
+  COMPLETADA: 'Completada',
+  CANCELADA: 'Cancelada',
+});

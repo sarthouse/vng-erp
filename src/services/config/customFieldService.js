@@ -136,6 +136,26 @@ export function deleteCustomFieldDef(id) {
 }
 
 export function validateAndMergeCustomFields(entidad, existingJson, patchObj, { partial = false, db = null } = {}) {
-  const defs = listCustomFieldDefs({ entidad, soloActivos: true, db });
-  return validateAndMergeCustomFieldsWithDefs(defs, existingJson, patchObj, { partial });
+  return defaultCustomFieldService.validateAndMergeCustomFields(entidad, existingJson, patchObj, { partial, db });
 }
+
+export class CustomFieldService {
+  constructor(deps = {}) {
+    this.customFieldDefRepo = deps.customFieldDefRepo || customFieldDefRepo;
+  }
+
+  listCustomFieldDefs({ entidad, soloActivos = false, db = null } = {}) {
+    return listCustomFieldDefs({ entidad, soloActivos, db });
+  }
+
+  deleteCustomFieldDef(id) {
+    return this.customFieldDefRepo.delete(Number(id));
+  }
+
+  validateAndMergeCustomFields(entidad, existingJson, patchObj, { partial = false, db = null } = {}) {
+    const defs = this.listCustomFieldDefs({ entidad, soloActivos: true, db });
+    return validateAndMergeCustomFieldsWithDefs(defs, existingJson, patchObj, { partial });
+  }
+}
+
+export const defaultCustomFieldService = new CustomFieldService();

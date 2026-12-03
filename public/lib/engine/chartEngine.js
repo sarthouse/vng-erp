@@ -10,6 +10,7 @@ export function renderComboFlowChart(container, {
   title = '',
   subtitle = '',
   showMinLine = true,
+  minLabel = 'Mínimo',
   emptyText = 'Sin datos suficientes para graficar.',
 } = {}) {
   if (!container) return;
@@ -103,7 +104,7 @@ export function renderComboFlowChart(container, {
             <span><i class="ve-chart-swatch sx-aa7ca4"></i> Salidas (-)</span>
             <span><i class="ve-chart-swatch sx-00f4c1"></i> Saldo Real</span>
             <span><i class="ve-chart-swatch sx-15ed7a"></i> Saldo Proyectado</span>
-            ${minY !== null ? `<span><i class="ve-chart-swatch sx-cc9199"></i> Stock Mínimo (${formatValue(minRef)}${unitLabel ? ' ' + esc(unitLabel) : ''})</span>` : ''}
+            ${minY !== null ? `<span><i class="ve-chart-swatch sx-cc9199"></i> ${esc(minLabel)} (${formatValue(minRef)}${unitLabel ? ' ' + esc(unitLabel) : ''})</span>` : ''}
           </div>
         </div>
       ` : ''}
@@ -137,7 +138,7 @@ export function renderComboFlowChart(container, {
             </g>
           ` : ''}
 
-          <!-- Umbral de Stock Mínimo -->
+          <!-- Umbral mínimo configurable -->
           ${minY !== null ? `
             <g>
               <line x1="${padL}" y1="${minY.toFixed(1)}" x2="${W - padR}" y2="${minY.toFixed(1)}" stroke="#d97706" stroke-dasharray="6,4" stroke-width="1.6" />

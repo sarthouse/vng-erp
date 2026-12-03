@@ -24,6 +24,7 @@ export {
 export { renderMatrixTable } from './matrixEngine.js';
 export { renderComboFlowChart } from './chartEngine.js';
 export { mountDetailView } from './detailEngine.js';
+export { mountViewSchema } from './viewEngine.js';
 export {
   createModal,
   showAlertModal,

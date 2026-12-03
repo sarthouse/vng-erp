@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_TAREA } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 export const tareaRepo = new BaseRepository({ model: MODELS.tareas });
@@ -47,7 +48,7 @@ export function listTareas({ estado, responsable_id, vencimiento, q } = {}) {
   const finSemana = addDaysIso(hoy, 7);
 
   if (vencimiento === 'vencidas') {
-    rows = rows.filter(r => r.fecha_vencimiento && r.fecha_vencimiento < hoy && r.estado !== 'Completada' && r.estado !== 'Cancelada');
+    rows = rows.filter(r => r.fecha_vencimiento && r.fecha_vencimiento < hoy && r.estado !== ESTADOS_TAREA.COMPLETADA && r.estado !== ESTADOS_TAREA.CANCELADA);
   } else if (vencimiento === 'hoy') {
     rows = rows.filter(r => r.fecha_vencimiento === hoy);
   } else if (vencimiento === 'semana') {
@@ -130,5 +131,25 @@ export function updateTarea(id, b, user = null) {
 }
 
 export function deleteTarea(id) {
-  return tareaRepo.delete(Number(id));
+  return defaultTareaService.deleteTarea(id);
 }
+
+export class TareaService {
+  constructor(deps = {}) {
+    this.tareaRepo = deps.tareaRepo || tareaRepo;
+  }
+
+  listTareas(opts) {
+    return listTareas(opts);
+  }
+
+  createTarea(b, user) {
+    return createTarea(b, user);
+  }
+
+  deleteTarea(id) {
+    return this.tareaRepo.delete(Number(id));
+  }
+}
+
+export const defaultTareaService = new TareaService();

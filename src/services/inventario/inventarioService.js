@@ -7,6 +7,7 @@ import {
   resolveLoteEnRepo,
   registrarMovimientoStock,
   computeStockReservadoPorOrdenes,
+  reconciliarReservasStock,
   getInventarioResumen,
 } from './stockQuantHelper.js';
 import { getFlujoStockMatriz } from './stockProyeccionHelper.js';
@@ -17,6 +18,7 @@ export {
   stockQuantRepo,
   registrarMovimientoStock,
   computeStockReservadoPorOrdenes,
+  reconciliarReservasStock,
   getInventarioResumen,
   getFlujoStockMatriz,
 };
@@ -116,8 +118,8 @@ export class InventarioBaseService {
     return this.ubicacionRepo.delete(id);
   }
 
-  resolveOrCreateLote({ producto_id, lote = '', lote_id = null }) {
-    return resolveLoteEnRepo(this.loteRepo, { producto_id, lote, lote_id });
+  resolveOrCreateLote({ producto_id, lote = '', lote_id = null, fecha_vencimiento = '' }) {
+    return resolveLoteEnRepo(this.loteRepo, { producto_id, lote, lote_id, fecha_vencimiento });
   }
 }
 
@@ -206,10 +208,11 @@ export function createLote(b) {
 
 export function listStockQuants({ ubicacion_id, solo_internas } = {}) {
   const qb = stockQuantRepo.query('sq')
-    .select("sq.*, u.codigo as ubicacion_codigo, u.nombre as ubicacion_nombre, u.tipo as ubicacion_tipo, p.nombre as item_nombre, COALESCE(pt.udm, 'unidades') as udm, COALESCE(pt.categoria, '') as categoria")
+    .select("sq.*, (sq.cantidad - sq.cantidad_reservada) as disponible, l.fecha_alta as lote_fecha_alta, l.fecha_vencimiento as lote_fecha_vencimiento, u.codigo as ubicacion_codigo, u.nombre as ubicacion_nombre, u.tipo as ubicacion_tipo, p.nombre as item_nombre, COALESCE(pt.udm, 'unidades') as udm, COALESCE(pt.categoria, '') as categoria")
     .innerJoin('ubicaciones', 'u', 'u.id', 'sq.ubicacion_id')
     .innerJoin('v_productos', 'p', 'p.id', 'sq.producto_id')
     .innerJoin('v_plantillas', 'pt', 'pt.id', 'p.plantilla_id')
+    .leftJoin('lotes', 'l', 'l.id', 'sq.lote_id')
     .where('sq.cantidad', '!=', 0);
   if (ubicacion_id) qb.where('sq.ubicacion_id', Number(ubicacion_id));
   if (solo_internas) qb.whereIn('u.tipo', ['interna', 'dedicada']);
@@ -226,4 +229,15 @@ export function listMovimientosStock({ producto_id, tipo } = {}) {
   if (producto_id) qb.where('ms.producto_id', Number(producto_id));
   if (tipo) qb.where('ms.tipo', tipo);
   return qb.orderBy('ms.fecha', 'DESC').orderBy('ms.id', 'DESC').limit(300).all();
+}
+
+export function getPlantillasConMovimientos() {
+  return new Set(
+    movimientoStockRepo.query('ms')
+      .select('DISTINCT p.plantilla_id as plantilla_id')
+      .innerJoin('productos', 'p', 'p.id', 'ms.producto_id')
+      .all()
+      .map(r => Number(r.plantilla_id))
+      .filter(Boolean),
+  );
 }

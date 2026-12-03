@@ -152,3 +152,15 @@ export function computeCurvaSummary(presupuestoId = null) {
     totalEtiquetas: totalPares * 2,
   };
 }
+
+export class CurvaService {
+  constructor(deps = {}) {
+    this.computeCurvaSummaryFn = deps.computeCurvaSummary || computeCurvaSummary;
+  }
+
+  computeCurvaSummary(presupuestoId = null) {
+    return this.computeCurvaSummaryFn(presupuestoId);
+  }
+}
+
+export const defaultCurvaService = new CurvaService();

@@ -147,9 +147,25 @@ export async function handleProduccionRoutes(req, res, pathname, user) {
     else json(res, 200, resCosto);
     return true;
   }
+  const recDupMatch = pathname.match(/^\/api\/recetas\/(\d+)\/duplicar$/);
+  if (recDupMatch && req.method === 'POST') {
+    try {
+      const b = await parseBody(req).catch(() => ({}));
+      const newId = recSvc.duplicateReceta(Number(recDupMatch[1]), b);
+      if (!newId) json(res, 404, { error: 'Receta no encontrada' });
+      else json(res, 201, { id: newId });
+    } catch (e) {
+      json(res, 400, { error: e.message });
+    }
+    return true;
+  }
   const recLinePostMatch = pathname.match(/^\/api\/recetas\/(\d+)\/lineas$/);
   if (recLinePostMatch && req.method === 'POST') {
-    json(res, 201, { id: recSvc.addRecetaLinea(Number(recLinePostMatch[1]), await parseBody(req)) });
+    try {
+      json(res, 201, { id: recSvc.addRecetaLinea(Number(recLinePostMatch[1]), await parseBody(req)) });
+    } catch (e) {
+      json(res, 400, { error: e.message });
+    }
     return true;
   }
   const recEtapaPostMatch = pathname.match(/^\/api\/recetas\/(\d+)\/etapas$/);

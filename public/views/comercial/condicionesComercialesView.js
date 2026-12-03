@@ -1,5 +1,5 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, fmtNum } from '../../lib/format.js';
+import { esc, fmtMoney, fmtNum, renderActionBtn } from '../../lib/format.js';
 import { mountPageView, renderSpreadsheetTable } from '../../lib/engine/index.js';
 import { renderComercialReglasView } from './comercialReglasView.js';
 
@@ -236,7 +236,7 @@ export async function renderCondicionesComercialesView() {
             { key: 'cantidad_items', label: 'Reglas', type: 'readonly', align: 'right', render: (l) => String(l.cantidad_items || 0) },
             { key: 'es_default', label: 'Default', type: 'checkbox', align: 'center' },
           ],
-          extraActions: (l) => `<button type="button" class="btn btn-sm btn-lp-select" data-id="${l.id}">Reglas</button>`,
+          extraActions: (l) => renderActionBtn({ icon: 'link', title: 'Ver reglas de la lista', attrs: { class: 'btn btn-icon btn-lp-select', 'data-id': l.id } }),
           onDeleteRow: async (l) => {
             await api(`/api/listas-precios/${l.id}`, { method: 'DELETE' });
             if (Number(selectedListaId) === Number(l.id)) selectedListaId = null;

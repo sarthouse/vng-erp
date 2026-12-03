@@ -1,9 +1,9 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, fmtDate } from '../../lib/format.js';
+import { esc, fmtMoney, fmtDate, renderActionBtn, mountAvatarUploader } from '../../lib/format.js';
 import { openPdfFromEndpoint } from '../../lib/print/index.js';
 import { fetchCustomFieldDefs, renderCustomFieldsSection } from '../../lib/customFieldsHelper.js';
 import {
-  mountPageView,
+  mountViewSchema,
   renderSpreadsheetTable,
   renderDataTable,
   showFormModal,
@@ -31,10 +31,11 @@ export async function renderEmpleadoDetalleView(params = {}) {
     ]);
 
     if (!det || !det.empleado) {
-      mountPageView(root, {
+      mountViewSchema(root, {
         breadcrumb: { href: '/rrhh/empleados', label: 'Empleados' },
         title: 'Empleado no encontrado',
-        bodyHtml: '<div class="empty-state">El legajo solicitado no existe.</div>',
+        kpis: [],
+        sheet: { footerHtml: '<div class="empty-state">El legajo solicitado no existe.</div>' },
       });
       return;
     }
@@ -83,93 +84,153 @@ export async function renderEmpleadoDetalleView(params = {}) {
       });
     };
 
-    mountPageView(root, {
+    let empImagenUrl = emp.imagen_url || '';
+
+    mountViewSchema(root, {
+      entity: 'empleados',
       breadcrumb: { href: '/rrhh/empleados', label: 'Padrón de Empleados' },
       title: `${nombreCompleto}${emp.legajo ? ` (${emp.legajo})` : ''}`,
-      subtitle: `${emp.puesto || emp.categoria_laboral || 'Empleado'} · ${emp.sector} · CUIL: ${emp.cuil || 'Sin informar'}`,
-      actions: [
-        { label: '+ Liquidar Empleado', primary: true, onClick: openLiquidarEmpleadoModal },
-      ],
-      kpis: [
-        { label: 'Sueldo Básico', value: fmtMoney(emp.sueldo_basico || 0), tone: 'accent' },
-        { label: 'Recibos Emitidos', value: String(recibos.length) },
-        { label: 'Días Vacaciones', value: String(diasVacaciones), tone: 'success' },
-        { label: 'Días Ausencias', value: String(diasAusencias) },
-      ],
-      tabs: [
-        {
-          id: 'licencias',
-          label: 'Vacaciones, Ausencias y Licencias',
-          badge: licencias.length,
-          html: `
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Registro de Vacaciones, Ausencias y Licencias</h2>
-                  <span class="muted text-sm">Las ausencias aprobadas sin goce de sueldo se descuentan automáticamente al generar la liquidación del período.</span>
+      subtitle: `${emp.puesto || emp.categoria_laboral || 'Empleado'} · ${emp.sector} · CUIL: ${emp.cuil || 'Sin informar'} · Básico: ${fmtMoney(emp.sueldo_basico || 0)}`,
+      badge: `<span class="badge ${Number(emp.activo) !== 0 ? 'badge-ok' : 'badge-muted'}">${Number(emp.activo) !== 0 ? 'Activo' : 'Inactivo'}</span>`,
+      statusbar: {
+        actions: [
+          { label: '+ Liquidar Empleado', primary: true, onClick: openLiquidarEmpleadoModal },
+        ],
+      },
+      kpis: [],
+      record: emp,
+      sheet: {
+        footerHtml: `
+        <form id="form-emp-detalle" class="ve-doc-sheet">
+          <div class="ve-doc-sheet-top">
+            <div class="ve-doc-sheet-top-main">
+              <div class="ve-doc-sheet-title">${esc(nombreCompleto)}</div>
+            </div>
+            <div id="emp-avatar-host"></div>
+          </div>
+          <div class="ve-doc-fields-grid">
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Legajo</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="legajo" value="${esc(emp.legajo || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">CUIL</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="cuil" value="${esc(emp.cuil || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Apellido</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="apellido" value="${esc(emp.apellido || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Nombre *</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="nombre" value="${esc(emp.nombre || '')}" required /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha Ingreso</label>
+              <div class="ve-doc-field-ctrl"><input type="date" name="fecha_ingreso" value="${esc(emp.fecha_ingreso || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Fecha Egreso</label>
+              <div class="ve-doc-field-ctrl"><input type="date" name="fecha_egreso" value="${esc(emp.fecha_egreso || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Puesto</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="puesto" value="${esc(emp.puesto || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Sector</label>
+              <div class="ve-doc-field-ctrl">
+                <select name="sector">
+                  ${['Producción', 'Administración', 'Comercial'].map(s => `<option value="${s}" ${emp.sector === s ? 'selected' : ''}>${s}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Convenio CCT</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="convenio_cct" value="${esc(emp.convenio_cct || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Categoría</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="categoria_laboral" value="${esc(emp.categoria_laboral || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Sueldo Básico ($)</label>
+              <div class="ve-doc-field-ctrl"><input type="number" step="0.01" min="0" name="sueldo_basico" value="${Number(emp.sueldo_basico || 0)}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">CBU (22 dígitos)</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="cbu" value="${esc(emp.cbu || '')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Cuenta Sueldos</label>
+              <div class="ve-doc-field-ctrl">
+                <select name="cuenta_sueldos_id">
+                  <option value="">Por defecto del sector</option>
+                  ${cuentasEgreso.map(c => `<option value="${c.id}" ${Number(emp.cuenta_sueldos_id) === Number(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Cód. Modalidad AFIP</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="modalidad_contrato_afip" value="${esc(emp.modalidad_contrato_afip || '008')}" /></div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Cód. Situación Revista</label>
+              <div class="ve-doc-field-ctrl"><input type="text" name="situacion_revista_afip" value="${esc(emp.situacion_revista_afip || '01')}" /></div>
+            </div>
+            <div class="ve-doc-field ve-doc-field-full">
+              <label class="ve-doc-field-label">Observaciones</label>
+              <div class="ve-doc-field-ctrl"><textarea name="observaciones" rows="2">${esc(emp.observaciones || '')}</textarea></div>
+            </div>
+            <div class="ve-doc-field ve-doc-field-full">
+              <label class="ve-doc-field-label">Notas de Legajo</label>
+              <div class="ve-doc-field-ctrl"><textarea name="notas" rows="2">${esc(emp.notas || '')}</textarea></div>
+            </div>
+          </div>
+          <div id="emp-custom-fields-host" class="mt-sm"></div>
+          <div class="ve-doc-sheet-actions">
+            <button type="submit" class="btn btn-primary">Guardar Cambios del Legajo</button>
+          </div>
+        </form>
+      `,
+        tabs: [
+          {
+            id: 'licencias',
+            label: 'Vacaciones, Ausencias y Licencias',
+            badge: licencias.length,
+            html: `
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Registro de Vacaciones, Ausencias y Licencias</h2>
+                    <span class="muted text-sm">Las ausencias aprobadas sin goce de sueldo se descuentan automáticamente al generar la liquidación del período.</span>
+                  </div>
                 </div>
+                <div id="emp-licencias-sheet"></div>
               </div>
-              <div id="emp-licencias-sheet"></div>
-            </div>
-          `,
-        },
-        {
-          id: 'recibos',
-          label: 'Liquidaciones y Recibos',
-          badge: recibos.length,
-          html: `
-            <div class="card">
-              <div class="card-header">
-                <h2>Historial de Recibos de Haberes</h2>
-              </div>
-              <div id="emp-recibos-table"></div>
-            </div>
-          `,
-        },
-        {
-          id: 'legajo',
-          label: 'Datos Laborales, Observaciones y Notas',
-          html: `
-            <div class="card">
-              <div class="card-header">
-                <h2>Legajo, Datos SICOSS/ARCA y Notas Internas</h2>
-              </div>
-              <form id="form-emp-detalle" class="form-grid">
-                <label><span>Legajo</span><input type="text" name="legajo" value="${esc(emp.legajo || '')}" /></label>
-                <label><span>CUIL</span><input type="text" name="cuil" value="${esc(emp.cuil || '')}" /></label>
-                <label><span>Apellido</span><input type="text" name="apellido" value="${esc(emp.apellido || '')}" /></label>
-                <label><span>Nombre *</span><input type="text" name="nombre" value="${esc(emp.nombre || '')}" required /></label>
-                <label><span>Fecha Ingreso</span><input type="date" name="fecha_ingreso" value="${esc(emp.fecha_ingreso || '')}" /></label>
-                <label><span>Fecha Egreso</span><input type="date" name="fecha_egreso" value="${esc(emp.fecha_egreso || '')}" /></label>
-                <label><span>Puesto</span><input type="text" name="puesto" value="${esc(emp.puesto || '')}" /></label>
-                <label><span>Sector</span>
-                  <select name="sector">
-                    ${['Producción', 'Administración', 'Comercial'].map(s => `<option value="${s}" ${emp.sector === s ? 'selected' : ''}>${s}</option>`).join('')}
-                  </select>
-                </label>
-                <label><span>Convenio CCT</span><input type="text" name="convenio_cct" value="${esc(emp.convenio_cct || '')}" /></label>
-                <label><span>Categoría</span><input type="text" name="categoria_laboral" value="${esc(emp.categoria_laboral || '')}" /></label>
-                <label><span>Sueldo Básico ($)</span><input type="number" step="0.01" min="0" name="sueldo_basico" value="${Number(emp.sueldo_basico || 0)}" /></label>
-                <label><span>CBU (22 dígitos)</span><input type="text" name="cbu" value="${esc(emp.cbu || '')}" /></label>
-                <label><span>Cuenta Sueldos</span>
-                  <select name="cuenta_sueldos_id">
-                    <option value="">Por defecto del sector</option>
-                    ${cuentasEgreso.map(c => `<option value="${c.id}" ${Number(emp.cuenta_sueldos_id) === Number(c.id) ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join('')}
-                  </select>
-                </label>
-                <label><span>Cód. Modalidad AFIP</span><input type="text" name="modalidad_contrato_afip" value="${esc(emp.modalidad_contrato_afip || '008')}" /></label>
-                <label><span>Cód. Situación Revista</span><input type="text" name="situacion_revista_afip" value="${esc(emp.situacion_revista_afip || '01')}" /></label>
-                <label class="full"><span>Observaciones</span><textarea name="observaciones" rows="2">${esc(emp.observaciones || '')}</textarea></label>
-                <label class="full"><span>Notas de Legajo / Seguimiento</span><textarea name="notas" rows="3">${esc(emp.notas || '')}</textarea></label>
-                <div id="emp-custom-fields-host" class="full"></div>
-                <div class="actions full">
-                  <button type="submit" class="btn btn-primary">Guardar Cambios del Legajo</button>
+            `,
+          },
+          {
+            id: 'recibos',
+            label: 'Liquidaciones y Recibos',
+            badge: recibos.length,
+            html: `
+              <div class="card">
+                <div class="card-header">
+                  <h2>Historial de Recibos de Haberes</h2>
                 </div>
-              </form>
-            </div>
-          `,
-        },
-      ],
+                <div id="emp-recibos-table"></div>
+              </div>
+            `,
+          },
+        ],
+      },
+      meta: {
+        entidadTipo: 'empleado',
+        entidadId: emp.id,
+        titulo: nombreCompleto,
+        record: emp,
+      },
       onAfterMount: () => {
         renderSpreadsheetTable(root.querySelector('#emp-licencias-sheet'), {
           rows: licencias,
@@ -253,7 +314,7 @@ export async function renderEmpleadoDetalleView(params = {}) {
             { label: 'Neto', align: 'right', render: r => `<strong>${fmtMoney(r.neto_a_pagar || 0)}</strong>` },
             {
               label: 'Recibo LCT',
-              render: r => `<button type="button" class="btn btn-sm" data-print-rec="${r.id}" data-liq-id="${r.liquidacion_id}">PDF</button>`,
+              render: r => renderActionBtn({ icon: 'pdf', title: 'Imprimir Recibo PDF', attrs: { 'data-print-rec': r.id, 'data-liq-id': r.liquidacion_id } }),
             },
           ],
         });
@@ -264,6 +325,12 @@ export async function renderEmpleadoDetalleView(params = {}) {
               title: `Recibo LCT — ${nombreCompleto}`,
             });
           });
+        });
+
+        mountAvatarUploader(root.querySelector('#emp-avatar-host'), {
+          currentUrl: empImagenUrl,
+          fallbackText: nombreCompleto,
+          onUploaded: (url) => { empImagenUrl = url; },
         });
 
         const getEmpCustomFields = renderCustomFieldsSection(
@@ -278,6 +345,7 @@ export async function renderEmpleadoDetalleView(params = {}) {
           const payload = Object.fromEntries(fd.entries());
           payload.sueldo_basico = Number(payload.sueldo_basico || 0);
           payload.cuenta_sueldos_id = payload.cuenta_sueldos_id ? Number(payload.cuenta_sueldos_id) : null;
+          payload.imagen_url = empImagenUrl || '';
           payload.custom_fields = getEmpCustomFields();
           try {
             await api(`/api/nomina/empleados/${emp.id}`, { method: 'PUT', body: JSON.stringify(payload) });

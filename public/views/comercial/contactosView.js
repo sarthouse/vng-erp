@@ -1,10 +1,177 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, renderProvinciaOptions, exportRowsToCSV, formatDocumento, bindDocumentoInput } from '../../lib/format.js';
+import { esc, fmtMoney, formatDocumento, renderActionBtn } from '../../lib/format.js';
 import { navigate } from '../../router.js';
-import { renderKpiStrip, renderFilterBar, renderDataTable } from '../../lib/engine/index.js';
+import { renderKpiStrip, renderFilterBar, renderDataTable, mountViewSchema, mountFormFields, showConfirmModal } from '../../lib/engine/index.js';
 import { printCuentaCorriente, buildCuentaCorrienteMovimientos } from '../../lib/print/index.js';
-import { showConfirmModal } from '../../lib/engine/index.js';
-import { fetchCustomFieldDefs, renderCustomFieldsSection } from '../../lib/customFieldsHelper.js';
+import { fetchCustomFieldDefs } from '../../lib/customFieldsHelper.js';
+import { JURISDICCIONES_AR } from '../../lib/jurisdicciones.js';
+
+function buildContactoFormConfig({ contacto = null, terminosPago = [], metodosPago = [], listasPrecios = [], contactoCfDefs = [] } = {}) {
+  const c = contacto || {};
+  const isEdit = Boolean(c.id);
+  const customInitial = {};
+  for (const def of contactoCfDefs || []) {
+    const val = c.custom_fields?.[def.clave];
+    customInitial[`cf__${def.clave}`] = def.tipo === 'boolean' ? Boolean(val) : (val ?? '');
+  }
+
+  const initialState = {
+    tipo_persona: c.tipo_persona || ((c.razon_social || c.tipo_documento === 'CUIT') ? 'empresa' : 'persona'),
+    imagen_url: c.imagen_url || '',
+    es_cliente: isEdit ? Boolean(c.es_cliente) : true,
+    es_proveedor: Boolean(c.es_proveedor),
+    es_taller: Boolean(c.es_taller),
+    nombre: c.nombre || '',
+    razon_social: c.razon_social || '',
+    tipo_documento: c.tipo_documento || 'CUIT',
+    cuit: c.cuit || '',
+    condicion_iva: c.condicion_iva || 'Consumidor Final',
+    telefono: c.telefono || '',
+    email: c.email || '',
+    direccion: c.direccion || c.direccion_fiscal || '',
+    localidad: c.localidad || '',
+    provincia: c.provincia || '',
+    codigo_postal: c.codigo_postal || '',
+    banco: c.banco || '',
+    cbu_cvu: c.cbu_cvu || '',
+    alias: c.alias || '',
+    termino_pago_id: c.termino_pago_id ? String(c.termino_pago_id) : '',
+    termino_pago_compra_id: c.termino_pago_compra_id ? String(c.termino_pago_compra_id) : '',
+    metodo_pago_id: c.metodo_pago_id ? String(c.metodo_pago_id) : '',
+    lista_precio_id: c.lista_precio_id ? String(c.lista_precio_id) : '',
+    iibb_numero: c.iibb_numero || '',
+    regimen_iibb: c.regimen_iibb || '',
+    limite_credito: Number(c.limite_credito || 0),
+    exento_retenciones_vto: c.exento_retenciones_vto || '',
+    exento_retenciones: Boolean(c.exento_retenciones),
+    observaciones: c.observaciones || '',
+    ...customInitial,
+  };
+
+  const fields = [
+    { name: 'es_cliente', label: 'Es Cliente', type: 'checkbox' },
+    { name: 'es_proveedor', label: 'Es Proveedor', type: 'checkbox' },
+    { name: 'es_taller', label: 'Es Taller Productivo', type: 'checkbox' },
+    { name: 'nombre', label: 'Nombre', type: 'text', required: true },
+    { name: 'razon_social', label: 'Razón Social', type: 'text' },
+    {
+      name: 'tipo_documento',
+      label: 'Tipo Documento',
+      type: 'select',
+      options: ['CUIT', 'CUIL', 'DNI', 'CDI', 'Pasaporte', 'Otro'].map(v => ({ value: v, label: v })),
+    },
+    { name: 'cuit', label: 'Nº Documento', type: 'text' },
+    {
+      name: 'condicion_iva',
+      label: 'Condición IVA',
+      type: 'select',
+      options: ['Consumidor Final', 'Responsable Inscripto', 'Monotributo', 'Exento'].map(v => ({ value: v, label: v })),
+    },
+    { name: 'telefono', label: 'Teléfono', type: 'text' },
+    { name: 'email', label: 'Email', type: 'email' },
+    { name: 'direccion', label: 'Dirección', type: 'text' },
+    { name: 'localidad', label: 'Localidad', type: 'text' },
+    {
+      name: 'provincia',
+      label: 'Provincia',
+      type: 'select',
+      options: [{ value: '', label: '-- Seleccionar --' }, ...JURISDICCIONES_AR.map(j => ({ value: j.nombre, label: j.nombre }))],
+    },
+    { name: 'codigo_postal', label: 'Código Postal (CP)', type: 'text' },
+    { name: 'banco', label: 'Banco', type: 'text' },
+    { name: 'cbu_cvu', label: 'CBU / CVU', type: 'text' },
+    { name: 'alias', label: 'Alias', type: 'text' },
+    {
+      name: 'termino_pago_id',
+      label: 'Término de Pago (Ventas)',
+      type: 'select',
+      options: [{ value: '', label: '-- Sin definir --' }, ...(terminosPago || []).map(t => ({ value: String(t.id), label: `${t.nombre} (${t.dias} días)` }))],
+    },
+    {
+      name: 'termino_pago_compra_id',
+      label: 'Término de Pago (Compras)',
+      type: 'select',
+      options: [{ value: '', label: '-- Igual a Ventas --' }, ...(terminosPago || []).map(t => ({ value: String(t.id), label: `${t.nombre} (${t.dias} días)` }))],
+    },
+    {
+      name: 'metodo_pago_id',
+      label: 'Método de Pago Preferido',
+      type: 'select',
+      options: [{ value: '', label: '-- Sin definir --' }, ...(metodosPago || []).map(m => ({ value: String(m.id), label: m.nombre }))],
+    },
+    {
+      name: 'lista_precio_id',
+      label: 'Lista de Precios Asignada',
+      type: 'select',
+      options: [{ value: '', label: '-- Lista por defecto --' }, ...(listasPrecios || []).map(l => ({ value: String(l.id), label: l.nombre }))],
+    },
+    { name: 'iibb_numero', label: 'N.º Inscripción IIBB', type: 'text', placeholder: 'Ej: 901-123456-7' },
+    {
+      name: 'regimen_iibb',
+      label: 'Régimen IIBB',
+      type: 'select',
+      options: [
+        { value: '', label: '-- Sin especificar --' },
+        { value: 'local', label: 'Contribuyente Local' },
+        { value: 'convenio_multilateral', label: 'Convenio Multilateral' },
+        { value: 'simplificado', label: 'Régimen Simplificado' },
+        { value: 'exento', label: 'Exento' },
+      ],
+    },
+    { name: 'limite_credito', label: 'Límite de Crédito', type: 'number', step: '0.01', min: '0' },
+    { name: 'exento_retenciones_vto', label: 'Vto. Certificado No Retención', type: 'date' },
+    { name: 'exento_retenciones', label: 'Exento de Retenciones', type: 'checkbox' },
+    { name: 'observaciones', label: 'Observaciones', type: 'text', full: true },
+    ...(contactoCfDefs || []).map(def => ({
+      name: `cf__${def.clave}`,
+      label: def.etiqueta || def.clave,
+      type: def.tipo === 'boolean' ? 'checkbox' : (def.tipo === 'numero' ? 'number' : (def.tipo === 'fecha' ? 'date' : 'text')),
+      required: Boolean(def.requerido),
+    })),
+  ];
+
+  const toPayload = (data) => {
+    const tipoDoc = data.tipo_documento || 'CUIT';
+    const custom_fields = {};
+    for (const def of contactoCfDefs || []) {
+      custom_fields[def.clave] = data[`cf__${def.clave}`];
+    }
+    return {
+      nombre: data.nombre,
+      razon_social: data.razon_social,
+      tipo_documento: tipoDoc,
+      cuit: formatDocumento(data.cuit, tipoDoc),
+      condicion_iva: data.condicion_iva,
+      telefono: data.telefono,
+      email: data.email,
+      direccion: data.direccion,
+      direccion_fiscal: data.direccion,
+      localidad: data.localidad,
+      provincia: data.provincia,
+      codigo_postal: data.codigo_postal || '',
+      banco: data.banco,
+      cbu_cvu: data.cbu_cvu,
+      alias: data.alias,
+      termino_pago_id: data.termino_pago_id ? Number(data.termino_pago_id) : null,
+      termino_pago_compra_id: data.termino_pago_compra_id ? Number(data.termino_pago_compra_id) : null,
+      metodo_pago_id: data.metodo_pago_id ? Number(data.metodo_pago_id) : null,
+      lista_precio_id: data.lista_precio_id ? Number(data.lista_precio_id) : null,
+      iibb_numero: data.iibb_numero || '',
+      regimen_iibb: data.regimen_iibb || '',
+      limite_credito: Math.max(0, Number(data.limite_credito) || 0),
+      exento_retenciones: Boolean(data.exento_retenciones),
+      exento_retenciones_vto: data.exento_retenciones_vto || '',
+      observaciones: data.observaciones,
+      imagen_url: data.imagen_url || '',
+      es_proveedor: Boolean(data.es_proveedor),
+      es_taller: Boolean(data.es_taller),
+      es_cliente: Boolean(data.es_cliente),
+      custom_fields,
+    };
+  };
+
+  return { initialState, fields, toPayload };
+}
 
 export async function renderContactosView() {
   const root = document.getElementById('app-view');
@@ -35,7 +202,6 @@ export async function renderContactosView() {
         <p class="muted">Modelo unificado de clientes, proveedores y talleres.</p>
       </div>
       <div class="actions">
-        <button type="button" id="btn-export-contactos" class="btn">Exportar CSV</button>
         <a href="/contactos/nuevo" data-link class="btn btn-primary">+ Nuevo Contacto</a>
       </div>
     </div>
@@ -102,13 +268,16 @@ export async function renderContactosView() {
         { label: 'Saldo Cli.', align: 'right', render: c => c.es_cliente ? fmtMoney(c.saldo_cliente) : '—' },
         {
           label: 'Acciones',
-          render: c => `
-            <div class="actions">
-              <button type="button" class="btn btn-sm" data-print-cc="${c.id}">Cta. Cte.</button>
-              <a href="/contactos/${c.id}" data-link class="btn btn-sm">Editar</a>
-              <button type="button" class="btn btn-sm btn-danger" data-del-con="${c.id}">Eliminar</button>
-            </div>
-          `,
+          render: c => {
+            const sinSaldo = Number(c.saldo_cliente || 0) === 0 && Number(c.saldo_proveedor || 0) === 0;
+            return `
+              <div class="actions">
+                ${renderActionBtn({ icon: 'print', title: 'Imprimir Cuenta Corriente', attrs: { 'data-print-cc': c.id } })}
+                ${renderActionBtn({ icon: 'edit', title: 'Ver / Editar contacto', href: `/contactos/${c.id}` })}
+                ${sinSaldo ? renderActionBtn({ icon: 'delete', title: 'Eliminar contacto', variant: 'danger', attrs: { 'data-del-con': c.id } }) : ''}
+              </div>
+            `;
+          },
         },
       ],
     });
@@ -127,22 +296,6 @@ export async function renderContactosView() {
       } catch (err) { toast(err.message, true); }
     }));
   };
-
-  root.querySelector('#btn-export-contactos').addEventListener('click', () => {
-    const rows = getFiltered();
-    if (!rows.length) { toast('No hay contactos para exportar', true); return; }
-    exportRowsToCSV(
-      ['nombre', 'razon_social', 'tipo_documento', 'cuit', 'condicion_iva', 'jurisdiccion_codigo', 'es_cliente', 'es_proveedor', 'es_taller', 'telefono', 'email', 'direccion', 'localidad', 'provincia', 'codigo_postal', 'observaciones', 'saldo_cliente', 'saldo_proveedor'],
-      rows.map(c => [
-        c.nombre, c.razon_social || '', c.tipo_documento || 'CUIT', c.cuit || '', c.condicion_iva || '',
-        c.jurisdiccion_codigo || '', c.es_cliente ? 1 : 0, c.es_proveedor ? 1 : 0, c.es_taller ? 1 : 0,
-        c.telefono || '', c.email || '', c.direccion || c.direccion_fiscal || '', c.localidad || '', c.provincia || '',
-        c.codigo_postal || '', c.observaciones || '',
-        Number(c.saldo_cliente || 0), Number(c.saldo_proveedor || 0),
-      ]),
-      `contactos_${new Date().toISOString().slice(0, 10)}.csv`
-    );
-  });
 
   renderFilterBar(root.querySelector('#con-filters'), {
     searchValue: search,
@@ -188,124 +341,242 @@ export async function renderContactoFormView({ id } = {}) {
     api('/api/listas-precios?solo_activos=1').catch(() => []),
     fetchCustomFieldDefs('contactos'),
   ]);
-  const c = existing?.contacto || {
-    nombre: '', razon_social: '', tipo_documento: 'CUIT', cuit: '', condicion_iva: 'Consumidor Final',
-    direccion: '', direccion_fiscal: '', localidad: '', provincia: '', pais: 'Argentina',
-    contacto_nombre: '', telefono: '', email: '', web: '',
-    banco: '', cbu_cvu: '', alias: '', titular_cuenta: '',
-    es_proveedor: 0, es_cliente: 1, es_taller: 0, observaciones: '',
+  const c = existing?.contacto || null;
+  if (isEdit && !c) {
+    root.innerHTML = '<div class="empty-state">Contacto no encontrado.</div>';
+    return;
+  }
+
+  const { initialState, fields, toPayload } = buildContactoFormConfig({
+    contacto: c,
+    terminosPago,
+    metodosPago,
+    listasPrecios,
+    contactoCfDefs,
+  });
+  const state = { ...initialState };
+
+  const saveContacto = async () => {
+    if (!String(state.nombre || '').trim()) {
+      toast('El nombre del contacto es obligatorio', true);
+      return;
+    }
+    const payload = toPayload(state);
+    try {
+      if (isEdit) {
+        await api(`/api/contactos/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        toast('Contacto actualizado');
+        await renderContactoFormView({ id });
+      } else {
+        const res = await api('/api/contactos', { method: 'POST', body: JSON.stringify(payload) });
+        toast('Contacto creado');
+        navigate(`/contactos/${res.id}`);
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
   };
 
-  root.innerHTML = `
-    <div class="page-header">
-      <div>
-        <div class="mb-xs"><a href="/contactos" data-link class="muted text-md">← Volver a Contactos</a></div>
-        <h1>${isEdit ? esc(c.nombre) : 'Nuevo Contacto'}</h1>
-      </div>
-      ${isEdit ? `<div class="actions"><button type="button" id="btn-con-print-cc" class="btn">Imprimir Cta. Cte. / PDF</button></div>` : ''}
-    </div>
+  const facturacionFieldNames = new Set([
+    'banco', 'cbu_cvu', 'alias',
+    'termino_pago_id', 'termino_pago_compra_id', 'metodo_pago_id', 'lista_precio_id',
+    'iibb_numero', 'regimen_iibb', 'limite_credito',
+    'exento_retenciones_vto', 'exento_retenciones', 'observaciones',
+  ]);
+  const facturacionFields = fields.filter(f => facturacionFieldNames.has(f.name) || f.name.startsWith('cf__'));
 
-    <form id="form-contacto" class="card">
-      <div class="card-header"><h2>Datos del Contacto</h2></div>
-      <div class="card-body">
-        <div class="form-grid">
-          <div class="full sx-0bb33f">
-            <label class="checkbox-field"><input type="checkbox" name="es_proveedor" ${c.es_proveedor ? 'checked' : ''} /> <strong>Es Proveedor</strong></label>
-            <label class="checkbox-field"><input type="checkbox" name="es_taller" ${c.es_taller ? 'checked' : ''} /> <strong>Es Taller Productivo</strong></label>
-            <label class="checkbox-field"><input type="checkbox" name="es_cliente" ${c.es_cliente ? 'checked' : ''} /> <strong>Es Cliente</strong></label>
+  const syncHeaderDomFromState = () => {
+    const setVal = (sel, v) => { const el = root.querySelector(sel); if (el) el.value = v ?? ''; };
+    setVal('#con-hero-nombre', state.nombre);
+    setVal('#con-dom-dir', state.direccion);
+    setVal('#con-dom-loc', state.localidad);
+    setVal('#con-dom-prov', state.provincia);
+    setVal('#con-dom-cp', state.codigo_postal);
+    setVal('#con-doc-tipo', state.tipo_documento);
+    setVal('#con-doc-nro', state.cuit);
+    setVal('select[name="condicion_iva"]', state.condicion_iva);
+    setVal('input[name="razon_social"]', state.razon_social);
+  };
+
+  const tabs = [
+    ...(isEdit ? [
+      { id: 'cc', label: 'Cuenta Corriente', html: '<div id="con-cc-section"></div>' },
+      { id: 'imputaciones', label: 'Imputaciones', html: '<div id="con-imputaciones-section"></div>' },
+    ] : []),
+    {
+      id: 'facturacion',
+      label: 'Facturación y Bancos',
+      html: '<div class="card"><div class="card-body"><div id="con-facturacion-fields" class="form-grid"></div></div></div>',
+    },
+  ];
+
+  mountViewSchema(root, {
+    entity: 'contactos',
+    breadcrumb: { label: 'Contactos', href: '/contactos' },
+    title: isEdit ? c.nombre : 'Nuevo Contacto',
+    subtitle: isEdit ? [c.es_cliente ? 'Cliente' : '', c.es_proveedor ? 'Proveedor' : '', c.es_taller ? 'Taller' : ''].filter(Boolean).join(' · ') : 'Alta de cliente, proveedor o taller',
+    kpis: [],
+    avatarField: 'imagen_url',
+    avatarFallback: (st) => st.nombre || 'Contacto',
+    hero: {
+      render: (host, st, { avatarCtrl }) => {
+        host.innerHTML = `
+          <div class="ve-hero-tipo-group" role="group" aria-label="Tipo de contacto">
+            <button type="button" class="ve-hero-tipo-btn ${st.tipo_persona === 'persona' ? 'active' : ''}" data-tipo="persona">Persona Física</button>
+            <button type="button" class="ve-hero-tipo-btn ${st.tipo_persona === 'empresa' ? 'active' : ''}" data-tipo="empresa">Empresa</button>
           </div>
-          <label><span>Nombre *</span><input type="text" name="nombre" required value="${esc(c.nombre)}" /></label>
-          <label><span>Razón Social</span><input type="text" name="razon_social" value="${esc(c.razon_social || '')}" /></label>
-          <label>
-            <span>Tipo Documento</span>
-            <select name="tipo_documento">
-              ${['CUIT', 'CUIL', 'DNI', 'CDI', 'Pasaporte', 'Otro'].map(opt =>
-                `<option value="${opt}" ${(c.tipo_documento || 'CUIT') === opt ? 'selected' : ''}>${opt}</option>`
-              ).join('')}
-            </select>
-          </label>
-          <label class="sx-3f9f96">
-            <span>Nº Documento</span>
-            <div class="sx-a59865">
-              <input type="text" name="cuit" value="${esc(c.cuit || '')}" class="sx-fc7f9d" />
-              <button type="button" class="btn btn-sm sx-d062a8" id="btn-con-padron" title="Consultar datos fiscales en AFIP Padrón A5">Padrón AFIP</button>
-            </div>
-          </label>
-          <label>
-            <span>Condición IVA</span>
-            <select name="condicion_iva">
-              ${['Consumidor Final', 'Responsable Inscripto', 'Monotributo', 'Exento'].map(opt =>
-                `<option value="${opt}" ${c.condicion_iva === opt ? 'selected' : ''}>${opt}</option>`
-              ).join('')}
-            </select>
-          </label>
-          <label><span>Teléfono</span><input type="text" name="telefono" value="${esc(c.telefono || '')}" /></label>
-          <label><span>Email</span><input type="email" name="email" value="${esc(c.email || '')}" /></label>
-          <label><span>Dirección</span><input type="text" name="direccion" value="${esc(c.direccion || c.direccion_fiscal || '')}" /></label>
-          <label><span>Localidad</span><input type="text" name="localidad" value="${esc(c.localidad || '')}" /></label>
-          <label><span>Provincia</span><select name="provincia">${renderProvinciaOptions(c.provincia || '')}</select></label>
-          <label><span>Código Postal (CP)</span><input type="text" name="codigo_postal" value="${esc(c.codigo_postal || '')}" /></label>
-          <label><span>Banco</span><input type="text" name="banco" value="${esc(c.banco || '')}" /></label>
-          <label><span>CBU / CVU</span><input type="text" name="cbu_cvu" value="${esc(c.cbu_cvu || '')}" /></label>
-          <label><span>Alias</span><input type="text" name="alias" value="${esc(c.alias || '')}" /></label>
-          <label>
-            <span>Término de Pago (Ventas)</span>
-            <select name="termino_pago_id">
-              <option value="">-- Sin definir --</option>
-              ${(terminosPago || []).map(t => `<option value="${t.id}" ${Number(c.termino_pago_id) === Number(t.id) ? 'selected' : ''}>${esc(t.nombre)} (${t.dias} días)</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Término de Pago (Compras)</span>
-            <select name="termino_pago_compra_id">
-              <option value="">-- Igual a Ventas / Sin definir --</option>
-              ${(terminosPago || []).map(t => `<option value="${t.id}" ${Number(c.termino_pago_compra_id) === Number(t.id) ? 'selected' : ''}>${esc(t.nombre)} (${t.dias} días)</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Método de Pago Preferido</span>
-            <select name="metodo_pago_id">
-              <option value="">-- Sin definir --</option>
-              ${(metodosPago || []).map(m => `<option value="${m.id}" ${Number(c.metodo_pago_id) === Number(m.id) ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Lista de Precios Asignada</span>
-            <select name="lista_precio_id">
-              <option value="">-- Lista por defecto --</option>
-              ${(listasPrecios || []).map(l => `<option value="${l.id}" ${Number(c.lista_precio_id) === Number(l.id) ? 'selected' : ''}>${esc(l.nombre)}</option>`).join('')}
-            </select>
-          </label>
-          <label><span>N.º Inscripción IIBB</span><input type="text" name="iibb_numero" value="${esc(c.iibb_numero || '')}" placeholder="Ej: 901-123456-7" /></label>
-          <label>
-            <span>Régimen IIBB</span>
-            <select name="regimen_iibb">
-              <option value="">-- Sin especificar --</option>
-              ${[
-                ['local', 'Contribuyente Local'],
-                ['convenio_multilateral', 'Convenio Multilateral'],
-                ['simplificado', 'Régimen Simplificado'],
-                ['exento', 'Exento'],
-              ].map(([val, lbl]) => `<option value="${val}" ${c.regimen_iibb === val ? 'selected' : ''}>${lbl}</option>`).join('')}
-            </select>
-          </label>
-          <label><span>Límite de Crédito</span><input type="number" step="0.01" min="0" name="limite_credito" value="${Number(c.limite_credito || 0)}" /></label>
-          <label><span>Vto. Certificado No Retención</span><input type="date" name="exento_retenciones_vto" value="${esc(c.exento_retenciones_vto || '')}" /></label>
-          <label class="checkbox-inline sx-d1493b">
-            <input type="checkbox" name="exento_retenciones" ${c.exento_retenciones ? 'checked' : ''} />
-            <span>Exento de Retenciones</span>
-          </label>
-          <div id="contacto-custom-fields-host" class="full"></div>
-          <label class="full"><span>Observaciones</span><input type="text" name="observaciones" value="${esc(c.observaciones || '')}" /></label>
-        </div>
-        <div class="modal-footer">
-          <a href="/contactos" data-link class="btn">Cancelar</a>
-          <button type="submit" class="btn btn-primary">Guardar Contacto</button>
-        </div>
-      </div>
-    </form>
-    ${isEdit ? `<div id="con-cc-section" class="mt-md"></div><div id="con-imputaciones-section" class="mt-md"></div>` : ''}
-  `;
+          <input type="text" id="con-hero-nombre" class="ve-hero-title-input" value="${esc(st.nombre)}" placeholder="Nombre o Razón Comercial *" required />
+        `;
+        const nombreInput = host.querySelector('#con-hero-nombre');
+        nombreInput?.addEventListener('input', () => {
+          st.nombre = nombreInput.value;
+          avatarCtrl?.setFallbackText(st.nombre || 'Contacto');
+        });
+        host.querySelectorAll('.ve-hero-tipo-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            st.tipo_persona = btn.dataset.tipo;
+            host.querySelectorAll('.ve-hero-tipo-btn').forEach(b => b.classList.toggle('active', b === btn));
+            if (st.tipo_persona === 'persona' && !String(st.cuit || '').trim()) {
+              st.tipo_documento = 'DNI';
+              syncHeaderDomFromState();
+            } else if (st.tipo_persona === 'empresa' && !String(st.cuit || '').trim()) {
+              st.tipo_documento = 'CUIT';
+              syncHeaderDomFromState();
+            }
+          });
+        });
+      },
+    },
+    statusbar: {
+      actions: [
+        ...(isEdit ? [
+          {
+            label: 'Actualizar Padrón AFIP',
+            id: 'btn-con-padron',
+            onClick: async () => {
+              const digits = String(state.cuit || '').replace(/\D/g, '');
+              if (digits.length !== 11) {
+                toast('Ingresá un CUIT de 11 dígitos para consultar el Padrón AFIP', true);
+                return;
+              }
+              try {
+                const p = await api(`/api/afip/padron/${digits}`);
+                state.tipo_documento = 'CUIT';
+                if (p.cuit) state.cuit = p.cuit;
+                if (p.razon_social) state.razon_social = p.razon_social;
+                if (!String(state.nombre || '').trim() && p.nombre) state.nombre = p.nombre;
+                if (p.condicion_iva) state.condicion_iva = p.condicion_iva;
+                if (p.direccion) state.direccion = p.direccion;
+                if (p.localidad) state.localidad = p.localidad;
+                if (p.provincia) state.provincia = p.provincia;
+                if (p.codigo_postal) state.codigo_postal = p.codigo_postal;
+                syncHeaderDomFromState();
+                toast(`Datos obtenidos de Padrón AFIP (${p.condicion_iva})`);
+              } catch (err) { toast(err.message, true); }
+            },
+          },
+          { label: 'Imprimir Cta. Cte. / PDF', id: 'btn-con-print-cc', onClick: () => printCuentaCorriente(existing) },
+        ] : []),
+        { label: isEdit ? 'Guardar Cambios' : 'Crear Contacto', primary: true, onClick: saveContacto },
+      ],
+    },
+    state,
+    sheet: {
+      groups: [
+        {
+          fields: [
+            {
+              name: '_domicilio',
+              label: 'Domicilio',
+              type: 'custom',
+              render: (host, st) => {
+                host.innerHTML = `
+                  <div class="stack-xs">
+                    <input type="text" id="con-dom-dir" value="${esc(st.direccion)}" placeholder="Calle y altura" />
+                    <div class="form-row-2">
+                      <input type="text" id="con-dom-loc" value="${esc(st.localidad)}" placeholder="Localidad" />
+                      <input type="text" id="con-dom-cp" value="${esc(st.codigo_postal)}" placeholder="CP" />
+                    </div>
+                    <select id="con-dom-prov">
+                      <option value="">-- Provincia --</option>
+                      ${JURISDICCIONES_AR.map(j => `<option value="${esc(j.nombre)}" ${j.nombre === st.provincia ? 'selected' : ''}>${esc(j.nombre)}</option>`).join('')}
+                    </select>
+                  </div>
+                `;
+                host.querySelector('#con-dom-dir')?.addEventListener('input', e => { st.direccion = e.target.value; });
+                host.querySelector('#con-dom-loc')?.addEventListener('input', e => { st.localidad = e.target.value; });
+                host.querySelector('#con-dom-cp')?.addEventListener('input', e => { st.codigo_postal = e.target.value; });
+                host.querySelector('#con-dom-prov')?.addEventListener('change', e => { st.provincia = e.target.value; });
+              },
+            },
+            { name: 'telefono', label: 'Teléfono', type: 'text', placeholder: 'Ej: +54 11 4000-0000' },
+            {
+              name: '_documento',
+              label: 'Identificación',
+              type: 'custom',
+              render: (host, st) => {
+                const tipos = ['CUIT', 'CUIL', 'DNI', 'CDI', 'Pasaporte', 'Otro'];
+                host.innerHTML = `
+                  <div class="form-row-2">
+                    <select id="con-doc-tipo">
+                      ${tipos.map(t => `<option value="${t}" ${t === st.tipo_documento ? 'selected' : ''}>${t}</option>`).join('')}
+                    </select>
+                    <input type="text" id="con-doc-nro" value="${esc(st.cuit)}" placeholder="Número" />
+                  </div>
+                `;
+                host.querySelector('#con-doc-tipo')?.addEventListener('change', e => { st.tipo_documento = e.target.value; });
+                host.querySelector('#con-doc-nro')?.addEventListener('input', e => { st.cuit = e.target.value; });
+              },
+            },
+            { name: 'email', label: 'Email', type: 'email', placeholder: 'correo@empresa.com' },
+            {
+              name: 'condicion_iva',
+              label: 'Condición IVA',
+              type: 'select',
+              options: ['Consumidor Final', 'Responsable Inscripto', 'Monotributo', 'Exento'].map(v => ({ value: v, label: v })),
+            },
+            { name: 'razon_social', label: 'Razón Social', type: 'text', placeholder: 'Razón social fiscal' },
+            {
+              name: '_roles',
+              label: 'Roles',
+              type: 'custom',
+              full: true,
+              render: (host, st) => {
+                host.innerHTML = `
+                  <div class="sx-473234">
+                    <label class="checkbox-inline nowrap-m0">
+                      <input type="checkbox" id="con-rol-cli" ${st.es_cliente ? 'checked' : ''} />
+                      <span>Es Cliente</span>
+                    </label>
+                    <label class="checkbox-inline nowrap-m0">
+                      <input type="checkbox" id="con-rol-prov" ${st.es_proveedor ? 'checked' : ''} />
+                      <span>Es Proveedor</span>
+                    </label>
+                    <label class="checkbox-inline nowrap-m0">
+                      <input type="checkbox" id="con-rol-taller" ${st.es_taller ? 'checked' : ''} />
+                      <span>Es Taller Productivo</span>
+                    </label>
+                  </div>
+                `;
+                host.querySelector('#con-rol-cli')?.addEventListener('change', e => { st.es_cliente = e.target.checked; });
+                host.querySelector('#con-rol-prov')?.addEventListener('change', e => { st.es_proveedor = e.target.checked; });
+                host.querySelector('#con-rol-taller')?.addEventListener('change', e => { st.es_taller = e.target.checked; });
+              },
+            },
+          ],
+        },
+      ],
+      tabs,
+    },
+    meta: isEdit ? {
+      entidadTipo: 'contacto',
+      entidadId: id,
+      titulo: c.nombre || 'Contacto',
+      record: c,
+    } : null,
+  });
+
+  mountFormFields(root.querySelector('#con-facturacion-fields'), facturacionFields, state);
 
   if (isEdit && existing) {
     root.querySelector('#btn-con-print-cc')?.addEventListener('click', async () => {
@@ -315,39 +586,39 @@ export async function renderContactoFormView({ id } = {}) {
     });
 
     const { movsCliente, movsProveedor } = buildCuentaCorrienteMovimientos(existing);
-    const renderCcCard = (titulo, movs, saldo, saldoLabel) => `
+    const ccDefs = [
+      (c.es_cliente || movsCliente.length > 0) ? { id: 'con-cc-cli', titulo: 'Cuenta Corriente Cliente', movs: movsCliente, saldo: existing.saldo_cliente || 0, saldoLabel: 'Saldo a Cobrar' } : null,
+      (c.es_proveedor || c.es_taller || movsProveedor.length > 0) ? { id: 'con-cc-prov', titulo: 'Cuenta Corriente Proveedor', movs: movsProveedor, saldo: existing.saldo_proveedor || 0, saldoLabel: 'Saldo a Pagar' } : null,
+    ].filter(Boolean);
+    const ccHtml = ccDefs.map(def => `
       <div class="card mb-lg">
         <div class="card-header sx-510ea6">
-          <h2 class="m-0">${esc(titulo)}</h2>
-          <span class="badge ${saldo > 0 ? 'badge-parcial' : 'badge-ok'}">${esc(saldoLabel)}: <strong>${fmtMoney(saldo)}</strong></span>
+          <h2 class="m-0">${esc(def.titulo)}</h2>
+          <span class="badge ${def.saldo > 0 ? 'badge-parcial' : 'badge-ok'}">${esc(def.saldoLabel)}: <strong>${fmtMoney(def.saldo)}</strong></span>
         </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>Fecha</th><th>Comprobante</th><th>Número</th><th class="num">Debe</th><th class="num">Haber</th><th class="num">Saldo</th></tr></thead>
-            <tbody>
-              ${movs.length === 0
-                ? '<tr><td colspan="6" class="muted sx-823150">Sin movimientos confirmados.</td></tr>'
-                : movs.map(m => `
-                    <tr>
-                      <td>${esc(m.fecha)}</td>
-                      <td>${esc(m.tipo)}</td>
-                      <td><strong>${esc(m.numero)}</strong></td>
-                      <td class="num">${m.debe > 0 ? fmtMoney(m.debe) : '—'}</td>
-                      <td class="num">${m.haber > 0 ? fmtMoney(m.haber) : '—'}</td>
-                      <td class="num"><strong>${fmtMoney(m.saldo)}</strong></td>
-                    </tr>
-                  `).join('')}
-            </tbody>
-          </table>
-        </div>
+        <div id="${def.id}"></div>
       </div>
-    `;
-    const ccHtml = [
-      (c.es_cliente || movsCliente.length > 0) ? renderCcCard('Cuenta Corriente Cliente', movsCliente, existing.saldo_cliente || 0, 'Saldo a Cobrar') : '',
-      (c.es_proveedor || c.es_taller || movsProveedor.length > 0) ? renderCcCard('Cuenta Corriente Proveedor', movsProveedor, existing.saldo_proveedor || 0, 'Saldo a Pagar') : '',
-    ].filter(Boolean).join('');
+    `).join('');
     const ccBox = root.querySelector('#con-cc-section');
-    if (ccBox) ccBox.innerHTML = ccHtml;
+    if (ccBox) {
+      ccBox.innerHTML = ccHtml;
+      for (const def of ccDefs) {
+        renderDataTable(ccBox.querySelector(`#${def.id}`), {
+          rows: def.movs,
+          selectable: false,
+          paginate: false,
+          emptyText: 'Sin movimientos confirmados.',
+          columns: [
+            { label: 'Fecha', render: m => esc(m.fecha) },
+            { label: 'Comprobante', render: m => esc(m.tipo) },
+            { label: 'Número', render: m => `<strong>${esc(m.numero)}</strong>` },
+            { label: 'Debe', align: 'right', render: m => m.debe > 0 ? fmtMoney(m.debe) : '—' },
+            { label: 'Haber', align: 'right', render: m => m.haber > 0 ? fmtMoney(m.haber) : '—' },
+            { label: 'Saldo', align: 'right', render: m => `<strong>${fmtMoney(m.saldo)}</strong>` },
+          ],
+        });
+      }
+    }
 
     const impBox = root.querySelector('#con-imputaciones-section');
     const renderImputacionesBox = async () => {
@@ -363,43 +634,47 @@ export async function renderContactoFormView({ id } = {}) {
         const compsDisp = (est.comprobantes || []).filter(cm => cm.disponible > 0.01);
         const imps = est.imputaciones || [];
 
-        return `
-          <div class="card mb-lg">
-            <div class="card-header"><h2>${esc(label)}</h2></div>
-            <form class="form-imputar-cc toolbar sx-93cc35" data-dom="${dom}">
-              <select name="comprobante" class="mw-220" ${compsDisp.length ? '' : 'disabled'}>
-                <option value="">${compsDisp.length ? '-- Elegir Cobro/Pago/NC con saldo --' : 'Sin comprobantes sin imputar'}</option>
-                ${compsDisp.map(cm => `<option value="${esc(cm.comprobante_tipo)}:${cm.id}" data-disp="${cm.disponible}">${esc(cm.comprobante_tipo.toUpperCase())} ${esc(cm.numero || `#${cm.id}`)} · Disp: ${fmtMoney(cm.disponible)}</option>`).join('')}
-              </select>
-              <select name="factura_id" class="mw-220" ${facsPend.length ? '' : 'disabled'}>
-                <option value="">${facsPend.length ? '-- Elegir Factura pendiente --' : 'Sin facturas pendientes'}</option>
-                ${facsPend.map(f => `<option value="${f.id}" data-pend="${f.pendiente}">${esc(f.numero || `#${f.id}`)} · Pend: ${fmtMoney(f.pendiente)}</option>`).join('')}
-              </select>
-              <input type="number" step="0.01" min="0.01" name="monto_imputado" placeholder="Monto a imputar" class="w-140" />
-              <button type="submit" class="btn btn-primary" ${compsDisp.length && facsPend.length ? '' : 'disabled'}>Imputar</button>
-            </form>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead><tr><th>Fecha</th><th>Tipo</th><th>Comprobante ID</th><th>Factura</th><th class="num">Monto Imputado</th><th></th></tr></thead>
-                <tbody>
-                  ${imps.length ? imps.map(im => `
-                    <tr>
-                      <td>${esc(im.fecha)}</td>
-                      <td><code>${esc(im.comprobante_tipo)}</code></td>
-                      <td>#${im.comprobante_id}</td>
-                      <td><strong>${esc(im.factura_numero || `#${im.factura_id}`)}</strong></td>
-                      <td class="num"><strong>${fmtMoney(im.monto_imputado)}</strong></td>
-                      <td><button type="button" class="btn btn-sm btn-danger btn-del-imp" data-id="${im.id}">Desimputar</button></td>
-                    </tr>
-                  `).join('') : '<tr><td colspan="6" class="muted text-center">Sin imputaciones registradas.</td></tr>'}
-                </tbody>
-              </table>
+        return {
+          dom,
+          imps,
+          html: `
+            <div class="card mb-lg">
+              <div class="card-header"><h2>${esc(label)}</h2></div>
+              <form class="form-imputar-cc toolbar sx-93cc35" data-dom="${dom}">
+                <select name="comprobante" class="mw-220" ${compsDisp.length ? '' : 'disabled'}>
+                  <option value="">${compsDisp.length ? '-- Elegir Cobro/Pago/NC con saldo --' : 'Sin comprobantes sin imputar'}</option>
+                  ${compsDisp.map(cm => `<option value="${esc(cm.comprobante_tipo)}:${cm.id}" data-disp="${cm.disponible}">${esc(cm.comprobante_tipo.toUpperCase())} ${esc(cm.numero || `#${cm.id}`)} · Disp: ${fmtMoney(cm.disponible)}</option>`).join('')}
+                </select>
+                <select name="factura_id" class="mw-220" ${facsPend.length ? '' : 'disabled'}>
+                  <option value="">${facsPend.length ? '-- Elegir Factura pendiente --' : 'Sin facturas pendientes'}</option>
+                  ${facsPend.map(f => `<option value="${f.id}" data-pend="${f.pendiente}">${esc(f.numero || `#${f.id}`)} · Pend: ${fmtMoney(f.pendiente)}</option>`).join('')}
+                </select>
+                <input type="number" step="0.01" min="0.01" name="monto_imputado" placeholder="Monto a imputar" class="w-140" />
+                <button type="submit" class="btn btn-primary" ${compsDisp.length && facsPend.length ? '' : 'disabled'}>Imputar</button>
+              </form>
+              <div id="con-imp-table-${dom}"></div>
             </div>
-          </div>
-        `;
+          `,
+        };
       }));
 
-      impBox.innerHTML = blocks.join('');
+      impBox.innerHTML = blocks.map(b => b.html).join('');
+      for (const b of blocks) {
+        renderDataTable(impBox.querySelector(`#con-imp-table-${b.dom}`), {
+          rows: b.imps,
+          selectable: false,
+          paginate: false,
+          emptyText: 'Sin imputaciones registradas.',
+          columns: [
+            { label: 'Fecha', render: im => esc(im.fecha) },
+            { label: 'Tipo', render: im => `<code>${esc(im.comprobante_tipo)}</code>` },
+            { label: 'Comprobante ID', render: im => `#${im.comprobante_id}` },
+            { label: 'Factura', render: im => `<strong>${esc(im.factura_numero || `#${im.factura_id}`)}</strong>` },
+            { label: 'Monto Imputado', align: 'right', render: im => `<strong>${fmtMoney(im.monto_imputado)}</strong>` },
+            { label: '', render: im => renderActionBtn({ icon: 'close', title: 'Desimputar comprobante', variant: 'danger', attrs: { class: 'btn btn-icon btn-icon-danger btn-del-imp', 'data-id': im.id } }) },
+          ],
+        });
+      }
       impBox.querySelectorAll('.form-imputar-cc').forEach(form => {
         const compSel = form.querySelector('select[name="comprobante"]');
         const facSel = form.querySelector('select[name="factura_id"]');
@@ -442,103 +717,4 @@ export async function renderContactoFormView({ id } = {}) {
     };
     renderImputacionesBox();
   }
-
-  root.querySelector('#btn-con-padron')?.addEventListener('click', async () => {
-    const form = root.querySelector('#form-contacto');
-    const cuitInput = form.querySelector('input[name="cuit"]');
-    const digits = String(cuitInput?.value || '').replace(/\D/g, '');
-    if (digits.length !== 11) {
-      toast('Ingresá un CUIT de 11 dígitos para consultar el Padrón AFIP', true);
-      return;
-    }
-    const btn = root.querySelector('#btn-con-padron');
-    btn.disabled = true;
-    btn.textContent = 'Consultando...';
-    try {
-      const p = await api(`/api/afip/padron/${digits}`);
-      const setVal = (name, val) => {
-        const el = form.querySelector(`[name="${name}"]`);
-        if (el && val) el.value = val;
-      };
-      setVal('tipo_documento', 'CUIT');
-      setVal('cuit', p.cuit);
-      setVal('razon_social', p.razon_social);
-      const nomEl = form.querySelector('input[name="nombre"]');
-      if (nomEl && !nomEl.value.trim() && p.nombre) nomEl.value = p.nombre;
-      setVal('condicion_iva', p.condicion_iva);
-      setVal('direccion', p.direccion);
-      setVal('localidad', p.localidad);
-      if (p.codigo_postal) setVal('codigo_postal', p.codigo_postal);
-      if (p.provincia) {
-        const provSel = form.querySelector('select[name="provincia"]');
-        if (provSel) {
-          const match = Array.from(provSel.options).find(o => o.value.toLowerCase() === p.provincia.toLowerCase());
-          if (match) provSel.value = match.value;
-        }
-      }
-      toast(`Datos obtenidos de Padrón AFIP (${p.condicion_iva})`);
-    } catch (err) {
-      toast(err.message, true);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Padrón AFIP';
-    }
-  });
-
-  const formContacto = root.querySelector('#form-contacto');
-  bindDocumentoInput(formContacto?.querySelector('input[name="cuit"]'), formContacto?.querySelector('select[name="tipo_documento"]'));
-  const getContactoCustomFields = renderCustomFieldsSection(
-    root.querySelector('#contacto-custom-fields-host'),
-    contactoCfDefs,
-    c.custom_fields || {},
-  );
-
-  formContacto.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const tipoDoc = fd.get('tipo_documento') || 'CUIT';
-    const payload = {
-      nombre: fd.get('nombre'),
-      razon_social: fd.get('razon_social'),
-      tipo_documento: tipoDoc,
-      cuit: formatDocumento(fd.get('cuit'), tipoDoc),
-      condicion_iva: fd.get('condicion_iva'),
-      telefono: fd.get('telefono'),
-      email: fd.get('email'),
-      direccion: fd.get('direccion'),
-      direccion_fiscal: fd.get('direccion'),
-      localidad: fd.get('localidad'),
-      provincia: fd.get('provincia'),
-      codigo_postal: fd.get('codigo_postal') || '',
-      banco: fd.get('banco'),
-      cbu_cvu: fd.get('cbu_cvu'),
-      alias: fd.get('alias'),
-      termino_pago_id: fd.get('termino_pago_id') ? Number(fd.get('termino_pago_id')) : null,
-      termino_pago_compra_id: fd.get('termino_pago_compra_id') ? Number(fd.get('termino_pago_compra_id')) : null,
-      metodo_pago_id: fd.get('metodo_pago_id') ? Number(fd.get('metodo_pago_id')) : null,
-      lista_precio_id: fd.get('lista_precio_id') ? Number(fd.get('lista_precio_id')) : null,
-      iibb_numero: fd.get('iibb_numero') || '',
-      regimen_iibb: fd.get('regimen_iibb') || '',
-      limite_credito: Math.max(0, Number(fd.get('limite_credito')) || 0),
-      exento_retenciones: fd.get('exento_retenciones') === 'on',
-      exento_retenciones_vto: fd.get('exento_retenciones_vto') || '',
-      observaciones: fd.get('observaciones'),
-      es_proveedor: fd.get('es_proveedor') === 'on',
-      es_taller: fd.get('es_taller') === 'on',
-      es_cliente: fd.get('es_cliente') === 'on',
-      custom_fields: getContactoCustomFields(),
-    };
-    try {
-      if (isEdit) {
-        await api(`/api/contactos/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
-        toast('Contacto actualizado');
-      } else {
-        const res = await api('/api/contactos', { method: 'POST', body: JSON.stringify(payload) });
-        toast('Contacto creado');
-        navigate(`/contactos/${res.id}`);
-        return;
-      }
-      navigate('/contactos');
-    } catch (err) { toast(err.message, true); }
-  });
 }

@@ -948,5 +948,53 @@ export function listAfipXmlLogs({ entidad_tipo, entidad_id, entorno } = {}) {
 }
 
 export function getAfipXmlLogById(id) {
-  return afipXmlLogRepo.findById(Number(id));
+  return defaultAfipService.getAfipXmlLogById(id);
 }
+
+export class AfipService {
+  constructor(deps = {}) {
+    this.empresaRepo = deps.empresaRepo || empresaRepo;
+    this.ventaRepo = deps.ventaRepo || ventaRepo;
+    this.ventaLineaRepo = deps.ventaLineaRepo || ventaLineaRepo;
+    this.puntoVentaRepo = deps.puntoVentaRepo || puntoVentaRepo;
+    this.contactoRepo = deps.contactoRepo || contactoRepo;
+    this.compraRepo = deps.compraRepo || compraRepo;
+    this.afipXmlLogRepo = deps.afipXmlLogRepo || afipXmlLogRepo;
+  }
+
+  listAfipXmlLogs({ entidad_tipo, entidad_id, entorno } = {}) {
+    const qb = this.afipXmlLogRepo.query()
+      .select(
+        'id', 'entorno', 'servicio', 'operacion', 'entidad_tipo', 'entidad_id', 'referencia',
+        'resultado', 'cae', 'archivo_req', 'archivo_res', 'created_at'
+      )
+      .orderBy('id', 'DESC')
+      .limit(100);
+    if (entidad_tipo) qb.where('entidad_tipo', entidad_tipo);
+    if (entidad_id) qb.where('entidad_id', Number(entidad_id));
+    if (entorno) qb.where('entorno', entorno);
+    return qb.all();
+  }
+
+  getAfipXmlLogById(id) {
+    return this.afipXmlLogRepo.findById(Number(id));
+  }
+
+  getAfipStatus() {
+    return getAfipStatus();
+  }
+
+  setAfipEntorno(entorno) {
+    return setAfipEntorno(entorno);
+  }
+
+  emitirFacturaAfip(ventaId) {
+    return emitirFacturaAfip(ventaId);
+  }
+
+  constatarCompraAfip(compraId) {
+    return constatarCompraAfip(compraId);
+  }
+}
+
+export const defaultAfipService = new AfipService();

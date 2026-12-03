@@ -4,7 +4,7 @@ export function setOnUnauthorized(cb) {
 }
 
 export async function api(url, options = {}) {
-  const opts = { ...options };
+  const { responseType = 'json', ...opts } = options;
   if (
     opts.body &&
     typeof opts.body === 'object' &&
@@ -18,16 +18,22 @@ export async function api(url, options = {}) {
     headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
     ...opts,
   });
-  const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith('/api/auth/') && typeof onUnauthorizedCb === 'function') {
     onUnauthorizedCb();
   }
   if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
     const err = new Error(data.error || `Error ${res.status}`);
     err.status = res.status;
     throw err;
   }
-  return data;
+  if (responseType === 'blob') return res.blob();
+  if (responseType === 'text') return res.text();
+  return res.json().catch(() => ({}));
+}
+
+export function apiBlob(url, options = {}) {
+  return api(url, { ...options, responseType: 'blob' });
 }
 
 export function toast(msg, isError = false) {

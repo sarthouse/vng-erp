@@ -1,6 +1,6 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, fmtDate } from '../../lib/format.js';
-import { mountPageView, renderSpreadsheetTable, showConfirmModal } from '../../lib/engine/index.js';
+import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
+import { mountPageView, renderSpreadsheetTable, renderDataTable, showConfirmModal } from '../../lib/engine/index.js';
 
 function currentMonthRange() {
   const now = new Date();
@@ -109,47 +109,30 @@ export async function renderLibrosFiscalesView() {
         <div class="kpi-card"><span class="kpi-label">Total Período</span><strong class="kpi-value accent">${fmtMoney(t.total || 0)}</strong></div>
       </div>
 
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Fecha</th>
-              <th>Cbte.</th>
-              <th>Número</th>
-              <th>Razón Social</th>
-              <th>CUIT</th>
-              <th>Cond. IVA</th>
-              <th class="num">Neto 21%</th>
-              <th class="num">IVA 21%</th>
-              <th class="num">Otros Netos</th>
-              <th class="num">Otros IVA</th>
-              <th class="num">Exento/NG</th>
-              <th class="num">Percep.</th>
-              <th class="num">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.length ? rows.map(r => `
-              <tr>
-                <td>${fmtDate(r.fecha)}</td>
-                <td><code>${esc(r.tipo_comprobante)} (${esc(r.afip_cod)})</code></td>
-                <td><strong>${esc(r.numero)}</strong></td>
-                <td>${esc(r.razon_social)}</td>
-                <td>${esc(r.cuit || '-')}</td>
-                <td>${esc(r.condicion_iva)}</td>
-                <td class="num">${fmtMoney(r.neto_21)}</td>
-                <td class="num">${fmtMoney(r.iva_21)}</td>
-                <td class="num">${fmtMoney((r.neto_10_5 || 0) + (r.neto_27 || 0) + (r.neto_otros || 0))}</td>
-                <td class="num">${fmtMoney((r.iva_10_5 || 0) + (r.iva_27 || 0) + (r.iva_otros || 0))}</td>
-                <td class="num">${fmtMoney(r.exento_no_gravado)}</td>
-                <td class="num">${fmtMoney((r.percepciones_iva || 0) + (r.percepciones_iibb || 0) + (r.otros_impuestos || 0))}</td>
-                <td class="num"><strong>${fmtMoney(r.total)}</strong></td>
-              </tr>
-            `).join('') : '<tr><td colspan="13" class="muted text-center">Sin comprobantes fiscales en el período.</td></tr>'}
-          </tbody>
-        </table>
-      </div>
+      <div id="libro-iva-table"></div>
     `;
+
+    renderDataTable(body.querySelector('#libro-iva-table'), {
+      rows,
+      selectable: false,
+      emptyText: 'Sin comprobantes fiscales en el período.',
+      exportFilename: `libro_iva_${state.tipoIva}.csv`,
+      columns: [
+        { label: 'Fecha', render: r => fmtDate(r.fecha) },
+        { label: 'Cbte.', render: r => `<code>${esc(r.tipo_comprobante)} (${esc(r.afip_cod)})</code>` },
+        { label: 'Número', render: r => `<strong>${esc(r.numero)}</strong>` },
+        { label: 'Razón Social', render: r => esc(r.razon_social) },
+        { label: 'CUIT', render: r => esc(r.cuit || '-') },
+        { label: 'Cond. IVA', render: r => esc(r.condicion_iva) },
+        { label: 'Neto 21%', align: 'right', render: r => fmtMoney(r.neto_21) },
+        { label: 'IVA 21%', align: 'right', render: r => fmtMoney(r.iva_21) },
+        { label: 'Otros Netos', align: 'right', render: r => fmtMoney((r.neto_10_5 || 0) + (r.neto_27 || 0) + (r.neto_otros || 0)) },
+        { label: 'Otros IVA', align: 'right', render: r => fmtMoney((r.iva_10_5 || 0) + (r.iva_27 || 0) + (r.iva_otros || 0)) },
+        { label: 'Exento/NG', align: 'right', render: r => fmtMoney(r.exento_no_gravado) },
+        { label: 'Percep.', align: 'right', render: r => fmtMoney((r.percepciones_iva || 0) + (r.percepciones_iibb || 0) + (r.otros_impuestos || 0)) },
+        { label: 'Total', align: 'right', render: r => `<strong>${fmtMoney(r.total)}</strong>` },
+      ],
+    });
 
     body.querySelector('#form-iva-filtros')?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -214,47 +197,34 @@ export async function renderLibrosFiscalesView() {
         `).join('')}
       </div>
 
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Fecha</th>
-              <th>Dirección</th>
-              <th>Comprobante / Cert.</th>
-              <th>Contacto</th>
-              <th>CUIT</th>
-              <th>Jur.</th>
-              <th>Rég.</th>
-              <th>Impuesto</th>
-              <th class="num">Base</th>
-              <th class="num">Alíc.</th>
-              <th class="num">Monto</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.length ? rows.map(r => `
-              <tr>
-                <td>${fmtDate(r.fecha)}</td>
-                <td><span class="badge ${r.origen === 'venta' || r.origen === 'pago' ? 'badge-ok' : 'badge-muted'}">${esc(r.direccion)}</span></td>
-                <td><strong>${esc(r.comprobante || '-')}</strong></td>
-                <td>${esc(r.contacto_razon_social || r.contacto_nombre || '-')}</td>
-                <td>${esc(r.cuit || '-')}</td>
-                <td><code>${esc(r.jurisdiccion_codigo || 'NAC')}</code></td>
-                <td><code>${esc(r.codigo_regimen || '-')}</code></td>
-                <td>${esc(r.impuesto_nombre)}</td>
-                <td class="num">${fmtMoney(r.base_imponible)}</td>
-                <td class="num">${Number(r.alicuota || 0)}%</td>
-                <td class="num"><strong>${fmtMoney(r.monto_neto ?? r.monto)}</strong></td>
-                <td>
-                  ${r.origen === 'pago' ? `<a class="btn btn-sm" href="/api/tesoreria/pagos/${r.documento_id}/retencion/${r.id}/pdf" target="_blank" rel="noopener">Cert. PDF</a>` : '-'}
-                </td>
-              </tr>
-            `).join('') : '<tr><td colspan="12" class="muted text-center">Sin percepciones ni retenciones en el período.</td></tr>'}
-          </tbody>
-        </table>
-      </div>
+      <div id="aux-table-wrap"></div>
     `;
+
+    renderDataTable(body.querySelector('#aux-table-wrap'), {
+      rows,
+      selectable: false,
+      emptyText: 'Sin percepciones ni retenciones en el período.',
+      exportFilename: `auxiliar_${state.categoriaAux}.csv`,
+      columns: [
+        { label: 'Fecha', render: r => fmtDate(r.fecha) },
+        { label: 'Dirección', render: r => `<span class="badge ${r.origen === 'venta' || r.origen === 'pago' ? 'badge-ok' : 'badge-muted'}">${esc(r.direccion)}</span>` },
+        { label: 'Comprobante / Cert.', render: r => `<strong>${esc(r.comprobante || '-')}</strong>` },
+        { label: 'Contacto', render: r => esc(r.contacto_razon_social || r.contacto_nombre || '-') },
+        { label: 'CUIT', render: r => esc(r.cuit || '-') },
+        { label: 'Jur.', render: r => `<code>${esc(r.jurisdiccion_codigo || 'NAC')}</code>` },
+        { label: 'Rég.', render: r => `<code>${esc(r.codigo_regimen || '-')}</code>` },
+        { label: 'Impuesto', render: r => esc(r.impuesto_nombre) },
+        { label: 'Base', align: 'right', render: r => fmtMoney(r.base_imponible) },
+        { label: 'Alíc.', align: 'right', render: r => `${Number(r.alicuota || 0)}%` },
+        { label: 'Monto', align: 'right', render: r => `<strong>${fmtMoney(r.monto_neto ?? r.monto)}</strong>` },
+        {
+          label: 'Acciones',
+          render: r => r.origen === 'pago'
+            ? renderActionBtn({ icon: 'pdf', title: 'Descargar Certificado de Retención PDF', href: `/api/tesoreria/pagos/${r.documento_id}/retencion/${r.id}/pdf`, dataLink: false, attrs: { target: '_blank', rel: 'noopener' } })
+            : '-',
+        },
+      ],
+    });
 
     body.querySelector('#form-aux-filtros')?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -297,37 +267,25 @@ export async function renderLibrosFiscalesView() {
         <div class="kpi-card"><span class="kpi-label">Total Período</span><strong class="kpi-value accent">${fmtMoney(data.total || 0)}</strong></div>
       </div>
 
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Cód. SIFERE</th>
-              <th>Jurisdicción</th>
-              <th class="num">Comprobantes</th>
-              <th class="num">Neto Gravado / Base</th>
-              <th class="num">IVA</th>
-              <th class="num">Percepciones / Otros</th>
-              <th class="num">Total</th>
-              <th class="num">% Part.</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.length ? rows.map(r => `
-              <tr>
-                <td><code>${esc(r.codigo)}</code></td>
-                <td><strong>${esc(r.nombre)}</strong></td>
-                <td class="num">${r.cantidad}</td>
-                <td class="num">${fmtMoney(r.neto)}</td>
-                <td class="num">${fmtMoney(r.iva)}</td>
-                <td class="num">${fmtMoney(r.otros_impuestos)}</td>
-                <td class="num"><strong>${fmtMoney(r.total)}</strong></td>
-                <td class="num">${Number(r.porcentaje || 0).toFixed(2)}%</td>
-              </tr>
-            `).join('') : '<tr><td colspan="8" class="muted text-center">Sin operaciones en el período.</td></tr>'}
-          </tbody>
-        </table>
-      </div>
+      <div id="jur-table-wrap"></div>
     `;
+
+    renderDataTable(body.querySelector('#jur-table-wrap'), {
+      rows,
+      selectable: false,
+      emptyText: 'Sin operaciones en el período.',
+      exportFilename: `jurisdicciones_${state.tipoJur}.csv`,
+      columns: [
+        { label: 'Cód. SIFERE', render: r => `<code>${esc(r.codigo)}</code>` },
+        { label: 'Jurisdicción', render: r => `<strong>${esc(r.nombre)}</strong>` },
+        { label: 'Comprobantes', align: 'right', render: r => String(r.cantidad) },
+        { label: 'Neto Gravado / Base', align: 'right', render: r => fmtMoney(r.neto) },
+        { label: 'IVA', align: 'right', render: r => fmtMoney(r.iva) },
+        { label: 'Percepciones / Otros', align: 'right', render: r => fmtMoney(r.otros_impuestos) },
+        { label: 'Total', align: 'right', render: r => `<strong>${fmtMoney(r.total)}</strong>` },
+        { label: '% Part.', align: 'right', render: r => `${Number(r.porcentaje || 0).toFixed(2)}%` },
+      ],
+    });
 
     body.querySelector('#form-jur-filtros')?.addEventListener('submit', (e) => {
       e.preventDefault();

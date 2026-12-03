@@ -2,6 +2,7 @@ import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
 import { sanitizeRichHtml } from '../../core/sanitize.js';
 import { createPlantilla } from '../inventario/productoService.js';
+import { getPlantillasConMovimientos } from '../inventario/inventarioService.js';
 import { createReceta, addRecetaEtapa, addRecetaLinea } from '../produccion/recetaService.js';
 
 const categoriaRepo = new BaseRepository({ model: MODELS.categorias });
@@ -14,30 +15,143 @@ const productoRepo = new BaseRepository({ model: MODELS.productos });
 const recetaRepo = new BaseRepository({ model: MODELS.recetas });
 const recetaEtapaRepo = new BaseRepository({ model: MODELS.receta_etapas });
 const recetaLineaRepo = new BaseRepository({ model: MODELS.receta_lineas });
+const asientoLineaRepo = new BaseRepository({ model: MODELS.asiento_lineas });
+
+const MAX_EXCHANGE_ITEMS = 5000;
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+class DryRunRollback extends Error {
+  constructor(result) {
+    super('DRY_RUN_ROLLBACK');
+    this.result = result;
+  }
+}
+
+function stripDangerousKeys(val) {
+  if (Array.isArray(val)) return val.map(stripDangerousKeys);
+  if (val && typeof val === 'object') {
+    const clean = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      clean[k] = stripDangerousKeys(v);
+    }
+    return clean;
+  }
+  return val;
+}
 
 function parseJsonSafe(raw, fallback) {
-  try { return JSON.parse(raw); } catch { return fallback; }
+  try {
+    return stripDangerousKeys(JSON.parse(raw));
+  } catch {
+    return fallback;
+  }
 }
 
 function normStr(v) {
   return String(v ?? '').trim();
 }
 
-function findOrCreateCategoria(nombre) {
-  const n = normStr(nombre);
-  if (!n) return null;
-  const all = categoriaRepo.findAll();
-  const found = all.find(c => normStr(c.nombre).toLowerCase() === n.toLowerCase());
-  if (found) return found.id;
-  return categoriaRepo.create({ nombre: n });
+function buildExchangeContext() {
+  const categorias = categoriaRepo.findAll();
+  const categoriasByNombre = new Map(categorias.map(c => [normStr(c.nombre).toLowerCase(), c]));
+
+  const unidades = unidadRepo.findAll();
+  const unidadesByNombre = new Map(unidades.map(u => [normStr(u.nombre).toLowerCase(), u]));
+
+  const variantes = varianteRepo.findAll();
+  const variantesByKey = new Map(
+    variantes.map(v => [`${normStr(v.atributo).toLowerCase()}::${normStr(v.valor).toLowerCase()}`, v]),
+  );
+
+  const cuentas = planCuentaRepo.findAll();
+  const cuentasByCodigo = new Map(cuentas.map(c => [normStr(c.codigo), c]));
+  const cuentasConAsientos = new Set(
+    asientoLineaRepo.query().select('DISTINCT plan_cuenta_id as plan_cuenta_id').all()
+      .map(r => Number(r.plan_cuenta_id))
+      .filter(Boolean),
+  );
+
+  const contactos = contactoRepo.findAll();
+  const contactosByCuit = new Map();
+  const contactosByEmail = new Map();
+  const contactosByNombre = new Map();
+  for (const c of contactos) {
+    const cd = String(c.cuit || '').replace(/\D+/g, '');
+    if (cd) contactosByCuit.set(cd, c);
+    const em = normStr(c.email).toLowerCase();
+    if (em) contactosByEmail.set(em, c);
+    const nm = normStr(c.nombre).toLowerCase();
+    if (nm) contactosByNombre.set(nm, c);
+  }
+
+  const plantillas = plantillaRepo.findAll();
+  const plantillasByCodigo = new Map();
+  const plantillasByNombre = new Map();
+  for (const pt of plantillas) {
+    const cod = normStr(pt.codigo).toLowerCase();
+    if (cod) plantillasByCodigo.set(cod, pt);
+    const nm = normStr(pt.nombre).toLowerCase();
+    if (nm) plantillasByNombre.set(nm, pt);
+  }
+  const plantillasConMov = getPlantillasConMovimientos();
+
+  const productos = productoRepo.findAll();
+  const productosByPlantilla = new Map();
+  const productosBySku = new Map();
+  const productosByNombre = new Map();
+  for (const p of productos) {
+    if (!productosByPlantilla.has(p.plantilla_id)) productosByPlantilla.set(p.plantilla_id, []);
+    productosByPlantilla.get(p.plantilla_id).push(p);
+    const sku = normStr(p.sku || p.codigo).toLowerCase();
+    if (sku) productosBySku.set(sku, p);
+    const nm = normStr(p.nombre).toLowerCase();
+    if (nm) productosByNombre.set(nm, p);
+  }
+
+  const recetas = recetaRepo.findAll();
+  const recetasByKey = new Map(
+    recetas.map(r => [`${r.plantilla_id}::${normStr(r.nombre).toLowerCase()}`, r]),
+  );
+
+  return {
+    categoriasByNombre,
+    unidadesByNombre,
+    variantesByKey,
+    cuentasByCodigo,
+    cuentasConAsientos,
+    contactosByCuit,
+    contactosByEmail,
+    contactosByNombre,
+    plantillasByCodigo,
+    plantillasByNombre,
+    plantillasConMov,
+    productosByPlantilla,
+    productosBySku,
+    productosByNombre,
+    recetasByKey,
+  };
 }
 
-function findOrCreateUnidad(nombre) {
-  const n = normStr(nombre) || 'unidades';
-  const all = unidadRepo.findAll();
-  const found = all.find(u => normStr(u.nombre).toLowerCase() === n.toLowerCase());
+function findOrCreateCategoria(nombre, ctx) {
+  const n = normStr(nombre);
+  if (!n) return null;
+  const key = n.toLowerCase();
+  const found = ctx.categoriasByNombre.get(key);
   if (found) return found.id;
-  return unidadRepo.create({ nombre: n, tipo: 'unidad', factor: 1 });
+  const id = categoriaRepo.create({ nombre: n });
+  ctx.categoriasByNombre.set(key, { id, nombre: n });
+  return id;
+}
+
+function findOrCreateUnidad(nombre, ctx) {
+  const n = normStr(nombre) || 'unidades';
+  const key = n.toLowerCase();
+  const found = ctx.unidadesByNombre.get(key);
+  if (found) return found.id;
+  const id = unidadRepo.create({ nombre: n, tipo: 'unidad', factor: 1 });
+  ctx.unidadesByNombre.set(key, { id, nombre: n });
+  return id;
 }
 
 const REGISTRY = {
@@ -55,10 +169,11 @@ const REGISTRY = {
       se_compra: Number(c.se_compra || 0),
       se_vende: Number(c.se_vende || 0),
     })),
-    importItem: (item, { mode }) => {
+    importItem: (item, { mode, ctx }) => {
       const nombre = normStr(item.nombre);
       if (!nombre) throw new Error('Falta nombre de categoría');
-      const existing = categoriaRepo.findAll().find(c => normStr(c.nombre).toLowerCase() === nombre.toLowerCase());
+      const key = nombre.toLowerCase();
+      const existing = ctx.categoriasByNombre.get(key);
       const data = {
         nombre,
         descripcion: normStr(item.descripcion),
@@ -70,10 +185,12 @@ const REGISTRY = {
         if (mode === 'skip_existing') return 'skipped';
         categoriaRepo.validate(data, { partial: true });
         categoriaRepo.update(existing.id, data);
+        Object.assign(existing, data);
         return 'updated';
       }
       categoriaRepo.validate(data);
-      categoriaRepo.create(data);
+      const id = categoriaRepo.create(data);
+      ctx.categoriasByNombre.set(key, { id, ...data });
       return 'created';
     },
   },
@@ -90,22 +207,23 @@ const REGISTRY = {
       valor: v.valor,
       abreviatura: v.abreviatura || '',
     })),
-    importItem: (item, { mode }) => {
+    importItem: (item, { mode, ctx }) => {
       const atributo = normStr(item.atributo);
       const valor = normStr(item.valor);
       if (!atributo || !valor) throw new Error('Falta atributo o valor');
-      const existing = varianteRepo.findAll().find(
-        v => normStr(v.atributo).toLowerCase() === atributo.toLowerCase() && normStr(v.valor).toLowerCase() === valor.toLowerCase()
-      );
+      const key = `${atributo.toLowerCase()}::${valor.toLowerCase()}`;
+      const existing = ctx.variantesByKey.get(key);
       const data = { atributo, valor, abreviatura: normStr(item.abreviatura) };
       if (existing) {
         if (mode === 'skip_existing') return 'skipped';
         varianteRepo.validate(data, { partial: true });
         varianteRepo.update(existing.id, data);
+        Object.assign(existing, data);
         return 'updated';
       }
       varianteRepo.validate(data);
-      varianteRepo.create(data);
+      const id = varianteRepo.create(data);
+      ctx.variantesByKey.set(key, { id, ...data });
       return 'created';
     },
   },
@@ -129,14 +247,14 @@ const REGISTRY = {
         activa: Number(c.activa ?? 1),
       }));
     },
-    importItem: (item, { mode }) => {
+    importItem: (item, { mode, ctx }) => {
       const codigo = normStr(item.codigo);
       const nombre = normStr(item.nombre);
       if (!codigo || !nombre) throw new Error('Falta código o nombre de cuenta');
       const tipo = normStr(item.tipo) || 'egreso';
       const defaultNat = (tipo === 'ingreso' || tipo === 'pasivo' || tipo === 'patrimonio') ? 'acreedora' : 'deudora';
-      const padre = item.padre_codigo ? planCuentaRepo.query().where('codigo', normStr(item.padre_codigo)).get() : null;
-      const existing = planCuentaRepo.query().where('codigo', codigo).get();
+      const padre = item.padre_codigo ? ctx.cuentasByCodigo.get(normStr(item.padre_codigo)) : null;
+      const existing = ctx.cuentasByCodigo.get(codigo);
       const data = {
         codigo,
         nombre,
@@ -148,24 +266,28 @@ const REGISTRY = {
       };
       if (existing) {
         if (mode === 'skip_existing') return 'skipped';
+        if (ctx.cuentasConAsientos.has(Number(existing.id)) && existing.naturaleza && data.naturaleza !== existing.naturaleza) {
+          throw new Error(`No se puede cambiar la naturaleza de la cuenta "${codigo}" porque tiene asientos registrados`);
+        }
         planCuentaRepo.validate(data, { partial: true });
         planCuentaRepo.update(existing.id, data);
+        Object.assign(existing, data);
         return 'updated';
       }
       planCuentaRepo.validate(data);
-      planCuentaRepo.create(data);
+      const id = planCuentaRepo.create(data);
+      ctx.cuentasByCodigo.set(codigo, { id, ...data });
       return 'created';
     },
-    afterImport: (items) => {
-      const all = planCuentaRepo.findAll();
-      const byCod = new Map(all.map(c => [normStr(c.codigo), c]));
+    afterImport: (items, ctx) => {
       for (const item of items) {
-        const pc = byCod.get(normStr(item.codigo));
+        const pc = ctx.cuentasByCodigo.get(normStr(item.codigo));
         const padreCod = normStr(item.padre_codigo);
         if (pc && padreCod && !pc.padre_id) {
-          const padre = byCod.get(padreCod);
+          const padre = ctx.cuentasByCodigo.get(padreCod);
           if (padre && padre.id !== pc.id) {
             planCuentaRepo.update(pc.id, { padre_id: padre.id });
+            pc.padre_id = padre.id;
           }
         }
       }
@@ -207,16 +329,15 @@ const REGISTRY = {
       notas: c.notas || '',
       custom_fields: parseJsonSafe(c.custom_fields_json, {}),
     })),
-    importItem: (item, { mode }) => {
+    importItem: (item, { mode, ctx }) => {
       const nombre = normStr(item.nombre);
       if (!nombre) throw new Error('Falta nombre de contacto');
       const cuit = normStr(item.cuit);
       const cuitDigits = cuit.replace(/\D+/g, '');
       const emailNorm = normStr(item.email).toLowerCase();
-      const all = contactoRepo.findAll();
-      const existing = (cuitDigits && all.find(c => String(c.cuit || '').replace(/\D+/g, '') === cuitDigits))
-        || (emailNorm && all.find(c => normStr(c.email).toLowerCase() === emailNorm))
-        || all.find(c => normStr(c.nombre).toLowerCase() === nombre.toLowerCase());
+      const existing = (cuitDigits && ctx.contactosByCuit.get(cuitDigits))
+        || (emailNorm && ctx.contactosByEmail.get(emailNorm))
+        || ctx.contactosByNombre.get(nombre.toLowerCase());
       const data = {
         nombre,
         cuit,
@@ -238,10 +359,18 @@ const REGISTRY = {
         if (mode === 'skip_existing') return 'skipped';
         contactoRepo.validate(data, { partial: true });
         contactoRepo.update(existing.id, data);
+        Object.assign(existing, data);
+        if (cuitDigits) ctx.contactosByCuit.set(cuitDigits, existing);
+        if (emailNorm) ctx.contactosByEmail.set(emailNorm, existing);
+        ctx.contactosByNombre.set(nombre.toLowerCase(), existing);
         return 'updated';
       }
       contactoRepo.validate(data);
-      contactoRepo.create(data);
+      const id = contactoRepo.create(data);
+      const rec = { id, ...data };
+      if (cuitDigits) ctx.contactosByCuit.set(cuitDigits, rec);
+      if (emailNorm) ctx.contactosByEmail.set(emailNorm, rec);
+      ctx.contactosByNombre.set(nombre.toLowerCase(), rec);
       return 'created';
     },
   },
@@ -300,20 +429,23 @@ const REGISTRY = {
           })),
       }));
     },
-    importItem: (item, { mode }) => {
+    importItem: (item, { mode, ctx }) => {
       const nombre = normStr(item.nombre);
       if (!nombre) throw new Error('Falta nombre de plantilla');
-      const catId = findOrCreateCategoria(item.categoria || 'General');
-      const uomId = findOrCreateUnidad(item.unidad || 'unidades');
-      const existing = plantillaRepo.findAll().find(
-        pt => (item.codigo && normStr(pt.codigo) === normStr(item.codigo)) || normStr(pt.nombre).toLowerCase() === nombre.toLowerCase()
-      );
+      const catId = findOrCreateCategoria(item.categoria || 'General', ctx);
+      const uomId = findOrCreateUnidad(item.unidad || 'unidades', ctx);
+      const codigoNorm = normStr(item.codigo).toLowerCase();
+      const existing = (codigoNorm && ctx.plantillasByCodigo.get(codigoNorm))
+        || ctx.plantillasByNombre.get(nombre.toLowerCase());
       if (existing && mode === 'skip_existing') return 'skipped';
 
-      const ctaV = item.cuenta_venta_codigo ? planCuentaRepo.query().where('codigo', normStr(item.cuenta_venta_codigo)).get()?.id : null;
-      const ctaC = item.cuenta_compra_codigo ? planCuentaRepo.query().where('codigo', normStr(item.cuenta_compra_codigo)).get()?.id : null;
+      const ctaV = item.cuenta_venta_codigo ? (ctx.cuentasByCodigo.get(normStr(item.cuenta_venta_codigo))?.id || null) : null;
+      const ctaC = item.cuenta_compra_codigo ? (ctx.cuentasByCodigo.get(normStr(item.cuenta_compra_codigo))?.id || null) : null;
 
       if (existing) {
+        if (item.tipo && ctx.plantillasConMov.has(Number(existing.id)) && existing.tipo && item.tipo !== existing.tipo) {
+          throw new Error(`No se puede cambiar el tipo estructural ("${existing.tipo}" -> "${item.tipo}") de una plantilla con movimientos`);
+        }
         const updData = {
           nombre,
           codigo: normStr(item.codigo),
@@ -332,21 +464,25 @@ const REGISTRY = {
         };
         plantillaRepo.validate(updData, { partial: true });
         plantillaRepo.update(existing.id, updData);
+        Object.assign(existing, updData);
+        const existingVars = ctx.productosByPlantilla.get(existing.id) || [];
         for (const v of (Array.isArray(item.variantes) ? item.variantes : [])) {
           const comboKey = JSON.stringify(v.combinacion || {});
-          const varRow = productoRepo.findWhere({ plantilla_id: existing.id }).find(
-            p => (v.sku && normStr(p.sku) === normStr(v.sku)) || p.combinacion_json === comboKey
+          const varRow = existingVars.find(
+            p => (v.sku && normStr(p.sku) === normStr(v.sku)) || p.combinacion_json === comboKey,
           );
           if (varRow) {
-            productoRepo.update(varRow.id, {
+            const patch = {
               costo: Number(v.costo ?? item.costo_base ?? varRow.costo),
               precio: Number(v.precio ?? item.precio_base ?? varRow.precio),
               sku: normStr(v.sku) || varRow.sku,
               codigo_barras: normStr(v.codigo_barras) || varRow.codigo_barras,
               stock_minimo: Number(v.stock_minimo ?? varRow.stock_minimo ?? 0),
-            });
+            };
+            productoRepo.update(varRow.id, patch);
+            Object.assign(varRow, patch);
           } else {
-            productoRepo.create({
+            const newVarData = {
               plantilla_id: existing.id,
               nombre: normStr(v.nombre) || `${nombre}${Object.values(v.combinacion || {}).length ? ` (${Object.values(v.combinacion).join(' · ')})` : ''}`,
               sku: normStr(v.sku),
@@ -356,7 +492,12 @@ const REGISTRY = {
               precio: Number(v.precio ?? item.precio_base ?? 0),
               stock_minimo: Number(v.stock_minimo || 0),
               combinacion_json: comboKey,
-            });
+            };
+            const vid = productoRepo.create(newVarData);
+            const vRec = { id: vid, ...newVarData };
+            existingVars.push(vRec);
+            ctx.productosByPlantilla.set(existing.id, existingVars);
+            if (newVarData.sku) ctx.productosBySku.set(newVarData.sku.toLowerCase(), vRec);
           }
         }
         return 'updated';
@@ -391,22 +532,38 @@ const REGISTRY = {
         atributos,
       });
 
-      if (res?.plantilla_id && Array.isArray(item.variantes)) {
-        const createdVars = productoRepo.findWhere({ plantilla_id: res.plantilla_id });
-        for (const v of item.variantes) {
-          const combo = v.combinacion || {};
-          const match = createdVars.find(p => {
-            const pc = parseJsonSafe(p.combinacion_json, {});
-            return Object.entries(combo).every(([k, val]) => String(pc[k] || '') === String(val));
-          });
-          if (match) {
-            productoRepo.update(match.id, {
-              costo: Number(v.costo ?? item.costo_base ?? 0),
-              precio: Number(v.precio ?? item.precio_base ?? 0),
-              sku: normStr(v.sku) || match.sku,
-              codigo_barras: normStr(v.codigo_barras) || '',
-              stock_minimo: Number(v.stock_minimo || 0),
+      if (res?.plantilla_id) {
+        const ptRec = { id: res.plantilla_id, nombre, codigo: normStr(item.codigo), tipo: 'almacenable' };
+        if (codigoNorm) ctx.plantillasByCodigo.set(codigoNorm, ptRec);
+        ctx.plantillasByNombre.set(nombre.toLowerCase(), ptRec);
+
+        const createdVars = productoRepo.where('plantilla_id', res.plantilla_id).all();
+        ctx.productosByPlantilla.set(res.plantilla_id, createdVars);
+        for (const v of createdVars) {
+          const sku = normStr(v.sku || v.codigo).toLowerCase();
+          if (sku) ctx.productosBySku.set(sku, v);
+          ctx.productosByNombre.set(normStr(v.nombre).toLowerCase(), v);
+        }
+
+        if (Array.isArray(item.variantes)) {
+          for (const v of item.variantes) {
+            const combo = v.combinacion || {};
+            const match = createdVars.find(p => {
+              const pc = parseJsonSafe(p.combinacion_json, {});
+              return Object.entries(combo).every(([k, val]) => String(pc[k] || '') === String(val));
             });
+            if (match) {
+              const patch = {
+                costo: Number(v.costo ?? item.costo_base ?? 0),
+                precio: Number(v.precio ?? item.precio_base ?? 0),
+                sku: normStr(v.sku) || match.sku,
+                codigo_barras: normStr(v.codigo_barras) || '',
+                stock_minimo: Number(v.stock_minimo || 0),
+              };
+              productoRepo.update(match.id, patch);
+              Object.assign(match, patch);
+              if (patch.sku) ctx.productosBySku.set(patch.sku.toLowerCase(), match);
+            }
           }
         }
       }
@@ -440,12 +597,14 @@ const REGISTRY = {
       const ctas = new Map(planCuentaRepo.findAll().map(c => [c.id, c.codigo]));
 
       const etapasByReceta = new Map();
-      for (const e of recetaEtapaRepo.query().orderBy('orden', 'ASC').all()) {
+      const allEtapas = recetaEtapaRepo.query().orderBy('orden', 'ASC').all();
+      for (const e of allEtapas) {
         if (!etapasByReceta.has(e.receta_id)) etapasByReceta.set(e.receta_id, []);
         etapasByReceta.get(e.receta_id).push(e);
       }
       const lineasByReceta = new Map();
-      for (const l of recetaLineaRepo.query().orderBy('id', 'ASC').all()) {
+      const allLineas = recetaLineaRepo.query().orderBy('id', 'ASC').all();
+      for (const l of allLineas) {
         if (!lineasByReceta.has(l.receta_id)) lineasByReceta.set(l.receta_id, []);
         lineasByReceta.get(l.receta_id).push(l);
       }
@@ -487,21 +646,19 @@ const REGISTRY = {
         };
       });
     },
-    importItem: (item, { mode }) => {
+    importItem: (item, { mode, ctx }) => {
       const nombre = normStr(item.nombre);
       const ptNombre = normStr(item.plantilla_nombre);
       if (!nombre || !ptNombre) throw new Error('Falta nombre o plantilla_nombre');
-      const pt = plantillaRepo.findAll().find(p => normStr(p.nombre).toLowerCase() === ptNombre.toLowerCase());
+      const pt = ctx.plantillasByNombre.get(ptNombre.toLowerCase());
       if (!pt) throw new Error(`Plantilla de producto no encontrada: "${ptNombre}"`);
 
-      const existing = recetaRepo.findWhere({ plantilla_id: pt.id }).find(r => normStr(r.nombre).toLowerCase() === nombre.toLowerCase());
+      const recKey = `${pt.id}::${nombre.toLowerCase()}`;
+      const existing = ctx.recetasByKey.get(recKey);
       if (existing && mode === 'skip_existing') return 'skipped';
 
-      const allProds = productoRepo.findAll();
-      const allContactos = contactoRepo.findAll();
-      const allCtas = planCuentaRepo.findAll();
       const prodCab = item.producto_sku
-        ? allProds.find(p => normStr(p.sku) === normStr(item.producto_sku) || normStr(p.codigo) === normStr(item.producto_sku))
+        ? ctx.productosBySku.get(normStr(item.producto_sku).toLowerCase()) || null
         : null;
 
       let recetaId;
@@ -527,12 +684,13 @@ const REGISTRY = {
           notas: normStr(item.notas),
           ficha_tecnica_html: safeFichaHtml,
         });
+        ctx.recetasByKey.set(recKey, { id: recetaId, plantilla_id: pt.id, nombre });
       }
 
       const etapaIdByNombre = new Map();
       for (const et of (Array.isArray(item.etapas) ? item.etapas : [])) {
-        const taller = et.taller_nombre ? allContactos.find(c => normStr(c.nombre).toLowerCase() === normStr(et.taller_nombre).toLowerCase()) : null;
-        const cta = et.cuenta_codigo ? allCtas.find(c => normStr(c.codigo) === normStr(et.cuenta_codigo)) : null;
+        const taller = et.taller_nombre ? ctx.contactosByNombre.get(normStr(et.taller_nombre).toLowerCase()) : null;
+        const cta = et.cuenta_codigo ? ctx.cuentasByCodigo.get(normStr(et.cuenta_codigo)) : null;
         const etId = addRecetaEtapa(recetaId, {
           nombre: et.nombre,
           descripcion: et.descripcion || '',
@@ -546,8 +704,8 @@ const REGISTRY = {
       }
 
       for (const l of (Array.isArray(item.lineas) ? item.lineas : [])) {
-        const ins = (l.producto_sku && allProds.find(p => normStr(p.sku) === normStr(l.producto_sku) || normStr(p.codigo) === normStr(l.producto_sku)))
-          || (l.producto_nombre && allProds.find(p => normStr(p.nombre).toLowerCase() === normStr(l.producto_nombre).toLowerCase()));
+        const ins = (l.producto_sku && ctx.productosBySku.get(normStr(l.producto_sku).toLowerCase()))
+          || (l.producto_nombre && ctx.productosByNombre.get(normStr(l.producto_nombre).toLowerCase()));
         if (!ins) throw new Error(`Insumo no encontrado: "${l.producto_nombre || l.producto_sku}"`);
         const etapaId = l.etapa_nombre ? (etapaIdByNombre.get(normStr(l.etapa_nombre).toLowerCase()) || null) : null;
         addRecetaLinea(recetaId, {
@@ -597,29 +755,63 @@ export function exportEntityJson(entidad) {
   };
 }
 
-export function importEntityJson(entidad, payload, { mode = 'upsert' } = {}) {
+export function importEntityJson(entidad, payload, { mode = 'upsert', dryRun = false } = {}) {
   const def = REGISTRY[entidad];
   if (!def) throw new Error(`Entidad no soportada: ${entidad}`);
-  const items = Array.isArray(payload) ? payload : (Array.isArray(payload?.items) ? payload.items : null);
+  const safePayload = stripDangerousKeys(payload);
+  const items = Array.isArray(safePayload) ? safePayload : (Array.isArray(safePayload?.items) ? safePayload.items : null);
   if (!items) throw new Error('El JSON debe contener un array "items" o ser un array de registros.');
+  if (items.length > MAX_EXCHANGE_ITEMS) {
+    throw new Error(`Límite máximo de ${MAX_EXCHANGE_ITEMS} registros por lote excedido.`);
+  }
 
   const result = { entidad, mode, total: items.length, created: 0, updated: 0, skipped: 0, errors: [] };
-  return categoriaRepo.transaction(() => {
-    items.forEach((item, idx) => {
-      try {
-        const status = def.importItem(item, { mode });
-        if (status === 'created') result.created++;
-        else if (status === 'updated') result.updated++;
-        else result.skipped++;
-      } catch (err) {
-        const abortErr = new Error(`Importación JSON abortada (rollback completo) — Registro #${idx + 1}: ${err.message}`);
-        abortErr.statusCode = 400;
-        throw abortErr;
+  try {
+    return categoriaRepo.transaction(() => {
+      const ctx = buildExchangeContext();
+      items.forEach((item, idx) => {
+        try {
+          const status = def.importItem(item, { mode, ctx });
+          if (status === 'created') result.created++;
+          else if (status === 'updated') result.updated++;
+          else result.skipped++;
+        } catch (err) {
+          if (dryRun) {
+            result.errors.push({ fila: idx + 1, campo: 'registro', motivo: err.message });
+          } else {
+            const abortErr = new Error(`Importación JSON abortada (rollback completo) — Registro #${idx + 1}: ${err.message}`);
+            abortErr.statusCode = 400;
+            throw abortErr;
+          }
+        }
+      });
+      if (typeof def.afterImport === 'function') {
+        def.afterImport(items, ctx);
       }
+      if (dryRun) {
+        throw new DryRunRollback({ ok: result.errors.length === 0, dryRun: true, ...result });
+      }
+      return result;
     });
-    if (typeof def.afterImport === 'function') {
-      def.afterImport(items);
-    }
-    return result;
-  });
+  } catch (err) {
+    if (err instanceof DryRunRollback) return err.result;
+    throw err;
+  }
 }
+
+export class JsonExchangeService {
+  constructor(deps = {}) {
+    this.exportEntityJsonFn = deps.exportEntityJson || exportEntityJson;
+    this.importEntityJsonFn = deps.importEntityJson || importEntityJson;
+  }
+
+  exportEntityJson(entidad) {
+    return this.exportEntityJsonFn(entidad);
+  }
+
+  importEntityJson(entidad, payload, opts = {}) {
+    return this.importEntityJsonFn(entidad, payload, opts);
+  }
+}
+
+export const defaultJsonExchangeService = new JsonExchangeService();

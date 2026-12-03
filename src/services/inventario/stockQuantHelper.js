@@ -17,16 +17,17 @@ export class LoteRepository extends BaseRepository {
     super({
       table: 'lotes',
       defaultOrder: 'created_at DESC, codigo ASC',
-      columns: ['codigo', 'producto_id', 'fecha_alta', 'notas'],
+      columns: ['codigo', 'producto_id', 'fecha_alta', 'fecha_vencimiento', 'notas'],
     });
   }
 }
 
 export class StockQuantRepository extends BaseRepository {
-  constructor() {
+  constructor(customDb = null) {
     super({
       table: 'stock_quants',
-      columns: ['ubicacion_id', 'producto_id', 'lote_id', 'lote', 'cantidad'],
+      ...(customDb ? { db: customDb } : {}),
+      columns: ['ubicacion_id', 'producto_id', 'lote_id', 'lote', 'cantidad', 'cantidad_reservada'],
     });
   }
 }
@@ -51,6 +52,9 @@ const ordenRepo = new BaseRepository({ table: 'ordenes_produccion' });
 const ordenEtapaRepo = new BaseRepository({ table: 'orden_etapas' });
 const ordenLineaRepo = new BaseRepository({ table: 'orden_lineas' });
 const recetaLineaRepo = new BaseRepository({ table: 'receta_lineas' });
+const opStockRepo = new BaseRepository({ table: 'operaciones_stock' });
+const opStockLineaRepo = new BaseRepository({ table: 'operacion_stock_lineas' });
+const compraRepo = new BaseRepository({ table: 'compras' });
 
 export function getUbicacionByCodigo(codigo) {
   return ubicacionRepo.query().where('codigo', codigo).get();
@@ -60,10 +64,17 @@ export function isInternalTipo(tipo) {
   return tipo === 'interna' || tipo === 'dedicada';
 }
 
-export function resolveLoteEnRepo(repoLote, { producto_id, lote = '', lote_id = null }) {
+export function resolveLoteEnRepo(repoLote, { producto_id, lote = '', lote_id = null, fecha_vencimiento = '' }) {
+  const vto = String(fecha_vencimiento || '').trim();
   if (lote_id) {
     const found = repoLote.findById(Number(lote_id));
-    if (found) return found;
+    if (found) {
+      if (vto && !found.fecha_vencimiento) {
+        repoLote.update(found.id, { fecha_vencimiento: vto });
+        found.fecha_vencimiento = vto;
+      }
+      return found;
+    }
   }
   const clean = String(lote || '').trim();
   const prodId = producto_id ? Number(producto_id) : null;
@@ -71,8 +82,15 @@ export function resolveLoteEnRepo(repoLote, { producto_id, lote = '', lote_id = 
   const matches = repoLote.findWhere({ producto_id: prodId, codigo: clean }, { limit: 1 });
   let existing = matches[0] || null;
   if (!existing) {
-    const newId = repoLote.create({ codigo: clean, producto_id: prodId });
+    const newId = repoLote.create({
+      codigo: clean,
+      producto_id: prodId,
+      ...(vto ? { fecha_vencimiento: vto } : {}),
+    });
     existing = repoLote.findById(newId);
+  } else if (vto && !existing.fecha_vencimiento) {
+    repoLote.update(existing.id, { fecha_vencimiento: vto });
+    existing.fecha_vencimiento = vto;
   }
   return existing;
 }
@@ -82,12 +100,14 @@ export function upsertQuant({ producto_id, ubicacion_id, lote = '', lote_id = nu
   const loteRow = resolveLoteEnRepo(loteRepo, { producto_id, lote, lote_id });
   const cleanLote = loteRow ? loteRow.codigo : String(lote || '').trim();
   const resolvedLoteId = loteRow ? loteRow.id : null;
-  const existing = stockQuantRepo.query()
+  const qbExisting = stockQuantRepo.query()
     .select('id, cantidad, lote_id')
     .where('producto_id', producto_id)
     .where('ubicacion_id', ubicacion_id)
-    .where('lote', cleanLote)
-    .get();
+    .where('lote', cleanLote);
+  if (resolvedLoteId) qbExisting.where('lote_id', resolvedLoteId);
+  else qbExisting.whereNull('lote_id');
+  const existing = qbExisting.get();
   if (existing) {
     const nextQty = Number(((Number(existing.cantidad) || 0) + delta).toFixed(4));
     stockQuantRepo.update(existing.id, {
@@ -224,15 +244,21 @@ export function registrarMovimientoStock({
   });
 }
 
-export function computeStockReservadoPorOrdenes() {
-  const ordenes = ordenRepo.query('op')
+export function computeStockReservadoPorOrdenes(repos = null) {
+  const oRepo = repos?.ordenRepo || ordenRepo;
+  const oeRepo = repos?.ordenEtapaRepo || ordenEtapaRepo;
+  const olRepo = repos?.ordenLineaRepo || ordenLineaRepo;
+  const rlRepo = repos?.recetaLineaRepo || recetaLineaRepo;
+
+  const ordenes = oRepo.query('op')
     .select('op.*')
     .whereIn('op.estado', ['Planificada', 'En Proceso'])
     .all();
 
   const reservado = new Map();
+  const porOrdenProducto = new Map();
   for (const op of ordenes) {
-    const etapasPendientes = ordenEtapaRepo.query()
+    const etapasPendientes = oeRepo.query()
       .where('orden_id', op.id)
       .where('stock_consumido', 0)
       .all();
@@ -242,14 +268,14 @@ export function computeStockReservadoPorOrdenes() {
     const pendingRecetaEtapaIds = new Set(etapasPendientes.map(e => e.receta_etapa_id).filter(Boolean));
     const recetaId = op.receta_id || getActiveRecetaForPlantilla(op.plantilla_id)?.id;
 
-    const ordenLineas = ordenLineaRepo.query('ol')
+    const ordenLineas = olRepo.query('ol')
       .select('ol.*, p.combinacion_json')
       .innerJoin('productos', 'p', 'p.id', 'ol.producto_id')
       .where('ol.orden_id', op.id)
       .all();
 
     if (recetaId) {
-      const lineas = recetaLineaRepo.query('rl')
+      const lineas = rlRepo.query('rl')
         .select('rl.*, p.plantilla_id as prod_plantilla_id, pt.udm')
         .innerJoin('productos', 'p', 'p.id', 'rl.producto_id')
         .innerJoin('v_plantillas', 'pt', 'pt.id', 'p.plantilla_id')
@@ -266,11 +292,184 @@ export function computeStockReservadoPorOrdenes() {
         for (const ol of ordenLineas) pares += applicableQtyForLine(ol, ol.cantidad, vars);
         if (pares <= 0) continue;
         const conv = convertUnitFromDb(l.coeficiente, l.udm_receta || l.udm, l.udm);
-        reservado.set(l.producto_id, (reservado.get(l.producto_id) || 0) + conv * pares);
+        const qty = conv * pares;
+        reservado.set(l.producto_id, (reservado.get(l.producto_id) || 0) + qty);
+        const opKey = `${op.id}::${l.producto_id}`;
+        porOrdenProducto.set(opKey, (porOrdenProducto.get(opKey) || 0) + qty);
       }
     }
   }
+  reservado._porOrdenProducto = porOrdenProducto;
   return reservado;
+}
+
+/**
+ * Reconcilia de forma idempotente `stock_quants.cantidad_reservada` a partir de:
+ * 1) Líneas de operaciones_stock de salida en estado 'Borrador' (entrega, remito_taller, traslado) desde ubicaciones internas/dedicadas.
+ * 2) Consumos pendientes de OP activas (stock_consumido = 0), descontando lo ya cubierto por remito_taller en Borrador de esa OP.
+ */
+export function reconciliarReservasStock(productoId = null, targetDb = null) {
+  const sqRepo = targetDb ? new StockQuantRepository(targetDb) : stockQuantRepo;
+  const uRepo = targetDb ? new BaseRepository({ table: 'ubicaciones', db: targetDb }) : ubicacionRepo;
+  const osRepo = targetDb ? new BaseRepository({ table: 'operaciones_stock', db: targetDb }) : opStockRepo;
+  const oRepo = targetDb ? new BaseRepository({ table: 'ordenes_produccion', db: targetDb }) : ordenRepo;
+  const oeRepo = targetDb ? new BaseRepository({ table: 'orden_etapas', db: targetDb }) : ordenEtapaRepo;
+  const olRepo = targetDb ? new BaseRepository({ table: 'orden_lineas', db: targetDb }) : ordenLineaRepo;
+  const rlRepo = targetDb ? new BaseRepository({ table: 'receta_lineas', db: targetDb }) : recetaLineaRepo;
+
+  const targetProdId = productoId ? Number(productoId) : null;
+
+  return sqRepo.transaction(() => {
+    const ubicaciones = uRepo.findAll();
+    if (!ubicaciones.length) return;
+    const internalIds = new Set(ubicaciones.filter(u => isInternalTipo(u.tipo)).map(u => Number(u.id)));
+    const depCentral = ubicaciones.find(u => u.codigo === 'DEP-CENTRAL') || ubicaciones.find(u => isInternalTipo(u.tipo));
+    if (!depCentral) return;
+
+    // 1. Reservas por operaciones de salida en Borrador
+    const opsQuery = osRepo.query('os')
+      .select('os.id, os.tipo, os.referencia_tipo, os.referencia_id, os.ubicacion_origen_id, osl.producto_id, osl.cantidad, osl.lote, osl.lote_id')
+      .innerJoin('operacion_stock_lineas', 'osl', 'osl.operacion_id', 'os.id')
+      .where('os.estado', 'Borrador')
+      .whereIn('os.tipo', ['entrega', 'remito_taller', 'traslado']);
+    if (targetProdId) opsQuery.where('osl.producto_id', targetProdId);
+    const opsBorrador = opsQuery.all();
+
+    // Clave por quant: `${producto_id}::${ubicacion_id}::${lote}`
+    const desiredByQuantKey = new Map();
+    const coveredByRemitoOrden = new Map();
+
+    for (const row of opsBorrador) {
+      const pid = Number(row.producto_id);
+      const uid = Number(row.ubicacion_origen_id || depCentral.id);
+      if (!internalIds.has(uid)) continue;
+      const qty = Number(row.cantidad || 0);
+      if (!(qty > 0)) continue;
+      const cleanLote = String(row.lote || '').trim();
+      const qKey = `${pid}::${uid}::${cleanLote}`;
+      desiredByQuantKey.set(qKey, (desiredByQuantKey.get(qKey) || 0) + qty);
+
+      if (row.tipo === 'remito_taller' && row.referencia_tipo === 'orden' && row.referencia_id) {
+        const cKey = `${row.referencia_id}::${pid}`;
+        coveredByRemitoOrden.set(cKey, (coveredByRemitoOrden.get(cKey) || 0) + qty);
+      }
+    }
+
+    // 2. Reservas por OP activas (descontando lo cubierto por remito_taller en Borrador)
+    const opResMap = computeStockReservadoPorOrdenes({
+      ordenRepo: oRepo,
+      ordenEtapaRepo: oeRepo,
+      ordenLineaRepo: olRepo,
+      recetaLineaRepo: rlRepo,
+    });
+    const porOrdenProd = opResMap._porOrdenProducto || new Map();
+    const extraOpByProd = new Map();
+    for (const [opKey, reqQty] of porOrdenProd.entries()) {
+      const [, pidStr] = opKey.split('::');
+      const pid = Number(pidStr);
+      if (targetProdId && pid !== targetProdId) continue;
+      const covered = coveredByRemitoOrden.get(opKey) || 0;
+      const remanente = Math.max(0, reqQty - covered);
+      if (remanente > 0) {
+        extraOpByProd.set(pid, (extraOpByProd.get(pid) || 0) + remanente);
+      }
+    }
+    for (const [pid, qty] of extraOpByProd.entries()) {
+      const qKey = `${pid}::${depCentral.id}::`;
+      desiredByQuantKey.set(qKey, (desiredByQuantKey.get(qKey) || 0) + qty);
+    }
+
+    // 3. Aplicar sobre stock_quants de forma idempotente
+    const qQuery = sqRepo.query('sq').select('sq.id, sq.producto_id, sq.ubicacion_id, sq.lote, sq.cantidad_reservada');
+    if (targetProdId) qQuery.where('sq.producto_id', targetProdId);
+    const existingQuants = qQuery.all();
+
+    const existingByKey = new Map();
+    for (const q of existingQuants) {
+      const key = `${q.producto_id}::${q.ubicacion_id}::${String(q.lote || '').trim()}`;
+      existingByKey.set(key, q);
+      const desired = Number((desiredByQuantKey.get(key) || 0).toFixed(4));
+      if (Math.abs(Number(q.cantidad_reservada || 0) - desired) > 0.0001) {
+        sqRepo.update(q.id, { cantidad_reservada: desired });
+      }
+    }
+
+    for (const [key, rawQty] of desiredByQuantKey.entries()) {
+      if (existingByKey.has(key)) continue;
+      const desired = Number(rawQty.toFixed(4));
+      if (!(desired > 0)) continue;
+      const [pidStr, uidStr, cleanLote] = key.split('::');
+      sqRepo.create({
+        producto_id: Number(pidStr),
+        ubicacion_id: Number(uidStr),
+        lote_id: null,
+        lote: cleanLote || '',
+        cantidad: 0,
+        cantidad_reservada: desired,
+      });
+    }
+  });
+}
+
+function computeEntradasSalidasPrevistasMap() {
+  const entradas = new Map();
+  const salidas = new Map();
+
+  // Operaciones en Borrador (recepcion / entrega)
+  const opsBorrador = opStockRepo.query('os')
+    .select('os.id, os.tipo, os.referencia_tipo, os.referencia_id, osl.producto_id, osl.cantidad')
+    .innerJoin('operacion_stock_lineas', 'osl', 'osl.operacion_id', 'os.id')
+    .where('os.estado', 'Borrador')
+    .whereIn('os.tipo', ['recepcion', 'recepcion_compra', 'entrega', 'entrega_venta'])
+    .all();
+
+  const comprasConRecBorrador = new Set();
+  for (const op of opsBorrador) {
+    if (op.referencia_tipo === 'compra' && op.referencia_id) {
+      comprasConRecBorrador.add(Number(op.referencia_id));
+    }
+    const pid = Number(op.producto_id);
+    const qty = Number(op.cantidad || 0);
+    if (!pid || !(qty > 0)) continue;
+    if (op.tipo === 'recepcion' || op.tipo === 'recepcion_compra') {
+      entradas.set(pid, (entradas.get(pid) || 0) + qty);
+    } else {
+      salidas.set(pid, (salidas.get(pid) || 0) + qty);
+    }
+  }
+
+  // Compras en Borrador o Confirmado sin recepción asociada
+  const compras = compraRepo.query('c')
+    .select('c.id, cl.producto_id, cl.cantidad')
+    .innerJoin('compra_lineas', 'cl', 'cl.compra_id', 'c.id')
+    .whereIn('c.estado', ['Borrador', 'Confirmado'])
+    .where('c.clase_documento', '!=', 'nota_credito')
+    .all();
+  for (const c of compras) {
+    if (comprasConRecBorrador.has(Number(c.id))) continue;
+    const pid = Number(c.producto_id);
+    const qty = Number(c.cantidad || 0);
+    if (pid && qty > 0) entradas.set(pid, (entradas.get(pid) || 0) + qty);
+  }
+
+  // OP activas: entradas pendientes a PROD-TERM y salidas por consumos pendientes
+  const opLines = ordenLineaRepo.query('ol')
+    .select('ol.producto_id, ol.cantidad')
+    .innerJoin('ordenes_produccion', 'op', 'op.id', 'ol.orden_id')
+    .whereIn('op.estado', ['Planificada', 'En Proceso'])
+    .all();
+  for (const ol of opLines) {
+    const pid = Number(ol.producto_id);
+    const pend = Math.max(0, Number(ol.cantidad || 0));
+    if (pid && pend > 0) entradas.set(pid, (entradas.get(pid) || 0) + pend);
+  }
+
+  const consumosOp = computeStockReservadoPorOrdenes();
+  for (const [pid, qty] of consumosOp.entries()) {
+    if (qty > 0) salidas.set(pid, (salidas.get(pid) || 0) + qty);
+  }
+
+  return { entradas, salidas };
 }
 
 export function getInventarioResumen() {
@@ -284,25 +483,34 @@ export function getInventarioResumen() {
     .orderBy('p.nombre', 'ASC')
     .all();
 
-  const reservadoMap = computeStockReservadoPorOrdenes();
+  const { entradas, salidas } = computeEntradasSalidasPrevistasMap();
 
   return productos.map(p => {
-    const stock = Number(p.stock || 0);
-    const reservado = Number((reservadoMap.get(p.id) || 0).toFixed(4));
-    const disponible = Number((stock - reservado).toFixed(4));
+    const stock_fisico = Number(Number(p.stock_fisico ?? p.stock ?? 0).toFixed(4));
+    const stock_reservado = Number(Number(p.stock_reservado || 0).toFixed(4));
+    const stock_disponible = Number((stock_fisico - stock_reservado).toFixed(4));
+    const ent = Number(entradas.get(p.id) || 0);
+    const sal = Number(salidas.get(p.id) || 0);
+    const stock_proximo = Number((stock_fisico + ent - sal).toFixed(4));
+
     const stock_minimo = Number(p.stock_minimo || 0);
     const minimo_compra = Number(p.minimo_compra || 0);
-    const alerta_minimo = disponible <= stock_minimo && (stock_minimo > 0 || reservado > 0 || disponible < 0);
-    const faltante_bruto = Math.max(0, stock_minimo - disponible);
+    const alerta_minimo = stock_disponible <= stock_minimo && (stock_minimo > 0 || stock_reservado > 0 || stock_disponible < 0);
+    const faltante_bruto = Math.max(0, stock_minimo - stock_disponible);
     const a_comprar = faltante_bruto > 0 && minimo_compra > 0
       ? Math.max(faltante_bruto, minimo_compra)
       : faltante_bruto;
 
     return {
       ...p,
-      stock,
-      reservado,
-      disponible,
+      stock: stock_fisico,
+      stock_fisico,
+      stock_reservado,
+      reservado: stock_reservado,
+      stock_disponible,
+      disponible: stock_disponible,
+      stock_proximo,
+      proximo: stock_proximo,
       stock_minimo,
       minimo_compra,
       alerta_minimo,

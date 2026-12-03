@@ -48,15 +48,112 @@ function positionFloatingMenu(anchorEl, menuEl) {
   }
 }
 
-function matchItemQuery(item, q, qCompact) {
-  if (!q) return true;
-  if (normText(item.label).includes(q)) return true;
-  if (item.sublabel && normText(item.sublabel).includes(q)) return true;
-  if (qCompact) {
-    if (normCompact(item.label).includes(qCompact)) return true;
-    if (item.sublabel && normCompact(item.sublabel).includes(qCompact)) return true;
+function levenshteinBounded(a, b, maxDist) {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const n = a.length;
+  const m = b.length;
+  let prev = Array.from({ length: m + 1 }, (_, j) => j);
+  for (let i = 1; i <= n; i++) {
+    const curr = [i];
+    let rowMin = i;
+    for (let j = 1; j <= m; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr.push(val);
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    prev = curr;
   }
-  return false;
+  return prev[m];
+}
+
+function isSubsequence(needle, haystack) {
+  let i = 0;
+  for (let j = 0; j < haystack.length && i < needle.length; j++) {
+    if (needle[i] === haystack[j]) i++;
+  }
+  return i === needle.length;
+}
+
+function scoreItemQuery(item, q, qCompact) {
+  if (!q) return 1;
+  const labelNorm = normText(item.label);
+  const subNorm = item.sublabel ? normText(item.sublabel) : '';
+  const extraNorm = item.searchText ? normText(item.searchText) : '';
+  const fullNorm = [labelNorm, subNorm, extraNorm].filter(Boolean).join(' ');
+  const fullCompact = normCompact(fullNorm);
+
+  if (labelNorm === q || (qCompact && normCompact(item.raw?.sku || item.raw?.codigo_barras || '') === qCompact)) return 1000;
+  if (labelNorm.startsWith(q)) return 900;
+  if (fullNorm.includes(q)) return 750;
+  if (qCompact && fullCompact.includes(qCompact)) return 700;
+
+  const words = fullNorm.split(/\s+/).filter(Boolean);
+  const tokens = q.split(/\s+/).filter(Boolean);
+  let tokenScore = 0;
+  let allMatched = true;
+
+  for (const tok of tokens) {
+    const tokC = normCompact(tok);
+    if (fullNorm.includes(tok) || (tokC && fullCompact.includes(tokC))) {
+      tokenScore += labelNorm.includes(tok) ? 120 : 90;
+      continue;
+    }
+    if (tok.length >= 4) {
+      const maxD = tok.length >= 7 ? 2 : 1;
+      let bestD = maxD + 1;
+      for (const w of words) {
+        if (w.length < 3) continue;
+        const d = levenshteinBounded(tok, w, maxD);
+        if (d < bestD) bestD = d;
+        if (bestD === 1) break;
+      }
+      if (bestD <= maxD) {
+        tokenScore += 60 - bestD * 15;
+        continue;
+      }
+    }
+    allMatched = false;
+    break;
+  }
+
+  if (allMatched && tokens.length > 0) return 300 + tokenScore;
+  if (qCompact.length >= 3 && isSubsequence(qCompact, fullCompact)) return 150;
+  return 0;
+}
+
+function matchItemQuery(item, q, qCompact) {
+  return scoreItemQuery(item, q, qCompact) > 0;
+}
+
+export function toProductoOption(p) {
+  if (!p) return null;
+  const sku = p.sku || p.codigo || '';
+  const ean = p.codigo_barras || '';
+  const subParts = [];
+  if (sku) subParts.push(`SKU: ${sku}`);
+  if (ean) subParts.push(`Cód. Barras: ${ean}`);
+  if (p.categoria) subParts.push(p.categoria);
+  return {
+    value: String(p.id),
+    label: p.nombre || '',
+    sublabel: subParts.join(' · '),
+    searchText: [p.nombre, sku, ean, p.plantilla_codigo, p.plantilla_nombre, p.proveedor_nombre].filter(Boolean).join(' '),
+    raw: p,
+  };
+}
+
+export function cleanupOrphanComboMenus(ownerId = '') {
+  document.querySelectorAll('body > .combo-menu').forEach(m => {
+    if (ownerId && m.dataset.owner === ownerId) {
+      m.remove();
+      return;
+    }
+    if (!m.__comboInput || !document.body.contains(m.__comboInput)) {
+      m.remove();
+    }
+  });
 }
 
 export function mountCombobox(container, opts) {
@@ -66,22 +163,25 @@ export function mountCombobox(container, opts) {
   const currentItem = () => items.find(i => String(i.value) === selectedValue) || null;
 
   container.classList.add('combo-wrap');
+  const resolveDetailUrl = typeof opts.getDetailUrl === 'function'
+    ? opts.getDetailUrl
+    : (opts.detailRoute ? (it) => (it?.value ? String(opts.detailRoute).replace(':id', encodeURIComponent(it.value)) : null) : null);
   const initialItem = currentItem();
   const initialLabel = initialItem?.label ?? (opts.allowFreeText && selectedValue ? selectedValue : '');
-  const initialDetailUrl = (opts.getDetailUrl && initialItem) ? opts.getDetailUrl(initialItem) : null;
+  const initialDetailUrl = (resolveDetailUrl && initialItem) ? resolveDetailUrl(initialItem) : null;
   container.innerHTML = `
     ${opts.name ? `<input type="hidden" name="${esc(opts.name)}" value="${esc(selectedValue)}" ${opts.required ? 'required' : ''} />` : ''}
-    <input type="text" class="combo-input" role="combobox" autocomplete="off" data-bwignore="true" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="${esc(opts.placeholder || 'Buscar...')}" value="${esc(initialLabel)}" ${initialDetailUrl ? 'style="padding-right:30px;"' : ''} />
-    ${opts.getDetailUrl ? `<a href="${esc(initialDetailUrl || '#')}" data-link class="combo-detail-btn${initialDetailUrl ? '' : ' hidden'}" title="Ir al detalle" tabindex="-1">&#8599;</a>` : ''}
+    <input type="text" class="combo-input" role="combobox" autocomplete="off" data-bwignore="true" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="${esc(opts.placeholder || 'Buscar...')}" value="${esc(initialLabel)}" />
+    ${resolveDetailUrl ? `<a href="${esc(initialDetailUrl || '#')}" data-link class="combo-detail-btn${initialDetailUrl ? '' : ' hidden'}" title="Ir al detalle" tabindex="-1">&#8599;</a>` : ''}
   `;
 
   const hiddenEl = opts.name ? container.querySelector('input[type="hidden"]') : null;
   const inputEl = container.querySelector('.combo-input');
-  const detailBtn = opts.getDetailUrl ? container.querySelector('.combo-detail-btn') : null;
+  const detailBtn = resolveDetailUrl ? container.querySelector('.combo-detail-btn') : null;
 
   const syncDetailBtn = (item) => {
-    if (!detailBtn || !opts.getDetailUrl) return;
-    const url = item ? opts.getDetailUrl(item) : null;
+    if (!detailBtn || !resolveDetailUrl) return;
+    const url = item ? resolveDetailUrl(item) : null;
     if (url) {
       detailBtn.href = url;
       detailBtn.classList.remove('hidden');
@@ -94,15 +194,12 @@ export function mountCombobox(container, opts) {
   };
   detailBtn?.addEventListener('mousedown', (e) => e.stopPropagation());
 
-  // Limpiar menús huérfanos cuyo input ya fue removido del DOM
-  document.querySelectorAll('body > .combo-menu').forEach(m => {
-    if (m.__comboInput && !document.body.contains(m.__comboInput)) {
-      m.remove();
-    }
-  });
+  const ownerId = container.id || '';
+  cleanupOrphanComboMenus(ownerId);
 
   const menuEl = document.createElement('div');
   menuEl.className = 'combo-menu hidden';
+  if (ownerId) menuEl.dataset.owner = ownerId;
   menuEl.__comboInput = inputEl;
   document.body.appendChild(menuEl);
 
@@ -133,7 +230,11 @@ export function mountCombobox(container, opts) {
     const q = normText(query);
     const qCompact = normCompact(query);
     const filtered = q
-      ? items.filter(i => matchItemQuery(i, q, qCompact))
+      ? items
+          .map(i => ({ item: i, score: scoreItemQuery(i, q, qCompact) }))
+          .filter(x => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .map(x => x.item)
       : items.slice(0, 50);
 
     const list = filtered.slice(0, 40).map(item => ({ type: 'item', item }));
@@ -277,10 +378,15 @@ export function mountCombobox(container, opts) {
     } else if (e.key === 'Enter') {
       if (visibleEntries.length && activeIdx >= 0) {
         e.preventDefault();
+        e.stopPropagation();
         await handlePick(activeIdx);
       }
     } else if (e.key === 'Escape') {
-      close();
+      if (isOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
     }
   });
 
@@ -312,7 +418,7 @@ export function mountCombobox(container, opts) {
 }
 
 /**
- * Selector múltiple 1-N con chips/tags buscables (estilo Odoo / ERP).
+ * Selector múltiple 1-N con chips/tags buscables (Vanguard ERP).
  * @param {HTMLElement} container
  * @param {Object} opts
  * @param {Array<{value:string|number, label:string, sublabel?:string, raw?:any}>} opts.items
@@ -337,8 +443,12 @@ export function mountMultiSelect(container, opts = {}) {
   const chipsEl = container.querySelector('.ve-ms-chips');
   const inputEl = container.querySelector('.ve-ms-input');
 
+  const ownerId = container.id || '';
+  cleanupOrphanComboMenus(ownerId);
+
   const menuEl = document.createElement('div');
   menuEl.className = 'combo-menu hidden';
+  if (ownerId) menuEl.dataset.owner = ownerId;
   menuEl.__comboInput = inputEl;
   document.body.appendChild(menuEl);
 
@@ -509,6 +619,7 @@ export function mountMultiSelect(container, opts = {}) {
       syncActiveOption();
     } else if (e.key === 'Enter' && visibleItems.length && activeIdx >= 0) {
       e.preventDefault();
+      e.stopPropagation();
       const picked = visibleItems[activeIdx];
       if (picked) {
         selectedSet.add(String(picked.value));
@@ -519,7 +630,11 @@ export function mountMultiSelect(container, opts = {}) {
         renderMenu();
       }
     } else if (e.key === 'Escape') {
-      close();
+      if (isOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
     }
   });
   inputEl.addEventListener('blur', () => {

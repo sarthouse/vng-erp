@@ -1,3 +1,5 @@
+import { api } from './api.js';
+
 /**
  * Catálogo de tipos de comprobantes (sincronizado desde /api/fiscal/catalogo como SSOT).
  */
@@ -22,9 +24,7 @@ export async function loadComprobantesCatalog(fetcher) {
   if (_catalogPromise) return _catalogPromise;
   _catalogPromise = (async () => {
     try {
-      const data = fetcher
-        ? await fetcher('/api/fiscal/catalogo')
-        : await fetch('/api/fiscal/catalogo').then(r => (r.ok ? r.json() : null));
+      const data = await (fetcher || api)('/api/fiscal/catalogo');
       if (Array.isArray(data?.comprobantes) && data.comprobantes.length > 0) {
         COMPROBANTES_AR.splice(0, COMPROBANTES_AR.length, ...data.comprobantes);
       }
