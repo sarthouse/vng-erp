@@ -24,7 +24,13 @@ export function listDatabases() {
 
   return files.map(file => {
     const name = file.slice(0, -'.sqlite'.length);
-    const stat = fs.statSync(path.join(DB_DIR, file));
+    let stat;
+    try {
+      stat = fs.statSync(path.join(DB_DIR, file));
+    } catch (err) {
+      if (err?.code === 'ENOENT') return null;
+      throw err;
+    }
     return {
       name,
       sizeBytes: stat.size,
@@ -32,7 +38,7 @@ export function listDatabases() {
       isActive: name === current,
       isDefault: name === ENV.DEFAULT_DB,
     };
-  });
+  }).filter(Boolean);
 }
 
 export function createDatabase(name) {
