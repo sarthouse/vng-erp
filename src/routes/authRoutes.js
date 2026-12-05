@@ -74,7 +74,7 @@ export async function handlePublicAuthRoutes(req, res, pathname) {
     try {
       const proto = req.headers['x-forwarded-proto'] || 'http';
       const host = req.headers.host || 'localhost:3000';
-      json(res, 200, authSvc.requestPasswordReset({ identifier: b.identifier, baseUrl: `${proto}://${host}` }));
+      json(res, 200, await authSvc.requestPasswordReset({ identifier: b.identifier, baseUrl: `${proto}://${host}` }));
     } catch (e) {
       json(res, 400, { error: e.message });
     }

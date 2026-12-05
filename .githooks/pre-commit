@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+set -e
+
+echo "[pre-commit] Ejecutando auditoría de arquitectura..."
+node scripts/auditRules.mjs
+
+echo "[pre-commit] Ejecutando auditoría de seguridad..."
+node scripts/securityAudit.mjs

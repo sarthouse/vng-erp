@@ -1,5 +1,6 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { getActiveEmpresaId } from '../../core/empresaContext.js';
+import { encryptSecret } from '../../core/cryptoVault.js';
 import { MODELS } from '../../db/models.js';
 import { ESTADOS_VENTA, CARACTERES_DOCUMENTO, TIPOS_DIARIO, TIPOS_IMPUESTO } from '../../core/stateMachine.js';
 
@@ -22,8 +23,12 @@ const puntoVentaRepo = new BaseRepository({ model: MODELS.puntos_venta });
 
 function sanitizeEmpresaRow(row) {
   if (!row) return null;
-  const { afip_private_key, afip_ta_wsfe, afip_ta_padron, afip_ta_wscdc, ...safe } = row;
-  return { ...safe, afip_has_key: Boolean(afip_private_key) };
+  const { afip_private_key, afip_ta_wsfe, afip_ta_padron, afip_ta_wscdc, smtp_pass, ...safe } = row;
+  return {
+    ...safe,
+    afip_has_key: Boolean(afip_private_key),
+    smtp_has_pass: Boolean(smtp_pass),
+  };
 }
 
 export function getEmpresaConfig(empresaId = null) {
@@ -109,6 +114,20 @@ function buildEmpresaPayload(b, cur = {}) {
     cta_sueldos_pagar_id: ctaField('cta_sueldos_pagar_id'),
     cta_cargas_pagar_id: ctaField('cta_cargas_pagar_id'),
     cta_sindicato_pagar_id: ctaField('cta_sindicato_pagar_id'),
+    smtp_enabled: b.smtp_enabled !== undefined ? (b.smtp_enabled ? 1 : 0) : (cur.smtp_enabled ?? 0),
+    smtp_host: b.smtp_host !== undefined ? String(b.smtp_host || '').trim() : (cur.smtp_host ?? ''),
+    smtp_port: b.smtp_port !== undefined ? Math.max(1, Math.min(65535, parseInt(b.smtp_port, 10) || 587)) : (cur.smtp_port ?? 587),
+    smtp_secure: ['starttls', 'tls', 'none'].includes(b.smtp_secure) ? b.smtp_secure : (cur.smtp_secure || 'starttls'),
+    smtp_user: b.smtp_user !== undefined ? String(b.smtp_user || '').trim() : (cur.smtp_user ?? ''),
+    smtp_from_name: b.smtp_from_name !== undefined ? String(b.smtp_from_name || '').trim() : (cur.smtp_from_name ?? ''),
+    smtp_from_email: b.smtp_from_email !== undefined ? String(b.smtp_from_email || '').trim() : (cur.smtp_from_email ?? ''),
+    afip_cbu_fce: b.afip_cbu_fce !== undefined ? String(b.afip_cbu_fce || '').replace(/\D/g, '').slice(0, 22) : (cur.afip_cbu_fce ?? ''),
+    afip_fce_opcion: ['SCA', 'ADC'].includes(b.afip_fce_opcion) ? b.afip_fce_opcion : (cur.afip_fce_opcion || 'SCA'),
+    ...(b.smtp_pass === null
+      ? { smtp_pass: '' }
+      : (b.smtp_pass !== undefined && String(b.smtp_pass) !== '' && !String(b.smtp_pass).includes('••••')
+        ? { smtp_pass: encryptSecret(String(b.smtp_pass)) }
+        : {})),
   };
 }
 

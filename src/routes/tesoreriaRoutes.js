@@ -5,6 +5,7 @@ import * as contAvSvc from '../services/finanzas/contabilidadAvanzadaService.js'
 import { MONEDAS_AR } from '../services/afip/fiscalRules.js';
 import { db } from '../db.js';
 import { listPlanCuentasTemplates, applyPlanCuentasTemplate } from '../services/finanzas/planCuentasTemplates.js';
+import { requirePasswordConfirmation } from '../middlewares/security.js';
 import { json, parseBody } from './http.js';
 
 export async function handleTesoreriaRoutes(req, res, pathname, user) {
@@ -19,8 +20,11 @@ export async function handleTesoreriaRoutes(req, res, pathname, user) {
   }
   const ctaAjusteMatch = pathname.match(/^\/api\/tesoreria\/cuentas\/(\d+)\/ajuste$/);
   if (ctaAjusteMatch && req.method === 'POST') {
-    try { json(res, 201, tesSvc.ajustarSaldoCuenta(Number(ctaAjusteMatch[1]), await parseBody(req))); }
-    catch (e) { json(res, 400, { error: e.message }); }
+    try {
+      const b = await parseBody(req);
+      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'ajustar saldo de cuenta' })) return true;
+      json(res, 201, tesSvc.ajustarSaldoCuenta(Number(ctaAjusteMatch[1]), b));
+    } catch (e) { json(res, 400, { error: e.message }); }
     return true;
   }
   const ctaMatch = pathname.match(/^\/api\/tesoreria\/cuentas\/(\d+)$/);
@@ -291,7 +295,12 @@ export async function handleTesoreriaRoutes(req, res, pathname, user) {
     return true;
   }
   if (pathname === '/api/dashboard' && req.method === 'GET') {
-    json(res, 200, tesSvc.getDashboardSummary());
+    const qs = new URL(req.url, 'http://localhost').searchParams;
+    json(res, 200, tesSvc.getDashboardSummary({
+      periodo: qs.get('periodo') || 'mes',
+      desde: qs.get('desde') || '',
+      hasta: qs.get('hasta') || '',
+    }));
     return true;
   }
   if (pathname === '/api/tesoreria/transferencias' && req.method === 'POST') {

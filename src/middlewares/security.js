@@ -1,3 +1,6 @@
+import { verifyUserPassword } from '../services/auth/authService.js';
+import { json } from '../routes/http.js';
+
 const buckets = new Map();
 
 export function applySecurityHeaders(res) {
@@ -5,6 +8,10 @@ export function applySecurityHeaders(res) {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+  );
 }
 
 export function getClientIp(req) {
@@ -37,4 +44,38 @@ export function checkRateLimit(req, scope, { max = 15, windowMs = 10 * 60 * 1000
     remaining,
     retryAfterSec,
   };
+}
+
+/**
+ * Exige re-autenticación con la contraseña del usuario actual para operaciones críticas.
+ * Acepta la contraseña en el header `x-confirm-password` o en `body.confirm_password`.
+ * Devuelve `true` si la petición fue bloqueada (ya respondió 403/429), o `false` si está autorizada.
+ */
+export function requirePasswordConfirmation(req, res, user, body = {}, { actionLabel = 'esta operación' } = {}) {
+  const headerPw = req?.headers?.['x-confirm-password'];
+  const rawPw = headerPw !== undefined ? String(headerPw) : (body?.confirm_password !== undefined ? String(body.confirm_password) : '');
+  if (!rawPw) {
+    json(res, 403, {
+      error: `Ingresá tu contraseña actual para confirmar ${actionLabel}.`,
+      requires_password_confirm: true,
+      action: actionLabel,
+    });
+    return true;
+  }
+
+  const rl = checkRateLimit(req, `reauth:${user?.id || 'anon'}`, { max: 15, windowMs: 10 * 60 * 1000 });
+  if (!rl.allowed) {
+    json(res, 429, { error: `Demasiados intentos de confirmación. Probá en ${rl.retryAfterSec}s.` });
+    return true;
+  }
+
+  if (!verifyUserPassword(user?.id, rawPw)) {
+    json(res, 403, {
+      error: 'Contraseña de confirmación incorrecta.',
+      requires_password_confirm: true,
+      action: actionLabel,
+    });
+    return true;
+  }
+  return false;
 }

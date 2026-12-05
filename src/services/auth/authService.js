@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
 import { ENV } from '../../config/env.js';
+import { isSmtpConfigured, sendSmtpMail } from '../config/smtpService.js';
 
 const sesionRepo = new BaseRepository({ model: MODELS.sesiones });
 const empresaRepo = new BaseRepository({ model: MODELS.empresas });
@@ -338,7 +339,7 @@ export function setupInitialAdmin({ username, nombre, email = '', password }) {
   return { token: signedToken, user };
 }
 
-export function requestPasswordReset({ identifier, baseUrl }) {
+export async function requestPasswordReset({ identifier, baseUrl }) {
   const q = String(identifier || '').trim().toLowerCase();
   if (!q) throw new Error('Ingresá tu usuario o email');
 
@@ -347,6 +348,7 @@ export function requestPasswordReset({ identifier, baseUrl }) {
     .all()
     .find(u => String(u.username || '').toLowerCase() === q || (u.email && String(u.email).toLowerCase() === q));
 
+  let sentViaSmtp = false;
   if (user && user.activo) {
     const token = crypto.randomBytes(24).toString('hex');
     passwordResetRepo.query().where('usuario_id', user.id).where('usado', 0).delete();
@@ -358,17 +360,39 @@ export function requestPasswordReset({ identifier, baseUrl }) {
     });
 
     const resetUrl = `${String(baseUrl || 'http://localhost:3000').replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token)}`;
-    console.log('');
-    console.log('============================================================');
-    console.log(`[RECUPERACIÓN DE CONTRASEÑA] Usuario: ${user.username} (${user.nombre})`);
-    console.log(`Enlace (válido por 30 minutos): ${resetUrl}`);
-    console.log('============================================================');
-    console.log('');
+    const defaultEmp = listUserEmpresas(user.id, false)[0];
+    const empId = Number(defaultEmp?.id || 1);
+    if (user.email && isSmtpConfigured(empId)) {
+      try {
+        await sendSmtpMail({
+          to: user.email,
+          subject: 'Recuperación de contraseña · Vanguard ERP',
+          text: `Hola ${user.nombre || user.username},\n\nIngresá al siguiente enlace para restablecer tu contraseña (válido por 30 minutos):\n${resetUrl}\n`,
+          html: `<p>Hola <strong>${user.nombre || user.username}</strong>,</p><p>Ingresá al siguiente enlace para restablecer tu contraseña (válido por 30 minutos):</p><p><a href="${resetUrl}">${resetUrl}</a></p>`,
+          empresaId: empId,
+        });
+        sentViaSmtp = true;
+      } catch (err) {
+        console.warn(`[SMTP] No se pudo enviar recupero a ${user.email}: ${err.message}`);
+      }
+    }
+
+    if (!sentViaSmtp) {
+      console.log('');
+      console.log('============================================================');
+      console.log(`[RECUPERACIÓN DE CONTRASEÑA] Usuario: ${user.username} (${user.nombre})`);
+      console.log(`Enlace (válido por 30 minutos): ${resetUrl}`);
+      console.log('============================================================');
+      console.log('');
+    }
   }
 
   return {
     ok: true,
-    message: 'Si la cuenta existe y está activa, se envió el enlace de recuperación a la consola del servidor.',
+    sent_via: sentViaSmtp ? 'smtp' : 'console',
+    message: sentViaSmtp
+      ? 'Si la cuenta existe y está activa, enviamos el enlace de recuperación a tu correo.'
+      : 'Si la cuenta existe y está activa, se envió el enlace de recuperación a la consola del servidor.',
   };
 }
 
@@ -505,6 +529,14 @@ export function updateUsuario(id, b) {
     password_hash: pwHash,
   });
   return true;
+}
+
+export function verifyUserPassword(userId, password) {
+  const pw = String(password || '');
+  if (!userId || !pw) return false;
+  const row = usuarioRepo.findById(Number(userId));
+  if (!row || !row.activo) return false;
+  return verifyPassword(pw, row.password_hash);
 }
 
 export class AuthService {

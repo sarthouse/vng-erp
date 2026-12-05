@@ -89,6 +89,15 @@ export async function renderConfigView() {
     lct_ultimo_deposito_fecha: empresa.lct_ultimo_deposito_fecha || '',
     lct_ultimo_deposito_banco: empresa.lct_ultimo_deposito_banco || '',
     logo_data: empresa.logo_data || '',
+    smtp_enabled: Number(empresa.smtp_enabled ?? 0) === 1,
+    smtp_host: empresa.smtp_host || '',
+    smtp_port: Number(empresa.smtp_port || 587),
+    smtp_secure: empresa.smtp_secure || 'starttls',
+    smtp_user: empresa.smtp_user || '',
+    smtp_pass: empresa.smtp_has_pass ? '••••••••' : '',
+    smtp_from_name: empresa.smtp_from_name || '',
+    smtp_from_email: empresa.smtp_from_email || '',
+    smtp_test_to: empresa.email || '',
   };
   for (const f of allCtaFields) {
     state[f.key] = empresa[f.key] ? String(empresa[f.key]) : '';
@@ -121,6 +130,8 @@ export async function renderConfigView() {
         dias_entrega_defecto: Math.max(1, Number(state.dias_entrega_defecto || 7)),
         print_mostrar_logo: state.print_mostrar_logo ? 1 : 0,
         print_modo_economico: state.print_modo_economico ? 1 : 0,
+        smtp_enabled: state.smtp_enabled ? 1 : 0,
+        smtp_port: Math.max(1, Math.min(65535, Number(state.smtp_port || 587))),
       };
       for (const f of allCtaFields) {
         payload[f.key] = state[f.key] ? Number(state[f.key]) : null;
@@ -279,6 +290,63 @@ export async function renderConfigView() {
                                 const prev = hostEl.querySelector('#cfg-logo-preview');
                                 if (prev) prev.innerHTML = '';
                               },
+                            });
+                          },
+                        },
+                      ],
+                    },
+                    {
+                      title: 'Correo Saliente (SMTP)',
+                      fields: [
+                        { name: 'smtp_enabled', label: 'Habilitar envío de correos SMTP', type: 'checkbox' },
+                        { name: 'smtp_host', label: 'Servidor SMTP (Host)', type: 'text', placeholder: 'smtp.gmail.com' },
+                        { name: 'smtp_port', label: 'Puerto', type: 'number', min: 1, max: 65535, placeholder: '587' },
+                        {
+                          name: 'smtp_secure',
+                          label: 'Seguridad',
+                          type: 'select',
+                          options: [
+                            { value: 'starttls', label: 'STARTTLS (Puerto 587)' },
+                            { value: 'tls', label: 'SSL / TLS implícito (Puerto 465)' },
+                            { value: 'none', label: 'Sin cifrado (Relay local / 25)' },
+                          ],
+                        },
+                        { name: 'smtp_user', label: 'Usuario SMTP', type: 'text', placeholder: 'notificaciones@miempresa.com' },
+                        { name: 'smtp_pass', label: 'Contraseña / App Password', type: 'password', placeholder: '••••••••' },
+                        { name: 'smtp_from_name', label: 'Nombre remitente', type: 'text', placeholder: 'Mi Empresa SRL' },
+                        { name: 'smtp_from_email', label: 'Email remitente', type: 'email', placeholder: 'facturacion@miempresa.com' },
+                        { name: 'smtp_test_to', label: 'Email destino para prueba (opcional)', type: 'email', placeholder: 'tu-correo@ejemplo.com' },
+                        {
+                          name: 'smtp_test_action',
+                          label: 'Verificación SMTP',
+                          type: 'custom',
+                          render: (hostEl) => {
+                            hostEl.innerHTML = `<button type="button" class="btn btn-secondary" id="btn-test-smtp">Probar conexión SMTP</button>`;
+                            const btn = hostEl.querySelector('#btn-test-smtp');
+                            btn?.addEventListener('click', async () => {
+                              btn.disabled = true;
+                              btn.textContent = 'Probando...';
+                              try {
+                                const res = await api('/api/config/smtp/test', {
+                                  method: 'POST',
+                                  body: {
+                                    smtp_host: state.smtp_host,
+                                    smtp_port: Number(state.smtp_port || 587),
+                                    smtp_secure: state.smtp_secure,
+                                    smtp_user: state.smtp_user,
+                                    smtp_pass: state.smtp_pass,
+                                    smtp_from_name: state.smtp_from_name,
+                                    smtp_from_email: state.smtp_from_email,
+                                    test_to: state.smtp_test_to || '',
+                                  },
+                                });
+                                toast(res.message || 'Conexión SMTP exitosa');
+                              } catch (err) {
+                                toast(err.message || 'Error al probar SMTP', true);
+                              } finally {
+                                btn.disabled = false;
+                                btn.textContent = 'Probar conexión SMTP';
+                              }
                             });
                           },
                         },

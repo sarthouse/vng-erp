@@ -1,4 +1,5 @@
 import { json, parseBody } from './http.js';
+import { requirePasswordConfirmation } from '../middlewares/security.js';
 import { defaultCrmPipelineService } from '../services/crm/crmPipelineService.js';
 import { defaultCrmComunicacionesService } from '../services/crm/crmComunicacionesService.js';
 import { defaultCrmAnalyticsService } from '../services/crm/crmAnalyticsService.js';
@@ -73,6 +74,7 @@ export async function handleCrmRoutes(req, res, pathname, user = null) {
 
     if (pathname === '/api/crm/canales' && req.method === 'PUT') {
       const b = await parseBody(req);
+      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'guardar credenciales de canales CRM' })) return true;
       json(res, 200, defaultCrmComunicacionesService.saveCanalConfig(b, user));
       return true;
     }

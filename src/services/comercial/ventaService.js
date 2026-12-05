@@ -343,6 +343,10 @@ export class VentaService {
       external_source: (b.external_source || '').trim(),
       external_id: (b.external_id || '').trim(),
       woo_id: b.woo_id ? Number(b.woo_id) : null,
+      afip_concepto: [1, 2, 3].includes(Number(b.afip_concepto)) ? Number(b.afip_concepto) : 1,
+      afip_fch_serv_desde: String(b.afip_fch_serv_desde || '').trim(),
+      afip_fch_serv_hasta: String(b.afip_fch_serv_hasta || '').trim(),
+      afip_can_mis_mon_ext: ['S', 'N'].includes(b.afip_can_mis_mon_ext) ? b.afip_can_mis_mon_ext : 'N',
       observaciones: (b.observaciones || '').trim(),
     }, user);
 
@@ -479,6 +483,10 @@ export class VentaService {
       iva_monto: ivaMonto,
       otros_impuestos_monto: otrosImpuestosMonto,
       total,
+      afip_concepto: b.afip_concepto !== undefined && [1, 2, 3].includes(Number(b.afip_concepto)) ? Number(b.afip_concepto) : prev.afip_concepto,
+      afip_fch_serv_desde: b.afip_fch_serv_desde !== undefined ? String(b.afip_fch_serv_desde || '').trim() : prev.afip_fch_serv_desde,
+      afip_fch_serv_hasta: b.afip_fch_serv_hasta !== undefined ? String(b.afip_fch_serv_hasta || '').trim() : prev.afip_fch_serv_hasta,
+      afip_can_mis_mon_ext: b.afip_can_mis_mon_ext !== undefined && ['S', 'N'].includes(b.afip_can_mis_mon_ext) ? b.afip_can_mis_mon_ext : prev.afip_can_mis_mon_ext,
       observaciones: b.observaciones !== undefined ? b.observaciones.trim() : prev.observaciones,
     }, user);
 

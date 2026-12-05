@@ -5,6 +5,7 @@ import * as activoSvc from '../services/finanzas/activoFijoService.js';
 import { COMPROBANTES_AR } from '../services/afip/fiscalRules.js';
 import { getPagoById } from '../services/finanzas/tesoreriaService.js';
 import { generateRetencionPdf } from '../services/print/retencionPdfService.js';
+import { requirePasswordConfirmation } from '../middlewares/security.js';
 import { json, parseBody } from './http.js';
 
 export async function handleFiscalRoutes(req, res, pathname, user = null) {
@@ -277,13 +278,18 @@ export async function handleFiscalRoutes(req, res, pathname, user = null) {
     return true;
   }
   if (pathname === '/api/contabilidad/cierres' && req.method === 'POST') {
-    try { json(res, 201, contAvSvc.ejecutarCierreEjercicio(await parseBody(req))); }
-    catch (e) { json(res, 400, { error: e.message }); }
+    try {
+      const b = await parseBody(req);
+      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'ejecutar cierre de ejercicio' })) return true;
+      json(res, 201, contAvSvc.ejecutarCierreEjercicio(b));
+    } catch (e) { json(res, 400, { error: e.message }); }
     return true;
   }
   const cierreReabrirMatch = pathname.match(/^\/api\/contabilidad\/cierres\/(\d+)\/reabrir$/);
   if (cierreReabrirMatch && req.method === 'POST') {
     try {
+      const b = await parseBody(req);
+      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'reabrir cierre de ejercicio' })) return true;
       contAvSvc.reabrirCierreEjercicio(Number(cierreReabrirMatch[1]));
       json(res, 200, { ok: true });
     } catch (e) { json(res, 400, { error: e.message }); }

@@ -12,6 +12,8 @@ import {
   TIPOS_OPERACION_STOCK,
   ORIGENES_FLUJO_CAJA,
   FRECUENCIAS_FLUJO,
+  CARACTERES_DOCUMENTO,
+  CLASES_DOCUMENTO,
 } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { listProductos } from '../inventario/productoService.js';
@@ -242,11 +244,90 @@ export function getFlujoOperativo() {
   };
 }
 
-export function getDashboardSummary() {
+function resolveDashboardPeriodo(periodo = 'mes', desde = '', hasta = '') {
+  const localNow = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
+  const hoy = localNow.toISOString().slice(0, 10);
+  const key = ['hoy', '7d', 'mes', 'anio', 'todo', 'custom'].includes(periodo) ? periodo : 'mes';
+  if (key === 'custom' || (desde || hasta)) {
+    return { key: 'custom', desde: String(desde || '').slice(0, 10), hasta: String(hasta || '').slice(0, 10), hoy };
+  }
+  if (key === 'hoy') return { key, desde: hoy, hasta: hoy, hoy };
+  if (key === '7d') {
+    const d7 = new Date(localNow);
+    d7.setUTCDate(d7.getUTCDate() - 6);
+    return { key, desde: d7.toISOString().slice(0, 10), hasta: hoy, hoy };
+  }
+  if (key === 'mes') return { key, desde: `${hoy.slice(0, 7)}-01`, hasta: hoy, hoy };
+  if (key === 'anio') return { key, desde: `${hoy.slice(0, 4)}-01-01`, hasta: hoy, hoy };
+  return { key: 'todo', desde: '', hasta: '', hoy };
+}
+
+function inFechaRange(fecha, desde, hasta) {
+  const f = String(fecha || '').slice(0, 10);
+  if (!f) return false;
+  if (desde && f < desde) return false;
+  if (hasta && f > hasta) return false;
+  return true;
+}
+
+export function getDashboardSummary({ periodo = 'mes', desde = '', hasta = '' } = {}) {
   const flujo = getFlujoOperativo();
+  const rango = resolveDashboardPeriodo(periodo, desde, hasta);
   const cmpRepo = new BaseRepository({ model: MODELS.compras });
   const opRepo = new BaseRepository({ model: MODELS.operaciones_stock });
   const vtaRepo = new BaseRepository({ model: MODELS.ventas });
+
+  const ventasActivas = vtaRepo.query()
+    .select('total, clase_documento, caracter, fecha')
+    .whereIn('estado', [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA])
+    .all();
+
+  const calcNetoVenta = (v) => (v.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? -Math.abs(Number(v.total || 0)) : Number(v.total || 0));
+  const ventasHoyRows = ventasActivas.filter(v => String(v.fecha || '').slice(0, 10) === rango.hoy);
+  const ventasPeriodoRows = ventasActivas.filter(v => inFechaRange(v.fecha, rango.desde, rango.hasta));
+  const factHoyRows = ventasHoyRows.filter(v => v.caracter === CARACTERES_DOCUMENTO.FISCAL);
+  const factPeriodoRows = ventasPeriodoRows.filter(v => v.caracter === CARACTERES_DOCUMENTO.FISCAL);
+
+  const cobrosConfirmados = cobroRepo.query()
+    .select('monto, fecha')
+    .where('estado', ESTADOS_COBRO.CONFIRMADO)
+    .all();
+  const cobrosHoyRows = cobrosConfirmados.filter(c => String(c.fecha || '').slice(0, 10) === rango.hoy);
+  const cobrosPeriodoRows = cobrosConfirmados.filter(c => inFechaRange(c.fecha, rango.desde, rango.hasta));
+
+  const pagosConfirmados = pagoRepo.query()
+    .select('monto, fecha')
+    .where('estado', ESTADOS_PAGO.CONFIRMADO)
+    .all();
+  const pagosHoyRows = pagosConfirmados.filter(p => String(p.fecha || '').slice(0, 10) === rango.hoy);
+  const pagosPeriodoRows = pagosConfirmados.filter(p => inFechaRange(p.fecha, rango.desde, rango.hasta));
+
+  const comprasConfirmadas = cmpRepo.query()
+    .select('total, fecha')
+    .where('estado', ESTADOS_COMPRA.CONFIRMADO)
+    .all();
+  const comprasPeriodoRows = comprasConfirmadas.filter(c => inFechaRange(c.fecha, rango.desde, rango.hasta));
+
+  const sumBy = (rows, fn) => Number(rows.reduce((acc, r) => acc + fn(r), 0).toFixed(2));
+  const kpis_periodo = {
+    ventas_hoy: sumBy(ventasHoyRows, calcNetoVenta),
+    ventas_hoy_cantidad: ventasHoyRows.length,
+    ventas_periodo: sumBy(ventasPeriodoRows, calcNetoVenta),
+    ventas_periodo_cantidad: ventasPeriodoRows.length,
+    facturacion_hoy: sumBy(factHoyRows, calcNetoVenta),
+    facturacion_periodo: sumBy(factPeriodoRows, calcNetoVenta),
+    facturacion_periodo_cantidad: factPeriodoRows.length,
+    cobros_hoy: sumBy(cobrosHoyRows, c => Number(c.monto || 0)),
+    cobros_hoy_cantidad: cobrosHoyRows.length,
+    cobros_periodo: sumBy(cobrosPeriodoRows, c => Number(c.monto || 0)),
+    cobros_periodo_cantidad: cobrosPeriodoRows.length,
+    pagos_hoy: sumBy(pagosHoyRows, p => Number(p.monto || 0)),
+    pagos_hoy_cantidad: pagosHoyRows.length,
+    pagos_periodo: sumBy(pagosPeriodoRows, p => Number(p.monto || 0)),
+    pagos_periodo_cantidad: pagosPeriodoRows.length,
+    compras_periodo: sumBy(comprasPeriodoRows, c => Number(c.total || 0)),
+    compras_periodo_cantidad: comprasPeriodoRows.length,
+  };
 
   const borradores = {
     compras: cmpRepo.query().where('estado', ESTADOS_COMPRA.BORRADOR).count(),
@@ -276,6 +357,8 @@ export function getDashboardSummary() {
 
   return {
     ...flujo,
+    periodo: rango,
+    kpis_periodo,
     borradores,
     stock_bajo_minimo,
     ordenes_activas_list,

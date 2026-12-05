@@ -1,0 +1,274 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
+
+import { initDb, runWithDatabase, closeConnection, getDbPath, db } from '../src/db.js';
+import { handleApi } from '../src/routes/api.js';
+import * as authSvc from '../src/services/auth/authService.js';
+import * as configSvc from '../src/services/config/configService.js';
+import { SmtpService } from '../src/services/config/smtpService.js';
+import { applySecurityHeaders } from '../src/middlewares/security.js';
+import { encryptSecret, decryptSecret, isEncryptedSecret } from '../src/core/cryptoVault.js';
+
+async function withIsolatedDb(fn) {
+  const dbName = `test_smtp_reauth_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  initDb(dbName);
+  try {
+    return await runWithDatabase(dbName, () => fn(dbName));
+  } finally {
+    closeConnection(dbName);
+    for (const ext of ['', '-shm', '-wal']) {
+      try { fs.rmSync(`${getDbPath(dbName)}${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore */ }
+    }
+  }
+}
+
+function createMockReq({ method = 'GET', url = '/', headers = {}, body = null } = {}) {
+  const chunks = body !== null && body !== undefined ? [Buffer.from(JSON.stringify(body), 'utf8')] : [];
+  const req = Readable.from(chunks);
+  req.method = method;
+  req.url = url;
+  req.headers = { host: 'localhost:3000', ...headers };
+  req.socket = { remoteAddress: '127.0.0.1' };
+  return req;
+}
+
+function createMockRes() {
+  const res = {
+    statusCode: 200,
+    headers: {},
+    body: '',
+    setHeader(k, v) { res.headers[k.toLowerCase()] = v; },
+    writeHead(status, hdrs = {}) {
+      res.statusCode = status;
+      for (const [k, v] of Object.entries(hdrs)) res.setHeader(k, v);
+    },
+    end(chunk = '') {
+      res.body += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk || '');
+    },
+  };
+  return res;
+}
+
+function createFakeSmtpTransport({ rejectAuth = false } = {}) {
+  const sentTranscript = [];
+  let inData = false;
+
+  const makeSocket = () => {
+    const sock = new EventEmitter();
+    sock.setEncoding = () => {};
+    sock.end = () => {};
+    sock.destroy = () => {};
+    sock.write = (chunk) => {
+      const text = String(chunk);
+      sentTranscript.push(text);
+      queueMicrotask(() => {
+        if (inData) {
+          if (text.endsWith('\r\n.\r\n')) {
+            inData = false;
+            sock.emit('data', '250 2.0.0 OK queued\r\n');
+          }
+          return;
+        }
+        const cmd = text.trim();
+        if (cmd.startsWith('EHLO ')) {
+          sock.emit('data', '250-smtp.test.local\r\n250-STARTTLS\r\n250 AUTH PLAIN LOGIN\r\n');
+        } else if (cmd === 'STARTTLS') {
+          sock.emit('data', '220 Ready to start TLS\r\n');
+        } else if (cmd.startsWith('AUTH PLAIN ')) {
+          if (rejectAuth) sock.emit('data', '535 5.7.8 Authentication credentials invalid\r\n');
+          else sock.emit('data', '235 2.7.0 Authentication successful\r\n');
+        } else if (cmd.startsWith('MAIL FROM:') || cmd.startsWith('RCPT TO:')) {
+          sock.emit('data', '250 2.1.0 OK\r\n');
+        } else if (cmd === 'DATA') {
+          inData = true;
+          sock.emit('data', '354 End data with <CR><LF>.<CR><LF>\r\n');
+        } else if (cmd === 'QUIT') {
+          sock.emit('data', '221 2.0.0 Bye\r\n');
+        }
+      });
+    };
+    return sock;
+  };
+
+  return {
+    sentTranscript,
+    connectFn: () => {
+      const sock = makeSocket();
+      queueMicrotask(() => sock.emit('data', '220 smtp.test.local ESMTP\r\n'));
+      return sock;
+    },
+    upgradeTlsFn: () => makeSocket(),
+  };
+}
+
+test('SMTP nativo: STARTTLS, AUTH PLAIN, MIME con adjunto y dot-stuffing sin librerías externas', async () => {
+  await withIsolatedDb(async () => {
+    configSvc.updateEmpresaConfig({
+      smtp_enabled: 1,
+      smtp_host: 'smtp.test.local',
+      smtp_port: 587,
+      smtp_secure: 'starttls',
+      smtp_user: 'facturacion@test.local',
+      smtp_pass: 'secreto-smtp-123',
+      smtp_from_name: 'Vanguard Test',
+      smtp_from_email: 'facturacion@test.local',
+    });
+
+    const sanitized = configSvc.getEmpresaConfig(1);
+    assert.equal(sanitized.smtp_pass, undefined);
+    assert.equal(sanitized.smtp_has_pass, true);
+
+    const rawDbPass = db.prepare('SELECT smtp_pass FROM empresas WHERE id = 1').get()?.smtp_pass;
+    assert.ok(isEncryptedSecret(rawDbPass), 'smtp_pass debe almacenarse cifrado en SQLite');
+    assert.notEqual(rawDbPass, 'secreto-smtp-123');
+
+    // Reenviar máscara preserva la contraseña real
+    configSvc.updateEmpresaConfig({ smtp_pass: '••••••••', smtp_from_name: 'Vanguard Editado' });
+
+    const transport = createFakeSmtpTransport();
+    const svc = new SmtpService({ connectFn: transport.connectFn, upgradeTlsFn: transport.upgradeTlsFn });
+    assert.equal(svc.getRawConfig(1).smtp_pass, 'secreto-smtp-123');
+
+    const res = await svc.sendMail({
+      to: 'cliente@ejemplo.com',
+      subject: 'Factura Electrónica FA-A 0001-00000042',
+      text: '.linea con punto inicial\nSegunda línea',
+      html: '<p>Adjuntamos su comprobante.</p>',
+      attachments: [{ filename: 'factura.pdf', content: Buffer.from('%PDF-1.4\n'), contentType: 'application/pdf' }],
+    });
+
+    assert.equal(res.ok, true);
+    const full = transport.sentTranscript.join('');
+    assert.ok(full.includes('STARTTLS\r\n'));
+    assert.ok(full.includes('AUTH PLAIN '));
+    assert.ok(full.includes('MAIL FROM:<facturacion@test.local>\r\n'));
+    assert.ok(full.includes('RCPT TO:<cliente@ejemplo.com>\r\n'));
+    assert.ok(full.includes('multipart/mixed'));
+    assert.ok(full.includes('filename="factura.pdf"'));
+    assert.ok(full.includes('QUIT\r\n'));
+  });
+});
+
+test('SMTP nativo: testConnection reporta fallo 535 ante credenciales inválidas', async () => {
+  await withIsolatedDb(async () => {
+    const transport = createFakeSmtpTransport({ rejectAuth: true });
+    const svc = new SmtpService({ connectFn: transport.connectFn, upgradeTlsFn: transport.upgradeTlsFn });
+
+    await assert.rejects(
+      () => svc.testConnection({
+        smtp_host: 'smtp.test.local',
+        smtp_port: 587,
+        smtp_secure: 'starttls',
+        smtp_user: 'bad@test.local',
+        smtp_pass: 'wrong',
+        smtp_from_email: 'bad@test.local',
+      }),
+      /535/
+    );
+  });
+});
+
+test('Recupero de contraseña: usa fallback a consola cuando SMTP no está habilitado', async () => {
+  await withIsolatedDb(async () => {
+    authSvc.setupInitialAdmin({
+      username: 'admin',
+      nombre: 'Admin',
+      email: 'admin@vanguard.local',
+      password: 'Password123',
+    });
+
+    const out = await authSvc.requestPasswordReset({
+      identifier: 'admin@vanguard.local',
+      baseUrl: 'http://localhost:3000',
+    });
+    assert.equal(out.ok, true);
+    assert.equal(out.sent_via, 'console');
+  });
+});
+
+test('Re-autenticación por contraseña: exige contraseña actual en operaciones críticas y valida correctamente', async () => {
+  await withIsolatedDb(async () => {
+    authSvc.setupInitialAdmin({
+      username: 'admin',
+      nombre: 'Admin',
+      email: 'admin@vanguard.local',
+      password: 'MiClaveSegura99',
+    });
+    const loginRes = authSvc.login({ username: 'admin', password: 'MiClaveSegura99' });
+    const cookieHeader = `calc_sid=${encodeURIComponent(loginRes.token)}`;
+
+    // 1. Sin contraseña de confirmación -> 403 con requires_password_confirm=true
+    const resMissing = createMockRes();
+    await handleApi(
+      createMockReq({
+        method: 'PUT',
+        url: '/api/afip/entorno',
+        headers: { cookie: cookieHeader },
+        body: { entorno: 'homologacion' },
+      }),
+      resMissing,
+      '/api/afip/entorno'
+    );
+    assert.equal(resMissing.statusCode, 403);
+    const dataMissing = JSON.parse(resMissing.body);
+    assert.equal(dataMissing.requires_password_confirm, true);
+
+    // 2. Con contraseña incorrecta -> 403
+    const resWrong = createMockRes();
+    await handleApi(
+      createMockReq({
+        method: 'PUT',
+        url: '/api/afip/entorno',
+        headers: { cookie: cookieHeader, 'x-confirm-password': 'ClaveEquivocada' },
+        body: { entorno: 'homologacion' },
+      }),
+      resWrong,
+      '/api/afip/entorno'
+    );
+    assert.equal(resWrong.statusCode, 403);
+
+    // 3. Con contraseña correcta en header -> 200
+    const resOk = createMockRes();
+    await handleApi(
+      createMockReq({
+        method: 'PUT',
+        url: '/api/afip/entorno',
+        headers: { cookie: cookieHeader, 'x-confirm-password': 'MiClaveSegura99' },
+        body: { entorno: 'homologacion' },
+      }),
+      resOk,
+      '/api/afip/entorno'
+    );
+    assert.equal(resOk.statusCode, 200);
+
+    // 4. Ajuste de cuenta en tesorería sin contraseña -> 403 requires_password_confirm
+    const resTes = createMockRes();
+    await handleApi(
+      createMockReq({
+        method: 'POST',
+        url: '/api/tesoreria/cuentas/1/ajuste',
+        headers: { cookie: cookieHeader },
+        body: { monto: 500, motivo: 'Arqueo' },
+      }),
+      resTes,
+      '/api/tesoreria/cuentas/1/ajuste'
+    );
+    assert.equal(resTes.statusCode, 403);
+    assert.equal(JSON.parse(resTes.body).requires_password_confirm, true);
+  });
+});
+
+test('Mitigación de seguridad: CryptoVault AES-256-GCM y header Content-Security-Policy', () => {
+  const cipher = encryptSecret('clave-super-secreta');
+  assert.ok(isEncryptedSecret(cipher));
+  assert.equal(decryptSecret(cipher), 'clave-super-secreta');
+  assert.equal(decryptSecret('texto-plano-legado'), 'texto-plano-legado');
+
+  const mockRes = createMockRes();
+  applySecurityHeaders(mockRes);
+  assert.ok(mockRes.headers['content-security-policy']?.includes("default-src 'self'"));
+  assert.equal(mockRes.headers['x-frame-options'], 'DENY');
+});

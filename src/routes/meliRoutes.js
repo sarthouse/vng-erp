@@ -1,4 +1,5 @@
 import { json, parseBody } from './http.js';
+import { requirePasswordConfirmation } from '../middlewares/security.js';
 import {
   getMeliConfig,
   saveMeliConfig,
@@ -41,7 +42,9 @@ export async function handleMeliRoutes(req, res, pathname, user) {
       return send(200, getMeliConfig({ unmask: false, tienda_id: tiendaId }));
     }
     if (pathname === '/api/meli/config' && req.method === 'PUT') {
-      return send(200, saveMeliConfig(await parseBody(req), user));
+      const b = await parseBody(req);
+      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'guardar credenciales de Mercado Libre' })) return true;
+      return send(200, saveMeliConfig(b, user));
     }
     if (pathname === '/api/meli/config/test' && req.method === 'POST') {
       return send(200, await testMeliConnection());

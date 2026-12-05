@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Auditoría de arquitectura y SSOT
+        run: node scripts/auditRules.mjs
+
+      - name: Auditoría de seguridad
+        run: node scripts/securityAudit.mjs
+
+      - name: Suite de tests (node --test)
+        run: node --test tests/*.test.js

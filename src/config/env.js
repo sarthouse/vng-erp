@@ -28,10 +28,25 @@ function loadDotEnv() {
 
 loadDotEnv();
 
-const fallbackSecret = crypto.randomBytes(32).toString('hex');
-if (!process.env.SECRET_TOKEN) {
-  console.warn('[ENV] SECRET_TOKEN no está definido en .env; usando secreto efímero en memoria.');
+function ensurePersistentSecret() {
+  if (process.env.SECRET_TOKEN) return process.env.SECRET_TOKEN;
+  const generated = crypto.randomBytes(32).toString('hex');
+  const isTestRun = Boolean(process.env.NODE_TEST_CONTEXT) || process.env.NODE_ENV === 'test';
+  if (!isTestRun) {
+    try {
+      const prefix = fs.existsSync(ENV_PATH) && !fs.readFileSync(ENV_PATH, 'utf8').endsWith('\n') ? '\n' : '';
+      fs.appendFileSync(ENV_PATH, `${prefix}SECRET_TOKEN=${generated}\n`, { encoding: 'utf8', mode: 0o600 });
+      process.env.SECRET_TOKEN = generated;
+      console.log('[ENV] SECRET_TOKEN generado y guardado en .env para persistir sesiones y cifrado.');
+      return generated;
+    } catch {
+      console.warn('[ENV] No se pudo escribir SECRET_TOKEN en .env; usando secreto efímero en memoria.');
+    }
+  }
+  return generated;
 }
+
+const resolvedSecret = ensurePersistentSecret();
 
 export const ENV = {
   PORT: Number(process.env.PORT) || 3000,
@@ -39,7 +54,7 @@ export const ENV = {
     .split(',')
     .map(s => s.trim().toLowerCase())
     .filter(Boolean),
-  SECRET_TOKEN: process.env.SECRET_TOKEN || fallbackSecret,
+  SECRET_TOKEN: resolvedSecret,
   DB_MASTER_KEY: process.env.DB_MASTER_KEY || '',
   DEFAULT_DB: (process.env.DEFAULT_DB || 'database').replace(/[^a-zA-Z0-9_-]/g, '') || 'database',
   COOKIE_SECURE: String(process.env.COOKIE_SECURE || '').toLowerCase() === 'true',
@@ -48,6 +63,11 @@ export const ENV = {
   LOG_TO_FILE: String(process.env.LOG_TO_FILE || 'true').toLowerCase() !== 'false',
   LOG_DIR: process.env.LOG_DIR ? path.resolve(ROOT_DIR, process.env.LOG_DIR) : path.join(ROOT_DIR, 'logs'),
 };
+
+const hasExternalHost = ENV.ALLOWED_HOSTS.some(h => h !== 'localhost' && h !== '127.0.0.1');
+if (hasExternalHost && !ENV.COOKIE_SECURE) {
+  console.warn('[ENV][ADVERTENCIA] ALLOWED_HOSTS incluye hosts externos sin COOKIE_SECURE=true. Usá HTTPS + reverse proxy y activá COOKIE_SECURE=true.');
+}
 
 export function isAllowedHost(hostHeader) {
   if (ENV.ALLOWED_HOSTS.includes('*')) return true;

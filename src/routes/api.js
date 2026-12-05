@@ -63,7 +63,7 @@ export async function handleApi(req, res, pathname) {
   const hasAny = (perms) => perms.some(p => authSvc.hasPermission(user, p));
   const isWrite = req.method !== 'GET';
   if ((pathname.startsWith('/api/permisos') || pathname.startsWith('/api/grupos') || pathname.startsWith('/api/usuarios')) && deny('sistema.usuarios')) return;
-  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/config/puntos-venta') || pathname.startsWith('/api/config/empresas') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/config/tipos-comprobante') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/json/') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
+  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/config/puntos-venta') || pathname.startsWith('/api/config/empresas') || pathname.startsWith('/api/config/smtp') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/config/tipos-comprobante') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/json/') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
   if (pathname === '/api/afip/csr/download' && deny('sistema.config')) return;
   if (pathname.startsWith('/api/contactos')) {
     if (isWrite) {
@@ -238,7 +238,7 @@ export async function handleApi(req, res, pathname) {
   if (await handleVentasRoutes(req, res, pathname, user)) return;
   if (await handleTesoreriaRoutes(req, res, pathname, user)) return;
   if (await handleContactosRoutes(req, res, pathname)) return;
-  if (await handleFiscalRoutes(req, res, pathname)) return;
+  if (await handleFiscalRoutes(req, res, pathname, user)) return;
   if (await handleNominaRoutes(req, res, pathname, user)) return;
   if (await handleTareaRoutes(req, res, pathname, user)) return;
   if (await handleWooRoutes(req, res, pathname, user)) return;

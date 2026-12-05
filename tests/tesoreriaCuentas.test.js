@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { db, initDb, runWithDatabase, closeConnection } from '../src/db.js';
 import * as tesSvc from '../src/services/finanzas/tesoreriaService.js';
+import * as contactoSvc from '../src/services/comercial/contactoService.js';
+import * as ventaSvc from '../src/services/comercial/ventaService.js';
 
 const TEST_DB = 'test_suite_tes_cuentas';
 
@@ -65,5 +67,77 @@ test('Tesorería Cuentas: apertura, ajuste de saldo y transferencia generan asie
     assert.ok(trAsiento.diario_id !== null, 'La transferencia debe asociarse a un diario');
     assert.equal(tesSvc.recalcCuentaSaldo(ctaId), 20000);
     assert.equal(tesSvc.recalcCuentaSaldo(cajaId), 4500);
+  });
+});
+
+test('Dashboard Summary: calcula ventas del día, facturación fiscal, cobros, pagos y filtra por período', (t) => {
+  cleanupDb();
+  initDb(TEST_DB);
+  t.after(() => cleanupDb());
+
+  runWithDatabase(TEST_DB, () => {
+    const cliId = contactoSvc.createContacto({ nombre: 'Cliente Dash', es_cliente: 1, es_proveedor: 1, condicion_iva: 'Consumidor Final' });
+    const ctaId = tesSvc.createCuenta({ nombre: 'Caja Dash', tipo: 'efectivo', saldo_inicial: 50000 });
+    const hoy = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+    // Venta fiscal hoy ($1000) + venta no fiscal hoy ($300) + venta fiscal mes anterior ($500)
+    ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FA-B',
+      fecha: hoy,
+      neto: 1000,
+      total: 1000,
+      estado: 'Confirmada',
+    });
+    ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'interno',
+      tipo_comprobante: 'NV',
+      fecha: hoy,
+      neto: 300,
+      total: 300,
+      estado: 'Confirmada',
+    });
+    ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FA-B',
+      fecha: '2026-01-10',
+      neto: 500,
+      total: 500,
+      estado: 'Confirmada',
+    });
+
+    tesSvc.createCobro({
+      contacto_id: cliId,
+      cuenta_id: ctaId,
+      metodo: 'Efectivo',
+      fecha: hoy,
+      monto: 750,
+      estado: 'Confirmado',
+    });
+    tesSvc.createPago({
+      contacto_id: cliId,
+      cuenta_id: ctaId,
+      metodo: 'Efectivo',
+      fecha: hoy,
+      monto: 200,
+      estado: 'Confirmado',
+    });
+
+    const dashHoy = tesSvc.getDashboardSummary({ periodo: 'hoy' });
+    assert.equal(dashHoy.kpis_periodo.ventas_hoy, 1300);
+    assert.equal(dashHoy.kpis_periodo.ventas_hoy_cantidad, 2);
+    assert.equal(dashHoy.kpis_periodo.facturacion_hoy, 1000);
+    assert.equal(dashHoy.kpis_periodo.facturacion_periodo, 1000);
+    assert.equal(dashHoy.kpis_periodo.cobros_periodo, 750);
+    assert.equal(dashHoy.kpis_periodo.pagos_periodo, 200);
+
+    const dashEnero = tesSvc.getDashboardSummary({ periodo: 'custom', desde: '2026-01-01', hasta: '2026-01-31' });
+    assert.equal(dashEnero.kpis_periodo.ventas_periodo, 500);
+    assert.equal(dashEnero.kpis_periodo.facturacion_periodo, 500);
+    assert.equal(dashEnero.kpis_periodo.cobros_periodo, 0);
+    assert.equal(dashEnero.kpis_periodo.ventas_hoy, 1300);
   });
 });

@@ -3,22 +3,92 @@ export function setOnUnauthorized(cb) {
   onUnauthorizedCb = cb;
 }
 
+function promptConfirmPassword(actionLabel = 'esta operación', errorMsg = '') {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;z-index:9999;';
+
+    const card = document.createElement('div');
+    card.className = 'modal-card';
+    card.style.cssText = 'background:var(--surface,#fff);color:var(--text,#0f172a);border:1px solid var(--border,#cbd5e1);border-radius:10px;padding:20px;width:min(400px,92vw);box-shadow:0 20px 45px rgba(0,0,0,.25);';
+
+    const title = document.createElement('h3');
+    title.textContent = 'Confirmar contraseña';
+    title.style.cssText = 'margin:0 0 8px 0;font-size:1rem;';
+
+    const desc = document.createElement('p');
+    desc.textContent = `Ingresá tu contraseña actual para confirmar ${actionLabel}.`;
+    desc.style.cssText = 'margin:0 0 12px 0;font-size:0.875rem;opacity:0.85;';
+
+    const errBox = document.createElement('p');
+    errBox.style.cssText = 'margin:0 0 10px 0;font-size:0.82rem;color:#dc2626;display:none;';
+    if (errorMsg) {
+      errBox.textContent = errorMsg;
+      errBox.style.display = 'block';
+    }
+
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.placeholder = 'Contraseña actual';
+    input.autocomplete = 'current-password';
+    input.style.cssText = 'width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid var(--border,#cbd5e1);border-radius:6px;margin-bottom:14px;font-size:0.95rem;';
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-secondary';
+    cancelBtn.textContent = 'Cancelar';
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'btn btn-primary';
+    okBtn.textContent = 'Confirmar';
+
+    const finish = (val) => {
+      backdrop.remove();
+      resolve(val);
+    };
+
+    cancelBtn.addEventListener('click', () => finish(null));
+    okBtn.addEventListener('click', () => finish(input.value || null));
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); finish(input.value || null); }
+      if (ev.key === 'Escape') { ev.preventDefault(); finish(null); }
+    });
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) finish(null);
+    });
+
+    actions.append(cancelBtn, okBtn);
+    card.append(title, desc, errBox, input, actions);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+    input.focus();
+  });
+}
+
 export async function api(url, options = {}) {
-  const { responseType = 'json', ...opts } = options;
+  const { responseType = 'json', _retriedConfirm = false, ...opts } = options;
+  const rawBody = opts.body;
+  let fetchBody = rawBody;
   if (
-    opts.body &&
-    typeof opts.body === 'object' &&
-    !(opts.body instanceof FormData) &&
-    !(opts.body instanceof Blob) &&
-    !(opts.body instanceof ArrayBuffer)
+    rawBody &&
+    typeof rawBody === 'object' &&
+    !(rawBody instanceof FormData) &&
+    !(rawBody instanceof Blob) &&
+    !(rawBody instanceof ArrayBuffer)
   ) {
-    opts.body = JSON.stringify(opts.body);
+    fetchBody = JSON.stringify(rawBody);
   }
   let res;
   try {
     res = await fetch(url, {
       headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
       ...opts,
+      body: fetchBody,
     });
   } catch (fetchErr) {
     const err = new Error('Sin conexión con el servidor. Verificá que el servidor esté activo e intentá nuevamente.');
@@ -32,8 +102,19 @@ export async function api(url, options = {}) {
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
+    if (res.status === 403 && data?.requires_password_confirm && !_retriedConfirm && typeof document !== 'undefined') {
+      const pw = await promptConfirmPassword(data.action || 'esta operación');
+      if (pw) {
+        return api(url, {
+          ...options,
+          _retriedConfirm: true,
+          headers: { ...(options.headers || {}), 'x-confirm-password': pw },
+        });
+      }
+    }
     const err = new Error(data.error || `Error ${res.status}`);
     err.status = res.status;
+    err.requiresPasswordConfirm = Boolean(data?.requires_password_confirm);
     throw err;
   }
   if (responseType === 'blob') return res.blob();

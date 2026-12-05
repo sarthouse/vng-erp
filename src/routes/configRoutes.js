@@ -3,7 +3,9 @@ import * as customFieldSvc from '../services/config/customFieldService.js';
 import * as importSvc from '../services/config/importService.js';
 import * as jsonExSvc from '../services/config/jsonExchangeService.js';
 import * as afipSvc from '../services/afip/afipService.js';
+import * as smtpSvc from '../services/config/smtpService.js';
 import { saveUploadedImage } from '../services/config/uploadService.js';
+import { requirePasswordConfirmation } from '../middlewares/security.js';
 import { json, parseBody, parseBinaryBody } from './http.js';
 
 export async function handleConfigRoutes(req, res, pathname, user = null) {
@@ -370,6 +372,7 @@ export async function handleConfigRoutes(req, res, pathname, user = null) {
   if (pathname === '/api/afip/generar-keys' && req.method === 'POST') {
     try {
       const b = await parseBody(req);
+      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'generar claves criptográficas AFIP' })) return true;
       json(res, 200, afipSvc.generarAfipKeys({ cn: b.cn || 'vanguard' }));
     } catch (e) { json(res, 400, { error: e.message }); }
     return true;
@@ -388,6 +391,7 @@ export async function handleConfigRoutes(req, res, pathname, user = null) {
   if (pathname === '/api/afip/subir-crt' && req.method === 'POST') {
     try {
       const b = await parseBody(req);
+      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'cargar certificado AFIP' })) return true;
       json(res, 200, afipSvc.guardarAfipCertificado(b.crt || ''));
     } catch (e) { json(res, 400, { error: e.message }); }
     return true;
@@ -395,6 +399,7 @@ export async function handleConfigRoutes(req, res, pathname, user = null) {
   if (pathname === '/api/afip/entorno' && req.method === 'PUT') {
     try {
       const b = await parseBody(req);
+      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'cambiar entorno AFIP' })) return true;
       json(res, 200, afipSvc.setAfipEntorno(b.entorno));
     } catch (e) { json(res, 400, { error: e.message }); }
     return true;
@@ -487,6 +492,17 @@ export async function handleConfigRoutes(req, res, pathname, user = null) {
       }
     } catch (e) {
       json(res, e.status || 400, { error: e.message || 'Error al subir imagen' });
+    }
+    return true;
+  }
+
+  if (pathname === '/api/config/smtp/test' && req.method === 'POST') {
+    const b = await parseBody(req);
+    try {
+      const result = await smtpSvc.testSmtpConnection(b, { testTo: b.test_to || '' });
+      json(res, 200, result);
+    } catch (e) {
+      json(res, 400, { error: e.message || 'No se pudo conectar al servidor SMTP' });
     }
     return true;
   }

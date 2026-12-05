@@ -277,3 +277,165 @@ test('WSFEv1 emitirFacturaAfip aprueba CAE, maneja rechazo Resultado=R y constat
     }
   });
 });
+
+test('WSFEv1 Producción: Tributos, CanMisMonExt (USD), Concepto Servicios, FCE Opcionales y lock de concurrencia', async () => {
+  await withIsolatedDb(async () => {
+    const { certPem, privateKeyPem } = createTestCertAndKey();
+    const emp = empresaRepo.findById(1);
+    const afipData = {
+      cuit: '30-71234567-9',
+      condicion_iva: 'Responsable Inscripto',
+      afip_entorno: 'homologacion',
+      afip_private_key: privateKeyPem,
+      afip_crt: certPem,
+      afip_cbu_fce: '2850590940090418135201',
+      afip_fce_opcion: 'SCA',
+    };
+    if (emp) empresaRepo.update(1, afipData);
+    else empresaRepo.create({ id: 1, razon_social: 'Empresa Test', ...afipData });
+    const empRepo2 = new BaseRepository({ model: MODELS.empresas });
+    if (empRepo2.findById(1)) empRepo2.update(1, afipData);
+
+    puntoVentaRepo.create({ numero: 2, nombre: 'PV2', es_electronica: 1, activo: 1 });
+    const cliId = contactoSvc.createContacto({
+      nombre: 'Cliente RI SA',
+      es_cliente: 1,
+      cuit: '30-60000001-8',
+      tipo_documento: 'CUIT',
+      condicion_iva: 'Responsable Inscripto',
+    });
+
+    // Venta 1: Servicios + USD + Percepción IIBB
+    const vServId = ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FA-A',
+      punto_venta: '0002',
+      fecha: '2026-12-01',
+      fecha_vencimiento: '2026-12-15',
+      moneda: 'USD',
+      tipo_cambio: 1050,
+      afip_concepto: 2,
+      afip_fch_serv_desde: '2026-12-01',
+      afip_fch_serv_hasta: '2026-12-31',
+      afip_can_mis_mon_ext: 'N',
+      neto: 100,
+      alicuota_iva: 21,
+      iva_monto: 21,
+      impuestos: [{
+        nombre: 'Percepción IIBB ARBA',
+        tipo: 'percepcion',
+        base: 100,
+        alicuota: 3,
+        monto: 3,
+      }],
+      total: 124,
+      estado: 'Confirmada',
+    });
+
+    // Venta 2: FCE-A
+    const vFceId = ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FCE-A',
+      punto_venta: '0002',
+      fecha: '2026-12-01',
+      fecha_vencimiento: '2026-12-31',
+      neto: 1000,
+      alicuota_iva: 21,
+      iva_monto: 210,
+      total: 1210,
+      estado: 'Confirmada',
+    });
+
+    // Ventas 3 y 4 para testear lock de concurrencia
+    const vConc1 = ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FA-A',
+      punto_venta: '0002',
+      fecha: '2026-12-01',
+      neto: 100,
+      alicuota_iva: 21,
+      iva_monto: 21,
+      total: 121,
+      estado: 'Confirmada',
+    });
+    const vConc2 = ventaSvc.createVenta({
+      contacto_id: cliId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FA-A',
+      punto_venta: '0002',
+      fecha: '2026-12-01',
+      neto: 200,
+      alicuota_iva: 21,
+      iva_monto: 42,
+      total: 242,
+      estado: 'Confirmada',
+    });
+
+    const capturedBodies = [];
+    let lastAuthNro = 10;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const bodyStr = String(opts?.body || '');
+      if (url.includes('LoginCms')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => `<soapenv:Envelope><soapenv:Body><loginCmsResponse><loginCmsReturn>&lt;loginTicketResponse&gt;&lt;credentials&gt;&lt;token&gt;TK&lt;/token&gt;&lt;sign&gt;SG&lt;/sign&gt;&lt;/credentials&gt;&lt;header&gt;&lt;expirationTime&gt;${new Date(Date.now() + 3600000).toISOString()}&lt;/expirationTime&gt;&lt;/header&gt;&lt;/loginTicketResponse&gt;</loginCmsReturn></loginCmsResponse></soapenv:Body></soapenv:Envelope>`,
+        };
+      }
+      if (bodyStr.includes('FECompUltimoAutorizado')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => `<soap:Envelope><soap:Body><FECompUltimoAutorizadoResponse><FECompUltimoAutorizadoResult><CbteNro>${lastAuthNro}</CbteNro></FECompUltimoAutorizadoResult></FECompUltimoAutorizadoResponse></soap:Body></soap:Envelope>`,
+        };
+      }
+      if (bodyStr.includes('FECAESolicitar')) {
+        capturedBodies.push(bodyStr);
+        lastAuthNro += 1;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => `<soap:Envelope><soap:Body><FECAESolicitarResponse><FECAESolicitarResult><FeDetResp><FECAEDetResponse><Resultado>A</Resultado><CAE>749900000000${lastAuthNro}</CAE><CAEFchVto>20261215</CAEFchVto></FECAEDetResponse></FeDetResp></FECAESolicitarResult></FECAESolicitarResponse></soap:Body></soap:Envelope>`,
+        };
+      }
+      throw new Error(`Fetch inesperado: ${url}`);
+    };
+
+    try {
+      await afipSvc.emitirFacturaAfip(vServId);
+      const xmlServ = capturedBodies[0];
+      assert.ok(xmlServ.includes('<ar:Concepto>2</ar:Concepto>'));
+      assert.ok(xmlServ.includes('<ar:FchServDesde>20261201</ar:FchServDesde>'));
+      assert.ok(xmlServ.includes('<ar:FchServHasta>20261231</ar:FchServHasta>'));
+      assert.ok(xmlServ.includes('<ar:FchVtoPago>20261215</ar:FchVtoPago>'));
+      assert.ok(xmlServ.includes('<ar:MonId>DOL</ar:MonId>'));
+      assert.ok(xmlServ.includes('<ar:CanMisMonExt>N</ar:CanMisMonExt>'));
+      assert.ok(xmlServ.includes('<ar:Tributos>'));
+      assert.ok(xmlServ.includes('<ar:Id>7</ar:Id>'));
+      assert.ok(xmlServ.includes('<ar:Importe>3.00</ar:Importe>'));
+
+      await afipSvc.emitirFacturaAfip(vFceId);
+      const xmlFce = capturedBodies[1];
+      assert.ok(xmlFce.includes('<ar:CbteTipo>201</ar:CbteTipo>'));
+      assert.ok(xmlFce.includes('<ar:Opcionales>'));
+      assert.ok(xmlFce.includes('<ar:Id>2101</ar:Id>'));
+      assert.ok(xmlFce.includes('<ar:Valor>2850590940090418135201</ar:Valor>'));
+      assert.ok(xmlFce.includes('<ar:Id>27</ar:Id>'));
+      assert.ok(xmlFce.includes('<ar:Valor>SCA</ar:Valor>'));
+
+      // Emisión concurrente en mismo PV + Tipo -> números correlativos sin colisión
+      const [c1, c2] = await Promise.all([
+        afipSvc.emitirFacturaAfip(vConc1),
+        afipSvc.emitirFacturaAfip(vConc2),
+      ]);
+      assert.notEqual(c1.cbte_nro, c2.cbte_nro);
+      assert.equal(Math.abs(c2.cbte_nro - c1.cbte_nro), 1);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
