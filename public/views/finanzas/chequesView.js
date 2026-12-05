@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_CHEQUE, ORIGENES_CHEQUE, MODALIDADES_CHEQUE, TIPOS_CUENTA_TESORERIA } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, renderActionBtn } from '../../lib/format.js';
 import {
   mountPageView,
@@ -23,9 +24,9 @@ export async function renderChequesView() {
 
     const hoyIso = new Date().toISOString().slice(0, 10);
     const en7Dias = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
-    const enCartera = cheques.filter(c => c.origen === 'terceros' && c.estado === 'En Cartera');
-    const depositados = cheques.filter(c => c.origen === 'terceros' && c.estado === 'Depositado');
-    const propiosEmitidos = cheques.filter(c => c.origen === 'propio' && c.estado === 'Emitido');
+    const enCartera = cheques.filter(c => c.origen === ORIGENES_CHEQUE.TERCEROS && c.estado === 'En Cartera');
+    const depositados = cheques.filter(c => c.origen === ORIGENES_CHEQUE.TERCEROS && c.estado === ESTADOS_CHEQUE.DEPOSITADO);
+    const propiosEmitidos = cheques.filter(c => c.origen === ORIGENES_CHEQUE.PROPIO && c.estado === 'Emitido');
     const vencen7 = cheques.filter(c => ['En Cartera', 'Depositado', 'Emitido'].includes(c.estado) && c.fecha_pago && c.fecha_pago <= en7Dias);
     const sumMonto = (arr) => arr.reduce((s, c) => s + Number(c.monto || 0), 0);
 
@@ -37,7 +38,7 @@ export async function renderChequesView() {
           numero: '',
           banco: '',
           monto: '',
-          modalidad: 'diferido',
+          modalidad: MODALIDADES_CHEQUE.DIFERIDO,
           fecha_emision: hoyIso,
           fecha_pago: hoyIso,
           librador_nombre: '',
@@ -119,8 +120,8 @@ export async function renderChequesView() {
           {
             label: 'Origen',
             render: c => `
-              <span class="badge ${c.origen === 'terceros' ? 'badge-info' : 'badge-warn'}">${c.origen === 'terceros' ? 'Tercero' : 'Propio'}</span>
-              <span class="muted sx-5a9b7a">${c.modalidad === 'comun' ? 'Común' : 'Diferido'}${c.echeq ? ' · E-Cheq' : ''}</span>
+              <span class="badge ${c.origen === ORIGENES_CHEQUE.TERCEROS ? 'badge-info' : 'badge-warn'}">${c.origen === ORIGENES_CHEQUE.TERCEROS ? 'Tercero' : 'Propio'}</span>
+              <span class="muted sx-5a9b7a">${c.modalidad === MODALIDADES_CHEQUE.COMUN ? 'Común' : 'Diferido'}${c.echeq ? ' · E-Cheq' : ''}</span>
             `,
           },
           {
@@ -159,10 +160,10 @@ export async function renderChequesView() {
             label: 'Acciones',
             render: c => `
               <div class="actions">
-                ${c.origen === 'terceros' && c.estado === 'En Cartera' ? renderActionBtn({ icon: 'send', title: 'Depositar cheque', variant: 'primary', attrs: { 'data-cheq-depositar': c.id } }) : ''}
-                ${c.origen === 'terceros' && c.estado === 'Depositado' ? renderActionBtn({ icon: 'confirm', title: 'Acreditar cheque', variant: 'primary', attrs: { 'data-cheq-acreditar': c.id } }) : ''}
-                ${c.origen === 'propio' && c.estado === 'Emitido' ? renderActionBtn({ icon: 'pay', title: 'Debitar cheque', variant: 'primary', attrs: { 'data-cheq-debitar': c.id } }) : ''}
-                ${!['Rechazado', 'Anulado'].includes(c.estado) ? renderActionBtn({ icon: 'cancel', title: 'Rechazar cheque', variant: 'danger', attrs: { 'data-cheq-rechazar': c.id } }) : ''}
+                ${c.origen === ORIGENES_CHEQUE.TERCEROS && c.estado === 'En Cartera' ? renderActionBtn({ icon: 'send', title: 'Depositar cheque', variant: 'primary', attrs: { 'data-cheq-depositar': c.id } }) : ''}
+                ${c.origen === ORIGENES_CHEQUE.TERCEROS && c.estado === ESTADOS_CHEQUE.DEPOSITADO ? renderActionBtn({ icon: 'confirm', title: 'Acreditar cheque', variant: 'primary', attrs: { 'data-cheq-acreditar': c.id } }) : ''}
+                ${c.origen === ORIGENES_CHEQUE.PROPIO && c.estado === 'Emitido' ? renderActionBtn({ icon: 'pay', title: 'Debitar cheque', variant: 'primary', attrs: { 'data-cheq-debitar': c.id } }) : ''}
+                ${![ESTADOS_CHEQUE.RECHAZADO, ESTADOS_CHEQUE.ANULADO].includes(c.estado) ? renderActionBtn({ icon: 'cancel', title: 'Rechazar cheque', variant: 'danger', attrs: { 'data-cheq-rechazar': c.id } }) : ''}
               </div>
             `,
           },
@@ -171,7 +172,7 @@ export async function renderChequesView() {
 
       tableWrap.querySelectorAll('[data-cheq-depositar]').forEach(btn => btn.addEventListener('click', () => {
         const ch = cheques.find(x => String(x.id) === String(btn.dataset.cheqDepositar));
-        const bancos = cuentas.filter(c => c.tipo !== 'efectivo');
+        const bancos = cuentas.filter(c => c.tipo !== TIPOS_CUENTA_TESORERIA.EFECTIVO);
         if (!bancos.length) { toast('No hay cuentas bancarias o billeteras configuradas', true); return; }
         createModal({
           title: `Depositar Cheque N° ${ch?.numero || ''}`,

@@ -606,3 +606,182 @@
   max-height: 56px;
   border-radius: var(--radius-sm);
 }
+
+/* ── Punto de Venta (POS) ── */
+.pos-session-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.pos-open-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.pos-layout {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 960px) {
+  .pos-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.pos-search-bar {
+  margin-bottom: 12px;
+}
+.pos-search-bar input {
+  width: 100%;
+  font-size: 1rem;
+  padding: 10px 12px;
+}
+.pos-prod-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+  gap: 10px;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+.pos-prod-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.1s ease;
+}
+.pos-prod-card:hover {
+  border-color: var(--color-primary);
+  transform: translateY(-1px);
+}
+.pos-prod-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  line-height: 1.25;
+}
+.pos-prod-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+.pos-prod-price {
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: var(--color-primary);
+}
+.pos-ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pos-ticket-header {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 10px;
+}
+.pos-ticket-header label,
+.pos-pay-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+}
+.pos-cart-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 36vh;
+  overflow-y: auto;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  padding: 10px 0;
+}
+.pos-cart-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pos-cart-info {
+  min-width: 0;
+  flex: 1;
+}
+.pos-cart-name {
+  font-weight: 500;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pos-cart-sku {
+  font-size: 0.75rem;
+}
+.pos-cart-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pos-cart-qty {
+  width: 54px;
+  text-align: center;
+  padding: 4px;
+}
+.pos-cart-sub {
+  min-width: 78px;
+  text-align: right;
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+.pos-pay-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pos-total-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.pos-total-amount {
+  font-size: 1.45rem;
+  color: var(--color-primary);
+}
+.pos-pay-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pos-vuelto-box {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+}
+.pos-afip-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+.pos-pay-btn {
+  width: 100%;
+  padding: 12px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.pos-empty {
+  padding: 20px;
+  text-align: center;
+}

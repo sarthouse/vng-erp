@@ -1,4 +1,5 @@
 import { api, toast, refreshKPIs } from '../../lib/api.js';
+import { ESTADOS_PEDIDO } from '../../lib/stateMachine.js';
 import { esc, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { showConfirmModal } from '../../lib/engine/index.js';
 import { renderDataTable } from '../../lib/engine/index.js';
@@ -44,15 +45,15 @@ export async function renderPedidosView() {
         label: 'Confirmar Borradores',
         variant: 'primary',
         confirm: (sel) => {
-          const n = sel.filter(p => p.estado === 'Borrador').length;
+          const n = sel.filter(p => p.estado === ESTADOS_PEDIDO.BORRADOR).length;
           return n ? `¿Confirmar ${n} pedido(s) en Borrador?` : null;
         },
         onClick: async (sel) => {
-          const targets = sel.filter(p => p.estado === 'Borrador');
+          const targets = sel.filter(p => p.estado === ESTADOS_PEDIDO.BORRADOR);
           if (!targets.length) { toast('No hay pedidos en Borrador en la selección', true); return; }
           let ok = 0; let errs = 0;
           for (const p of targets) {
-            try { await api(`/api/pedidos/${p.id}`, { method: 'PUT', body: JSON.stringify({ estado: 'Confirmado' }) }); ok++; }
+            try { await api(`/api/pedidos/${p.id}`, { method: 'PUT', body: JSON.stringify({ estado: ESTADOS_PEDIDO.CONFIRMADO }) }); ok++; }
             catch { errs++; }
           }
           toast(`${ok} confirmado(s)${errs ? `, ${errs} con error` : ''}`, errs > 0 && ok === 0);
@@ -64,11 +65,11 @@ export async function renderPedidosView() {
         id: 'cancelar',
         label: 'Cancelar seleccionados',
         confirm: (sel) => {
-          const n = sel.filter(p => !['Entregado', 'Cancelado'].includes(p.estado)).length;
+          const n = sel.filter(p => ![ESTADOS_PEDIDO.ENTREGADO, ESTADOS_PEDIDO.CANCELADO].includes(p.estado)).length;
           return n ? `¿Cancelar ${n} pedido(s) seleccionado(s)?` : null;
         },
         onClick: async (sel) => {
-          const targets = sel.filter(p => !['Entregado', 'Cancelado'].includes(p.estado));
+          const targets = sel.filter(p => ![ESTADOS_PEDIDO.ENTREGADO, ESTADOS_PEDIDO.CANCELADO].includes(p.estado));
           if (!targets.length) { toast('No hay pedidos cancelables en la selección', true); return; }
           let ok = 0; let errs = 0;
           for (const p of targets) {
@@ -92,11 +93,11 @@ export async function renderPedidosView() {
         label: 'Eliminar Borradores',
         variant: 'danger',
         confirm: (sel) => {
-          const n = sel.filter(p => p.estado === 'Borrador').length;
+          const n = sel.filter(p => p.estado === ESTADOS_PEDIDO.BORRADOR).length;
           return n ? `¿Eliminar ${n} borrador(es) seleccionado(s)?` : null;
         },
         onClick: async (sel) => {
-          const targets = sel.filter(p => p.estado === 'Borrador');
+          const targets = sel.filter(p => p.estado === ESTADOS_PEDIDO.BORRADOR);
           if (!targets.length) { toast('Solo se pueden eliminar pedidos en Borrador', true); return; }
           let ok = 0; let errs = 0;
           for (const p of targets) {
@@ -121,10 +122,10 @@ export async function renderPedidosView() {
           label: 'Acciones',
           render: p => `
             <div class="actions">
-              ${p.estado === 'Borrador' ? renderActionBtn({ icon: 'confirm', title: 'Confirmar pedido', variant: 'primary', attrs: { 'data-conf-ped': p.id, 'data-nro': p.pedido } }) : ''}
-              ${renderActionBtn({ icon: 'view', title: 'Ver detalle de pedido', variant: p.estado === 'Borrador' ? 'default' : 'primary', href: `/pedidos/${p.id}` })}
+              ${p.estado === ESTADOS_PEDIDO.BORRADOR ? renderActionBtn({ icon: 'confirm', title: 'Confirmar pedido', variant: 'primary', attrs: { 'data-conf-ped': p.id, 'data-nro': p.pedido } }) : ''}
+              ${renderActionBtn({ icon: 'view', title: 'Ver detalle de pedido', variant: p.estado === ESTADOS_PEDIDO.BORRADOR ? 'default' : 'primary', href: `/pedidos/${p.id}` })}
               ${renderActionBtn({ icon: 'edit', title: 'Editar pedido', href: `/pedidos/${p.id}/editar` })}
-              ${p.estado === 'Borrador' ? renderActionBtn({ icon: 'delete', title: 'Eliminar pedido', variant: 'danger', attrs: { 'data-del': p.id, 'data-nro': p.pedido } }) : ''}
+              ${p.estado === ESTADOS_PEDIDO.BORRADOR ? renderActionBtn({ icon: 'delete', title: 'Eliminar pedido', variant: 'danger', attrs: { 'data-del': p.id, 'data-nro': p.pedido } }) : ''}
             </div>
           `,
         },
@@ -136,7 +137,7 @@ export async function renderPedidosView() {
       try {
         await api(`/api/pedidos/${btn.dataset.confPed}`, {
           method: 'PUT',
-          body: JSON.stringify({ estado: 'Confirmado' }),
+          body: JSON.stringify({ estado: ESTADOS_PEDIDO.CONFIRMADO }),
         });
         toast(`Pedido #${btn.dataset.nro} confirmado`);
         await refreshKPIs();

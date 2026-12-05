@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_COBRO, ESTADOS_PAGO, ORIGENES_CHEQUE, TIPOS_PLAN_CUENTA } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate, badgeForEstado, renderPuntoVentaOptions, bindPuntoVentaSeq, bindNumeroPadding, getMetodosForCuenta, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { renderMetaPanel } from '../../lib/metaPanel.js';
 import { printOrdenPago, printReciboCobro } from '../../lib/print/index.js';
@@ -45,15 +46,17 @@ export async function renderTesoreriaView() {
   const root = document.getElementById('app-view');
 
   const loadAndRender = async () => {
-    const [op, cuentas, cobros, pagos, cheques] = await Promise.all([
+    const [op, cuentas, cobros, pagos, cheques, asientos] = await Promise.all([
       api('/api/tesoreria/flujo-operativo').catch(() => ({})),
       api('/api/tesoreria/cuentas').catch(() => []),
       api('/api/tesoreria/cobros').catch(() => []),
       api('/api/tesoreria/pagos').catch(() => []),
       api('/api/tesoreria/cheques').catch(() => []),
+      api('/api/tesoreria/asientos?limit=100').catch(() => []),
     ]);
 
-    const enCartera = cheques.filter(c => c.origen === 'terceros' && c.estado === 'En Cartera');
+    const movsInternos = (asientos || []).filter(a => ['apertura_cuenta', 'ajuste_saldo', 'transferencia'].includes(a.tipo_origen));
+    const enCartera = cheques.filter(c => c.origen === ORIGENES_CHEQUE.TERCEROS && c.estado === 'En Cartera');
 
     const cuentasTabHtml = `
       <div class="card">
@@ -62,6 +65,7 @@ export async function renderTesoreriaView() {
             <h2>Cuentas de Tesorería</h2>
             <span class="muted text-sm">Saldos actuales conciliados por partida doble.</span>
           </div>
+          <a href="/tesoreria/cuentas" data-link class="btn btn-sm">Administrar Cuentas</a>
         </div>
         <div id="tes-cuentas-table"></div>
       </div>
@@ -305,6 +309,50 @@ export async function renderTesoreriaView() {
                 await loadAndRender();
               } catch (err) { toast(err.message, true); }
             }));
+          },
+        },
+        {
+          id: 'movimientos_internos',
+          label: 'Transferencias y Ajustes',
+          badge: movsInternos.length,
+          html: `
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Transferencias entre Cuentas y Ajustes de Saldo</h2>
+                  <span class="muted text-sm">Aperturas de cuenta, arqueos/ajustes de saldo y movimientos internos entre cajas o bancos.</span>
+                </div>
+                <a href="/tesoreria/cuentas" data-link class="btn btn-sm btn-primary">Transferir / Ajustar</a>
+              </div>
+              <div id="tes-movs-internos-table"></div>
+            </div>
+          `,
+          onMount: (panelEl) => {
+            const TIPO_ORIGEN_LBL = {
+              apertura_cuenta: '<span class="badge badge-info">Apertura</span>',
+              ajuste_saldo: '<span class="badge badge-warn">Ajuste de Saldo</span>',
+              transferencia: '<span class="badge badge-ok">Transferencia</span>',
+            };
+            renderDataTable(panelEl.querySelector('#tes-movs-internos-table'), {
+              rows: movsInternos,
+              selectable: false,
+              emptyText: 'No hay transferencias ni ajustes de saldo registrados.',
+              columns: [
+                { label: 'Fecha', render: a => esc(a.fecha || '-') },
+                { label: 'Asiento', render: a => `<strong>${esc(a.numero || `#${a.id}`)}</strong>` },
+                { label: 'Tipo', render: a => TIPO_ORIGEN_LBL[a.tipo_origen] || `<span class="badge badge-muted">${esc(a.tipo_origen)}</span>` },
+                { label: 'Concepto', render: a => esc(a.concepto || '-') },
+                {
+                  label: 'Monto',
+                  align: 'right',
+                  render: a => `<strong>${fmtMoney(a.total_debe ?? 0)}</strong>`,
+                },
+                {
+                  label: 'Estado',
+                  render: a => `<span class="badge ${a.estado === ESTADOS_COBRO.CONFIRMADO ? 'badge-ok' : 'badge-muted'}">${esc(a.estado || 'Confirmado')}</span>`,
+                },
+              ],
+            });
           },
         },
       ],
@@ -655,7 +703,7 @@ export async function renderPagoFormView() {
     api('/api/tesoreria/cheques?origen=terceros&estado=En+Cartera').catch(() => []),
     api('/api/impuestos?tipo=retencion').catch(() => []),
   ]);
-  const cuentasEgreso = planCuentas.filter(pc => pc.activo !== 0 && pc.imputable !== 0 && pc.tipo === 'egreso');
+  const cuentasEgreso = planCuentas.filter(pc => pc.activo !== 0 && pc.imputable !== 0 && pc.tipo === TIPOS_PLAN_CUENTA.EGRESO);
 
   mountDetailView(root, {
     breadcrumb: { label: 'Volver a Pagos', href: '/tesoreria/pagos' },

@@ -1,22 +1,25 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_ORDEN, ESTADOS_ETAPA, TIPOS_PLAN_CUENTA } from '../../lib/ssotConstants.js';
 import { esc, fmtNum, fmtMoney, badgeForTipo, renderActionBtn } from '../../lib/format.js';
 import { openPdfFromEndpoint } from '../../lib/print/index.js';
 import { mountViewSchema, createModal, renderGanttChart, showConfirmModal, renderSpreadsheetTable, renderDataTable } from '../../lib/engine/index.js';
+import { fetchCustomFieldDefs } from '../../lib/customFieldsHelper.js';
 
 export async function renderOrdenDetalleView({ id }) {
   const root = document.getElementById('app-view');
-  const [detail, talleres, operaciones, compras, planCuentas] = await Promise.all([
+  const [detail, talleres, operaciones, compras, planCuentas, ordenCfDefs] = await Promise.all([
     api(`/api/ordenes/${id}`),
     api('/api/contactos?es_taller=1'),
     api('/api/operaciones-stock').catch(() => []),
     api('/api/compras').catch(() => []),
     api('/api/tesoreria/plan-cuentas').catch(() => []),
+    fetchCustomFieldDefs('ordenes_produccion'),
   ]);
 
   const { orden, lineas, etapas, insumos, movimientos } = detail;
   const opsOrden = (operaciones || []).filter(o => o.referencia_tipo === 'orden' && Number(o.referencia_id) === Number(id));
   const comprasOrden = (compras || []).filter(c => Number(c.orden_id) === Number(id));
-  const cuentasEgreso = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0 && (c.tipo === 'egreso' || c.tipo === 'activo'));
+  const cuentasEgreso = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0 && (c.tipo === TIPOS_PLAN_CUENTA.EGRESO || c.tipo === TIPOS_PLAN_CUENTA.ACTIVO));
 
   const costoEst = Number(orden.costo_procesos_est || 0);
   const costoReal = Number(orden.costo_procesos_real || 0);
@@ -68,8 +71,8 @@ export async function renderOrdenDetalleView({ id }) {
     <div class="card">
       <div class="card-header"><h2>Documentos Vinculados</h2></div>
       <div class="actions sx-30973c">
-        ${opsOrden.map(o => `<a href="/operaciones-stock/${o.id}" data-link class="btn btn-sm">${esc(o.tipo || 'Operación')}: ${esc(o.numero)} (${esc(o.estado)})</a>`).join('')}
-        ${comprasOrden.map(c => `<a href="/compras/${c.id}" data-link class="btn btn-sm">Compra: ${esc(c.numero || '#' + c.id)} — ${esc(c.proveedor_nombre)} (${esc(c.estado)})</a>${c.asiento_id ? `<a href="/contabilidad" data-link class="badge badge-muted" title="Ver asiento contable de la compra">Asiento #${c.asiento_id}</a>` : ''}`).join('')}
+        ${opsOrden.map(o => `<a href="/operaciones-stock/${o.id}" data-link class="btn">${esc(o.tipo || 'Operación')}: ${esc(o.numero)} (${esc(o.estado)})</a>`).join('')}
+        ${comprasOrden.map(c => `<a href="/compras/${c.id}" data-link class="btn">Compra: ${esc(c.numero || '#' + c.id)} — ${esc(c.proveedor_nombre)} (${esc(c.estado)})</a>${c.asiento_id ? `<a href="/contabilidad" data-link class="badge badge-muted" title="Ver asiento contable de la compra">Asiento #${c.asiento_id}</a>` : ''}`).join('')}
       </div>
     </div>
   ` : '';
@@ -81,7 +84,7 @@ export async function renderOrdenDetalleView({ id }) {
     subtitle: `Receta: ${esc(orden.receta_nombre || 'Activa')} · Inicio: ${esc(orden.fecha_inicio)} · Objetivo: ${esc(orden.fecha_objetivo || '-')}`,
     badge: {
       text: orden.estado,
-      className: orden.estado === 'Completada' ? 'badge-ok' : orden.estado === 'En Proceso' ? 'badge-warn' : orden.estado === 'Cancelada' ? 'badge-cancelado' : 'badge-confirmado',
+      className: orden.estado === ESTADOS_ORDEN.COMPLETADA ? 'badge-ok' : orden.estado === ESTADOS_ORDEN.EN_PROCESO ? 'badge-warn' : orden.estado === ESTADOS_ORDEN.CANCELADA ? 'badge-cancelado' : 'badge-confirmado',
     },
     statusbar: {
       actions: [
@@ -156,7 +159,7 @@ export async function renderOrdenDetalleView({ id }) {
       }] : []),
       { label: '+ Nueva Orden', href: '/ordenes/nueva' },
       { label: '+ Nuevo Traslado', href: '/operaciones-stock/nueva', primary: true },
-      ...(!['Completada', 'Cancelada'].includes(orden.estado) ? [{
+      ...(![ESTADOS_ORDEN.COMPLETADA, ESTADOS_ORDEN.CANCELADA].includes(orden.estado) ? [{
         label: 'Cancelar Orden',
         className: 'btn btn-danger',
         onClick: async () => {
@@ -234,6 +237,25 @@ export async function renderOrdenDetalleView({ id }) {
         { id: 'cantidades', label: 'Cantidades', badge: (lineas || []).length, html: cantidadesHtml },
         { id: 'insumos', label: 'Insumos', badge: (insumos || []).length, html: insumosHtml },
         { id: 'movimientos', label: 'Movimientos', badge: movimientos.length, html: movimientosHtml },
+        ...(ordenCfDefs.length ? [{
+          id: 'custom_fields',
+          label: 'Campos Adicionales',
+          badge: ordenCfDefs.length,
+          html: `
+            <div class="card">
+              <div class="card-header"><h2>Campos Personalizados</h2></div>
+              <div class="card-body">
+                <div class="form-grid">
+                  ${ordenCfDefs.map(d => {
+                    const val = (orden.custom_fields || {})[d.nombre_tecnico];
+                    const disp = d.tipo === 'boolean' ? (val ? 'Sí' : 'No') : (val ?? '-');
+                    return `<div class="field"><span class="field-title">${esc(d.etiqueta)}</span><div class="muted">${esc(String(disp))}</div></div>`;
+                  }).join('')}
+                </div>
+              </div>
+            </div>
+          `,
+        }] : []),
       ],
     },
     defaultTab: 'etapas',
@@ -246,7 +268,7 @@ export async function renderOrdenDetalleView({ id }) {
     onAfterMount: (container) => {
       const ganttEl = container.querySelector('#orden-det-gantt');
       if (ganttEl) {
-        const completadas = etapas.filter(e => e.estado === 'Completada').length;
+        const completadas = etapas.filter(e => e.estado === ESTADOS_ETAPA.COMPLETADA).length;
         renderGanttChart(ganttEl, {
           rows: [{
             ...orden,
@@ -408,7 +430,7 @@ export async function renderOrdenDetalleView({ id }) {
               const bloqueada = Boolean(e.depende_de_orden_etapa_id && e.depende_de_estado !== 'Completada');
               return bloqueada
                 ? `<span class="badge badge-muted" title="Esperando ${esc(e.depende_de_nombre)}">Bloqueada</span>`
-                : `<span class="badge ${e.estado === 'Completada' ? 'badge-ok' : e.estado === 'En Proceso' ? 'badge-warn' : 'badge-muted'}">${esc(e.estado)}</span>`;
+                : `<span class="badge ${e.estado === ESTADOS_ETAPA.COMPLETADA ? 'badge-ok' : e.estado === ESTADOS_ETAPA.EN_PROCESO ? 'badge-warn' : 'badge-muted'}">${esc(e.estado)}</span>`;
             },
           },
           {
@@ -424,8 +446,8 @@ export async function renderOrdenDetalleView({ id }) {
           const bloqueada = Boolean(e.depende_de_orden_etapa_id && e.depende_de_estado !== 'Completada');
           return `
             ${e.compra_id ? `<a href="/compras/${e.compra_id}" data-link class="badge badge-ok" title="Compra ${esc(e.compra_numero || '#' + e.compra_id)}">${esc(e.compra_numero || '#' + e.compra_id)}</a>` : ''}
-            ${e.estado === 'Pendiente' ? renderActionBtn({ icon: 'play', title: 'Iniciar etapa', attrs: { class: 'btn btn-icon btn-estado-etapa', 'data-etapa-id': e.id, 'data-estado': 'En Proceso' }, disabled: bloqueada }) : ''}
-            ${e.estado !== 'Completada' ? renderActionBtn({ icon: 'check', title: 'Completar etapa', variant: 'primary', attrs: { class: 'btn btn-icon btn-icon-primary btn-estado-etapa', 'data-etapa-id': e.id, 'data-estado': 'Completada' }, disabled: bloqueada }) : ''}
+            ${e.estado === ESTADOS_ETAPA.PENDIENTE ? renderActionBtn({ icon: 'play', title: 'Iniciar etapa', attrs: { class: 'btn btn-icon btn-estado-etapa', 'data-etapa-id': e.id, 'data-estado': 'En Proceso' }, disabled: bloqueada }) : ''}
+            ${e.estado !== ESTADOS_ETAPA.COMPLETADA ? renderActionBtn({ icon: 'check', title: 'Completar etapa', variant: 'primary', attrs: { class: 'btn btn-icon btn-icon-primary btn-estado-etapa', 'data-etapa-id': e.id, 'data-estado': 'Completada' }, disabled: bloqueada }) : ''}
           `;
         },
         onCellChange: async ({ row }) => {

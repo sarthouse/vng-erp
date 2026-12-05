@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_PLAN_CUENTA } from '../../lib/ssotConstants.js';
 import { navigate } from '../../router.js';
 import { esc, fmtMoney, fmtNum, compressImageToDataUrl, mountRichEditor } from '../../lib/format.js';
 import { showConfirmModal, showFormModal, renderSpreadsheetTable, renderDataTable, mountViewSchema } from '../../lib/engine/index.js';
@@ -21,7 +22,7 @@ export async function renderRecetaDetalleView({ id }) {
   const costoBase = Number(detalle.costoBase ?? receta.costo_materiales ?? 0);
   const etapas = detalle.etapas || [];
   const insumoProductos = productos.filter(p => Number(p.plantilla_id) !== Number(receta.plantilla_id));
-  const cuentasEgreso = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0 && (c.tipo === 'egreso' || c.tipo === 'activo'));
+  const cuentasEgreso = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0 && (c.tipo === TIPOS_PLAN_CUENTA.EGRESO || c.tipo === TIPOS_PLAN_CUENTA.ACTIVO));
   const tallerOpts = (selectedId) => [
     '<option value="">-- Sin taller --</option>',
     ...talleres.map(t => `<option value="${t.id}" ${Number(selectedId) === Number(t.id) ? 'selected' : ''}>${esc(t.nombre)}</option>`),

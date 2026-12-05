@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_PLAN_CUENTA, TIPOS_CUENTA_TESORERIA } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, renderActionBtn } from '../../lib/format.js';
 import { showConfirmModal, showFormModal, renderDataTable, renderSpreadsheetTable } from '../../lib/engine/index.js';
 
@@ -14,7 +15,7 @@ export async function renderTesoreriaCuentasView() {
 
     const cuentasActivas = (cuentas || []).filter(c => c.activa !== 0);
     const planActivas = (planCuentas || []).filter(pc => pc.activo !== 0);
-    const planActivoImputable = planActivas.filter(pc => pc.imputable !== 0 && pc.tipo === 'activo');
+    const planActivoImputable = planActivas.filter(pc => pc.imputable !== 0 && pc.tipo === TIPOS_PLAN_CUENTA.ACTIVO);
     const planCajaDef = planActivoImputable.find(pc => pc.codigo === '1.1.01') || planActivoImputable[0];
     const movsInternos = (asientos || []).filter(a =>
       ['apertura_cuenta', 'ajuste_saldo', 'transferencia'].includes(a.tipo_origen)
@@ -58,7 +59,7 @@ export async function renderTesoreriaCuentasView() {
       emptyText: 'No hay cuentas activas.',
       defaultNewRow: () => ({
         nombre: '',
-        tipo: 'efectivo',
+        tipo: TIPOS_CUENTA_TESORERIA.EFECTIVO,
         moneda: 'ARS',
         cuenta_contable_id: planCajaDef ? String(planCajaDef.id) : '',
         saldo_inicial: 0,

@@ -3,8 +3,8 @@
  * y códigos ISO 3166-2:AR de 1 letra para integración con WooCommerce.
  */
 export const JURISDICCIONES_AR = [
-  { codigo: '901', letra: 'C', nombre: 'Ciudad Autónoma de Buenos Aires' },
-  { codigo: '902', letra: 'B', nombre: 'Buenos Aires' },
+  { codigo: '901', letra: 'C', nombre: 'Ciudad Autónoma de Buenos Aires', aliases: ['caba', 'capital federal', 'cap fed', 'ciudad de buenos aires'] },
+  { codigo: '902', letra: 'B', nombre: 'Buenos Aires', aliases: ['pba', 'bs as', 'bsas', 'provincia de buenos aires', 'buenos aires provincia', 'gba'] },
   { codigo: '903', letra: 'K', nombre: 'Catamarca' },
   { codigo: '904', letra: 'X', nombre: 'Córdoba' },
   { codigo: '905', letra: 'W', nombre: 'Corrientes' },
@@ -24,21 +24,32 @@ export const JURISDICCIONES_AR = [
   { codigo: '919', letra: 'D', nombre: 'San Luis' },
   { codigo: '920', letra: 'Z', nombre: 'Santa Cruz' },
   { codigo: '921', letra: 'S', nombre: 'Santa Fe' },
-  { codigo: '922', letra: 'G', nombre: 'Santiago del Estero' },
+  { codigo: '922', letra: 'G', nombre: 'Santiago del Estero', aliases: ['sgo del estero'] },
   { codigo: '923', letra: 'T', nombre: 'Tucumán' },
-  { codigo: '924', letra: 'V', nombre: 'Tierra del Fuego' },
+  { codigo: '924', letra: 'V', nombre: 'Tierra del Fuego', aliases: ['tdf', 'tierra del fuego antartida e islas del atlantico sur'] },
 ];
 
 export const PROVINCIAS_AR = JURISDICCIONES_AR.map(j => j.nombre);
 
+function normalizeJurText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\./g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function getJurisdiccionByProvincia(input) {
   const raw = String(input || '').trim();
   if (!raw) return null;
-  const norm = raw.toLowerCase();
-  const cleanLetter = norm.startsWith('ar-') ? norm.slice(3) : norm;
+  const norm = normalizeJurText(raw);
+  const cleanLetter = norm.startsWith('ar-') ? norm.slice(3).trim() : norm;
   return JURISDICCIONES_AR.find(j =>
-    j.nombre.toLowerCase() === norm
+    normalizeJurText(j.nombre) === norm
     || j.codigo === raw
     || j.letra.toLowerCase() === cleanLetter
+    || (Array.isArray(j.aliases) && j.aliases.includes(norm))
   ) || null;
 }

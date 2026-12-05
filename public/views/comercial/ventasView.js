@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { CARACTERES_DOCUMENTO, CLASES_DOCUMENTO, TIPOS_IMPUESTO } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, renderPuntoVentaOptions, bindPuntoVentaSeq, bindNumeroPadding, bindCuentaMetodoSync, exportRowsToCSV, isDocHidden, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { navigate } from '../../router.js';
 import { printRemito, printVentaComprobante, printReciboCobro } from '../../lib/print/index.js';
@@ -20,6 +21,7 @@ import {
   bindTerminoPagoVencimiento,
   renderComprobanteTrazabilidadCard,
   mountComprobantePagosCobrosSection,
+  mountComprobanteArcaTab,
 } from '../../lib/comprobanteFormHelper.js';
 
 let vtaShowHidden = false;
@@ -57,11 +59,11 @@ export async function renderVentasView() {
           label: 'Emitir en AFIP',
           variant: 'primary',
           confirm: (sel) => {
-            const n = sel.filter(v => v.caracter === 'fiscal' && !v.cae).length;
+            const n = sel.filter(v => v.caracter === CARACTERES_DOCUMENTO.FISCAL && !v.cae).length;
             return n ? `¿Solicitar CAE en AFIP para ${n} comprobante(s) seleccionado(s)?` : null;
           },
           onClick: async (sel) => {
-            const targets = sel.filter(v => v.caracter === 'fiscal' && !v.cae);
+            const targets = sel.filter(v => v.caracter === CARACTERES_DOCUMENTO.FISCAL && !v.cae);
             if (!targets.length) { toast('No hay ventas fiscales sin CAE en la selección', true); return; }
             let ok = 0; let errs = 0;
             for (const v of targets) {
@@ -123,12 +125,12 @@ export async function renderVentasView() {
         { label: 'Fecha', render: v => esc(v.fecha) },
         {
           label: 'Número',
-          render: v => `<a href="/ventas/${v.id}" data-link class="link-primary"><strong>${esc(v.numero || '#' + v.id)}</strong></a>${v.clase_documento === 'nota_credito' ? ' <span class="badge badge-parcial">NC</span>' : v.clase_documento === 'nota_debito' ? ' <span class="badge badge-muted">ND</span>' : ''}`,
+          render: v => `<a href="/ventas/${v.id}" data-link class="link-primary"><strong>${esc(v.numero || '#' + v.id)}</strong></a>${v.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? ' <span class="badge badge-parcial">NC</span>' : v.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO ? ' <span class="badge badge-muted">ND</span>' : ''}`,
         },
         { label: 'Estado', render: v => renderDocEstadoBadges(v) },
         {
           label: 'AFIP',
-          render: v => v.caracter === 'interno'
+          render: v => v.caracter === CARACTERES_DOCUMENTO.INTERNO
             ? '<span class="badge badge-muted">Interno</span>'
             : (v.cae ? `<span class="badge badge-ok" title="CAE ${esc(v.cae)}">CAE</span>` : '<span class="badge badge-warn">Sin CAE</span>'),
         },
@@ -259,7 +261,7 @@ export async function renderVentasView() {
     });
     const vtaConf = ventas.filter(v => !DRAFT_VENTA_STATES.includes(v.estado) && v.estado !== ESTADOS_VENTA.ANULADA);
     const vtaPres = ventas.filter(v => DRAFT_VENTA_STATES.includes(v.estado)).length;
-    const vtaTotal = vtaConf.reduce((s, v) => s + (v.clase_documento === 'nota_credito' ? -Number(v.total || 0) : Number(v.total || 0)), 0);
+    const vtaTotal = vtaConf.reduce((s, v) => s + (v.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? -Number(v.total || 0) : Number(v.total || 0)), 0);
     const vtaCobrado = ventas.reduce((s, v) => s + Number(v.cobrado || 0), 0);
     const vtaSaldo = ventas.reduce((s, v) => s + Math.max(0, Number(v.total || 0) - Number(v.cobrado || 0)), 0);
     renderKpiStrip(root.querySelector('#vta-kpis'), [
@@ -340,7 +342,7 @@ export async function renderVentaFormView({ id } = {}) {
   const diariosVentas = (diarios || []).filter(d => d.tipo === 'ventas' && d.activo !== 0);
   const defaultDiarioFor = (caracter) => {
     const wantFiscal = caracter === 'fiscal';
-    return diariosVentas.find(d => (Number(d.es_fiscal) === 1 || d.caracter === 'fiscal') === wantFiscal)
+    return diariosVentas.find(d => (Number(d.es_fiscal) === 1 || d.caracter === CARACTERES_DOCUMENTO.FISCAL) === wantFiscal)
       || diariosVentas[0]
       || null;
   };
@@ -351,13 +353,13 @@ export async function renderVentaFormView({ id } = {}) {
     cliente_id: String(existing.venta.contacto_id || existing.venta.cliente_id || ''),
   } : {
     numero: nextSeq?.numero || 'FA 0001-00000001',
-    clase_documento: 'factura',
+    clase_documento: CLASES_DOCUMENTO.FACTURA,
     fecha: new Date().toISOString().slice(0, 10),
     fecha_vencimiento: '',
     fecha_entrega_est: pedidoSource?.pedido?.fecha_est || '',
     cliente_id: params.get('cliente_id') || (pedidoSource?.pedido?.contacto_id ? String(pedidoSource.pedido.contacto_id) : '') || (clientes[0]?.id ?? ''),
     estado: ESTADOS_VENTA.BORRADOR,
-    caracter: 'fiscal',
+    caracter: CARACTERES_DOCUMENTO.FISCAL,
     tipo_comprobante: 'FA-A',
     punto_venta: nextSeq?.punto_venta || null,
     cae: '',
@@ -372,10 +374,10 @@ export async function renderVentaFormView({ id } = {}) {
     if (!v.lista_precio_id && initCliente.lista_precio_id) v.lista_precio_id = initCliente.lista_precio_id;
     if (!v.fecha_vencimiento && v.termino_pago_id) v.fecha_vencimiento = calcDueFromTerm(v.fecha, v.termino_pago_id, terminosPago);
   }
-  const initLetra = (!isEdit && v.caracter === 'fiscal' && initCliente)
+  const initLetra = (!isEdit && v.caracter === CARACTERES_DOCUMENTO.FISCAL && initCliente)
     ? (resolveLetraFiscalClient(empresa?.condicion_iva, initCliente.condicion_iva) || 'B')
     : null;
-  const initTipo = (!isEdit && initLetra) ? `FA-${initLetra}` : (v.tipo_comprobante || (v.caracter === 'interno' ? 'FX' : 'FA-A'));
+  const initTipo = (!isEdit && initLetra) ? `FA-${initLetra}` : (v.tipo_comprobante || (v.caracter === CARACTERES_DOCUMENTO.INTERNO ? 'FX' : 'FA-A'));
   const initMeta = resolveComprobanteMeta(initTipo, v.clase_documento);
   v.tipo_comprobante = initMeta.code;
   v.clase_documento = initMeta.clase;
@@ -455,11 +457,11 @@ export async function renderVentaFormView({ id } = {}) {
   let captureForm = null;
   const render = () => {
     document.querySelectorAll('.combo-menu').forEach(m => m.remove());
-    const noIvaNow = v.caracter === 'interno' || /-C$/i.test(String(v.tipo_comprobante || ''));
+    const noIvaNow = v.caracter === CARACTERES_DOCUMENTO.INTERNO || /-C$/i.test(String(v.tipo_comprobante || ''));
     const selectedDiario = diariosVentas.find(d => String(d.id) === String(v.diario_id));
     const diarioEsFiscal = selectedDiario
-      ? (Number(selectedDiario.es_fiscal) === 1 || selectedDiario.caracter === 'fiscal')
-      : (v.caracter === 'fiscal');
+      ? (Number(selectedDiario.es_fiscal) === 1 || selectedDiario.caracter === CARACTERES_DOCUMENTO.FISCAL)
+      : (v.caracter === CARACTERES_DOCUMENTO.FISCAL);
     const currentCliente = clientes.find(c => String(c.id) === String(v.cliente_id));
     const letraFiscalPermitida = diarioEsFiscal
       ? resolveLetraFiscalClient(empresa?.condicion_iva, currentCliente?.condicion_iva)
@@ -467,7 +469,7 @@ export async function renderVentaFormView({ id } = {}) {
     const targetClase = isEdit ? (v.clase_documento || 'factura') : 'factura';
     const catalogBase = (Array.isArray(tiposComprobanteDb) && tiposComprobanteDb.length > 0) ? tiposComprobanteDb : COMPROBANTES_AR;
     const allowedComprobantes = catalogBase.filter(c => {
-      if (diarioEsFiscal ? c.caracter !== 'fiscal' : c.caracter !== 'interno') return false;
+      if (diarioEsFiscal ? c.caracter !== CARACTERES_DOCUMENTO.FISCAL : c.caracter !== CARACTERES_DOCUMENTO.INTERNO) return false;
       if (c.clase !== targetClase) return false;
       if (!diarioEsFiscal || !letraFiscalPermitida) return true;
       if (isEdit && c.code === v.tipo_comprobante) return true;
@@ -580,7 +582,7 @@ export async function renderVentaFormView({ id } = {}) {
                 </select>
               </div>
             </div>
-            ${v.caracter === 'fiscal' ? `
+            ${v.caracter === CARACTERES_DOCUMENTO.FISCAL ? `
               <div class="ve-doc-field">
                 <span class="ve-doc-field-label">CAE</span>
                 <div class="ve-doc-field-ctrl"><input type="text" name="cae" value="${esc(v.cae || '')}" ${isPvElectronico && !v.cae ? 'readonly' : ''} placeholder="${isPvElectronico ? 'Autocompletado al validar ARCA' : 'Opcional'}" /></div>
@@ -615,14 +617,22 @@ export async function renderVentaFormView({ id } = {}) {
       </form>
     `;
 
-    const tabs = isEdit ? [{
-      id: 'trazabilidad',
-      label: 'Trazabilidad y Cobros',
-      html: `
-        ${renderComprobanteTrazabilidadCard({ doc: v, ops: opsVenta, pendingStates: DRAFT_VENTA_STATES })}
-        <div id="vta-cobros-card" class="card sx-a005fc"></div>
-      `,
-    }] : [];
+    const tabs = isEdit ? [
+      {
+        id: 'trazabilidad',
+        label: 'Trazabilidad y Cobros',
+        html: `
+          ${renderComprobanteTrazabilidadCard({ doc: v, ops: opsVenta, pendingStates: DRAFT_VENTA_STATES })}
+          <div id="vta-cobros-card" class="card sx-a005fc"></div>
+        `,
+      },
+      ...((v.caracter === CARACTERES_DOCUMENTO.FISCAL || v.cae) ? [{
+        id: 'arca',
+        label: 'ARCA',
+        badge: v.cae ? 'CAE' : 'Pendiente',
+        html: '<div id="vta-arca-tab"></div>',
+      }] : []),
+    ] : [];
 
     const saveVentaWithEstado = async (targetEstado, btnEl, lockLabel = 'Guardando...') => {
       captureForm?.();
@@ -680,7 +690,7 @@ export async function renderVentaFormView({ id } = {}) {
         primary: true,
         onClick: (ev) => saveVentaWithEstado(ESTADOS_VENTA.ENTREGADA, ev?.currentTarget, 'Confirmando entrega...'),
       }] : []),
-      ...(isEdit && v.caracter === 'fiscal' && !v.cae && puntosVenta.find(p => Number(p.numero) === Number(v.punto_venta))?.es_electronica ? [{
+      ...(isEdit && v.caracter === CARACTERES_DOCUMENTO.FISCAL && !v.cae && puntosVenta.find(p => Number(p.numero) === Number(v.punto_venta))?.es_electronica ? [{
         label: 'Solicitar CAE (AFIP)',
         className: 'btn btn-secondary',
         onClick: async (ev) => {
@@ -694,7 +704,7 @@ export async function renderVentaFormView({ id } = {}) {
           });
         },
       }] : []),
-      ...(isEdit && v.caracter === 'fiscal' && v.cae ? [{
+      ...(isEdit && v.caracter === CARACTERES_DOCUMENTO.FISCAL && v.cae ? [{
         label: 'XML AFIP',
         onClick: async () => {
           try {
@@ -705,7 +715,7 @@ export async function renderVentaFormView({ id } = {}) {
           } catch (err) { toast(err.message, true); }
         },
       }] : []),
-      ...(isEdit && v.clase_documento === 'factura' && [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(v.estado) ? [
+      ...(isEdit && v.clase_documento === CLASES_DOCUMENTO.FACTURA && [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(v.estado) ? [
         { label: 'Emitir Nota de Crédito', href: `/ventas/notas-credito/nueva?origen_id=${id}` },
         { label: 'Emitir Nota de Débito', href: `/ventas/notas-debito/nueva?origen_id=${id}` },
       ] : []),
@@ -790,11 +800,12 @@ export async function renderVentaFormView({ id } = {}) {
       onAfterMount: () => {
         const syncTotals = () => syncComprobanteTotals(root.querySelector('#vta-totals-host'), lineas, impCatalogMap, {
           extraImpuestos: impuestos,
-          noIva: v.caracter === 'interno' || /-C$/i.test(String(v.tipo_comprobante || '')),
+          noIva: v.caracter === CARACTERES_DOCUMENTO.INTERNO || /-C$/i.test(String(v.tipo_comprobante || '')),
           calcMargen: true,
           prodMap,
         });
         syncTotals();
+        mountComprobanteArcaTab(root.querySelector('#vta-arca-tab'), { entidadTipo: 'venta', entidadId: id, doc: v });
 
         const capture = () => {
           const fd = new FormData(root.querySelector('#form-venta'));
@@ -896,7 +907,7 @@ export async function renderVentaFormView({ id } = {}) {
           capture();
           const d = diariosVentas.find(x => String(x.id) === String(e.target.value));
           if (d) {
-            const esFiscal = Number(d.es_fiscal) === 1 || d.caracter === 'fiscal';
+            const esFiscal = Number(d.es_fiscal) === 1 || d.caracter === CARACTERES_DOCUMENTO.FISCAL;
             v.diario_id = d.id;
             v.caracter = esFiscal ? 'fiscal' : 'interno';
             if (d.punto_venta_id) {
@@ -904,14 +915,14 @@ export async function renderVentaFormView({ id } = {}) {
               if (pv) v.punto_venta = pv.numero;
             }
             if (!esFiscal) {
-              const nextCode = v.clase_documento === 'nota_credito' ? 'NCX' : v.clase_documento === 'nota_debito' ? 'NDX' : 'FX';
+              const nextCode = v.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? 'NCX' : v.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'NDX' : 'FX';
               const meta = resolveComprobanteMeta(nextCode, v.clase_documento);
               v.tipo_comprobante = meta.code;
               v.clase_documento = meta.clase;
-            } else if (v.caracter === 'fiscal') {
+            } else if (v.caracter === CARACTERES_DOCUMENTO.FISCAL) {
               const cli = clientes.find(c => String(c.id) === String(v.cliente_id));
               const letra = resolveLetraFiscalClient(empresa?.condicion_iva, cli?.condicion_iva) || 'B';
-              const pref = v.clase_documento === 'nota_credito' ? 'NC' : v.clase_documento === 'nota_debito' ? 'ND' : 'FA';
+              const pref = v.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? 'NC' : v.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'ND' : 'FA';
               const meta = resolveComprobanteMeta(`${pref}-${letra}`, v.clase_documento);
               v.tipo_comprobante = meta.code;
               v.clase_documento = meta.clase;
@@ -966,9 +977,9 @@ export async function renderVentaFormView({ id } = {}) {
                 if (lpEl) lpEl.value = String(v.lista_precio_id);
               }
             }
-            if (it?.raw && v.caracter === 'fiscal' && !isEdit) {
+            if (it?.raw && v.caracter === CARACTERES_DOCUMENTO.FISCAL && !isEdit) {
               const letra = resolveLetraFiscalClient(empresa?.condicion_iva, it.raw.condicion_iva) || 'B';
-              const pref = v.clase_documento === 'nota_credito' ? 'NC' : v.clase_documento === 'nota_debito' ? 'ND' : 'FA';
+              const pref = v.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? 'NC' : v.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'ND' : 'FA';
               const meta = resolveComprobanteMeta(`${pref}-${letra}`, v.clase_documento);
               v.tipo_comprobante = meta.code;
               v.clase_documento = meta.clase;
@@ -1021,7 +1032,7 @@ export async function renderVentaFormView({ id } = {}) {
               const t = calcDocumentTotals(lineas, impuestos, v.caracter, v.tipo_comprobante);
               let addedTax = false;
               for (const taxId of p.impuestos_venta_ids) {
-                const cfg = impuestosConfig.find(c => Number(c.id) === Number(taxId) && c.tipo !== 'iva');
+                const cfg = impuestosConfig.find(c => Number(c.id) === Number(taxId) && c.tipo !== TIPOS_IMPUESTO.IVA);
                 if (cfg && !impuestos.some(x => Number(x.impuesto_id) === Number(cfg.id))) {
                   const base = cfg.base_calculo === 'total' ? Number((t.neto + t.ivaTotal).toFixed(2)) : cfg.base_calculo === 'fijo' ? 0 : t.neto;
                   const alic = Number(cfg.alicuota_defecto || 0);

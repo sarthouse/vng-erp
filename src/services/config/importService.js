@@ -1,16 +1,25 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import { ESTADOS_OP_STOCK, REFERENCIAS_TIPO, TIPOS_OPERACION_STOCK } from '../../core/stateMachine.js';
 import { sanitizeRichHtml } from '../../core/sanitize.js';
 import { getJurisdiccionByProvincia } from '../../../public/lib/jurisdicciones.js';
+import { canonicalizeCondicionIva, normalizeRegimenIibb } from '../afip/fiscalRules.js';
 import { createContacto, updateContacto } from '../comercial/contactoService.js';
 import { createPlantilla, updatePlantilla, updateProducto } from '../inventario/productoService.js';
 import { getPlantillasConMovimientos } from '../inventario/inventarioService.js';
 import { createOperacionStock } from '../inventario/operacionStockService.js';
+import { createReceta, addRecetaEtapa, addRecetaLinea } from '../produccion/recetaService.js';
+import { createProductoProveedor, updateProductoProveedor } from '../comercial/condicionesComercialesService.js';
 
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });
 const plantillaRepo = new BaseRepository({ model: MODELS.producto_plantillas });
 const productoRepo = new BaseRepository({ model: MODELS.productos });
+const productoProveedorRepo = new BaseRepository({ model: MODELS.producto_proveedores });
 const ubicacionRepo = new BaseRepository({ model: MODELS.ubicaciones });
+const recetaRepo = new BaseRepository({ model: MODELS.recetas });
+const recetaEtapaRepo = new BaseRepository({ model: MODELS.receta_etapas });
+const recetaLineaRepo = new BaseRepository({ model: MODELS.receta_lineas });
+const planCuentaRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 
 const MAX_IMPORT_ROWS = 5000;
 
@@ -87,6 +96,11 @@ const CONTACTO_ALIASES = {
   cliente: 'es_cliente',
   proveedor: 'es_proveedor',
   taller: 'es_taller',
+  empresa: 'contacto_padre',
+  padre: 'contacto_padre',
+  parent: 'contacto_padre',
+  sector: 'contacto_nombre',
+  cargo: 'contacto_nombre',
 };
 
 const PRODUCTO_ALIASES = {
@@ -96,6 +110,23 @@ const PRODUCTO_ALIASES = {
   precio_venta: 'precio',
   iva_venta: 'alicuota_iva',
   iva_compra: 'alicuota_iva_compra',
+};
+
+const RECETA_ALIASES = {
+  plantilla: 'plantilla_nombre',
+  producto: 'plantilla_nombre',
+  codigo_plantilla: 'plantilla_codigo',
+  receta: 'receta_nombre',
+  nombre: 'receta_nombre',
+  etapa: 'etapa_nombre',
+  taller: 'taller_nombre',
+  cuenta: 'cuenta_codigo',
+  insumo: 'insumo_nombre',
+  producto_nombre: 'insumo_nombre',
+  sku: 'insumo_sku',
+  producto_sku: 'insumo_sku',
+  cantidad: 'coeficiente',
+  unidad: 'udm_receta',
 };
 
 function normalizeRow(raw, aliases = {}) {
@@ -134,9 +165,19 @@ export function importContactos(rows, defaults = {}, { dryRun = false } = {}) {
         if (nm) byNombre.set(nm, c);
       }
 
-      for (let i = 0; i < rows.length; i++) {
+      // 2 pasadas: primero empresas/principales (sin contacto_padre), luego subcontactos
+      const indexedRows = rows.map((raw, idx) => {
+        const norm = normalizeRow(raw, CONTACTO_ALIASES);
+        const hasParent = Boolean(String(norm.contacto_padre || '').trim());
+        return { raw, norm, idx, hasParent };
+      });
+      const orderedRows = [
+        ...indexedRows.filter(x => !x.hasParent),
+        ...indexedRows.filter(x => x.hasParent),
+      ];
+
+      for (const { raw: rawRow, norm: r, idx: i } of orderedRows) {
         try {
-          const r = normalizeRow(rows[i], CONTACTO_ALIASES);
           const nombre = sanitizeCsvText(r.nombre || '', 'nombre');
           if (!nombre) {
             if (dryRun) {
@@ -145,6 +186,22 @@ export function importContactos(rows, defaults = {}, { dryRun = false } = {}) {
             }
             importAbort(i, 'nombre', 'falta nombre obligatorio');
           }
+
+          const padreRef = sanitizeCsvText(r.contacto_padre || '', 'contacto_padre');
+          let parent_id = null;
+          if (padreRef) {
+            const padreDigits = padreRef.replace(/\D+/g, '');
+            const parentRec = (padreDigits && byCuit.get(padreDigits))
+              || byNombre.get(padreRef.toLowerCase());
+            if (!parentRec) {
+              throw new Error(`Contacto padre no encontrado: "${padreRef}"`);
+            }
+            parent_id = parentRec.id;
+          }
+          const tipoContactoRaw = sanitizeCsvText(r.tipo_contacto || (parent_id ? 'contacto' : 'principal'), 'tipo_contacto').toLowerCase();
+          const tipo_contacto = ['principal', 'contacto', 'entrega', 'facturacion'].includes(tipoContactoRaw)
+            ? tipoContactoRaw
+            : (parent_id ? 'contacto' : 'principal');
 
           const hasProv = r.es_proveedor !== undefined && String(r.es_proveedor).trim() !== '';
           const hasCli = r.es_cliente !== undefined && String(r.es_cliente).trim() !== '';
@@ -157,9 +214,9 @@ export function importContactos(rows, defaults = {}, { dryRun = false } = {}) {
           }
           const emailNorm = sanitizeCsvText(r.email || '', 'email').toLowerCase();
           const rawProvincia = sanitizeCsvText(r.provincia || '', 'provincia');
-          const jurMatch = rawProvincia ? getJurisdiccionByProvincia(rawProvincia) : null;
-          const provincia = jurMatch ? jurMatch.nombre : rawProvincia;
           const jurisRaw = sanitizeCsvText(r.jurisdiccion_codigo || '', 'jurisdiccion_codigo');
+          const jurMatch = getJurisdiccionByProvincia(rawProvincia || jurisRaw);
+          const provincia = jurMatch ? jurMatch.nombre : rawProvincia;
           const jurisdiccion_codigo = jurisRaw || jurMatch?.codigo || '';
 
           const payload = {
@@ -167,8 +224,10 @@ export function importContactos(rows, defaults = {}, { dryRun = false } = {}) {
             razon_social: sanitizeCsvText(r.razon_social || '', 'razon_social'),
             tipo_documento: tipoDoc,
             cuit: cuitRaw,
-            condicion_iva: sanitizeCsvText(r.condicion_iva || 'Consumidor Final', 'condicion_iva') || 'Consumidor Final',
+            condicion_iva: canonicalizeCondicionIva(sanitizeCsvText(r.condicion_iva || 'Consumidor Final', 'condicion_iva')),
             jurisdiccion_codigo,
+            iibb_numero: sanitizeCsvText(r.iibb_numero || '', 'iibb_numero'),
+            regimen_iibb: normalizeRegimenIibb(sanitizeCsvText(r.regimen_iibb || '', 'regimen_iibb')),
             direccion: sanitizeCsvText(r.direccion || '', 'direccion'),
             direccion_fiscal: sanitizeCsvText(r.direccion_fiscal || r.direccion || '', 'direccion_fiscal'),
             localidad: sanitizeCsvText(r.localidad || '', 'localidad'),
@@ -181,12 +240,15 @@ export function importContactos(rows, defaults = {}, { dryRun = false } = {}) {
             banco: sanitizeCsvText(r.banco || '', 'banco'),
             cbu_cvu: sanitizeCsvText(r.cbu_cvu || '', 'cbu_cvu'),
             alias: sanitizeCsvText(r.alias || '', 'alias'),
+            parent_id,
+            tipo_contacto,
+            categoria: sanitizeCsvText(r.categoria || r.rubro || '', 'categoria'),
             es_proveedor: hasProv ? parseBool(r.es_proveedor) : Boolean(defaults.es_proveedor),
             es_cliente: hasCli ? parseBool(r.es_cliente) : Boolean(defaults.es_cliente),
             es_taller: hasTaller ? parseBool(r.es_taller) : Boolean(defaults.es_taller),
             observaciones: sanitizeCsvText(r.observaciones || '', 'observaciones'),
           };
-          const cf = extractCsvCustomFields(rows[i]);
+          const cf = extractCsvCustomFields(rawRow);
           if (Object.keys(cf).length > 0) payload.custom_fields = cf;
 
           const existing = (cuitDigits && byCuit.get(cuitDigits))
@@ -278,6 +340,47 @@ export function importProductos(rows, { dryRun = false } = {}) {
       const depCentralId = ubicByCodigo.get('DEP-CENTRAL') || null;
       const prodTermId = ubicByCodigo.get('PROD-TERM') || depCentralId;
 
+      const upsertProveedorLinea = (plantillaId, r) => {
+        if (!r.proveedor_id) return;
+        const codigoProv = sanitizeCsvText(r.codigo_proveedor || '', 'codigo_proveedor');
+        const precioProv = r.precio_proveedor !== undefined && String(r.precio_proveedor).trim() !== ''
+          ? parseArNumber(r.precio_proveedor, 0)
+          : r.costo;
+        const monedaProv = sanitizeCsvText(r.moneda_proveedor || 'ARS', 'moneda_proveedor') || 'ARS';
+        const cantMin = r.cantidad_minima !== undefined && String(r.cantidad_minima).trim() !== ''
+          ? parseArNumber(r.cantidad_minima, 1)
+          : (r.minimo_compra > 0 ? r.minimo_compra : 1);
+        const multiplo = r.multiplo_compra !== undefined && String(r.multiplo_compra).trim() !== ''
+          ? Math.max(1, parseArNumber(r.multiplo_compra, 1))
+          : 1;
+        const leadTime = r.lead_time_dias !== undefined && String(r.lead_time_dias).trim() !== ''
+          ? parseArNumber(r.lead_time_dias, 0)
+          : 0;
+        const prioridad = r.prioridad_proveedor !== undefined && String(r.prioridad_proveedor).trim() !== ''
+          ? parseArNumber(r.prioridad_proveedor, 1)
+          : 1;
+        const existingProv = productoProveedorRepo
+          .findWhere({ plantilla_id: Number(plantillaId), contacto_id: Number(r.proveedor_id) })
+          .find(p => !codigoProv || !p.codigo_proveedor || String(p.codigo_proveedor).trim() === codigoProv);
+        const provPayload = {
+          plantilla_id: Number(plantillaId),
+          contacto_id: Number(r.proveedor_id),
+          codigo_proveedor: codigoProv,
+          precio: precioProv,
+          moneda: monedaProv,
+          cantidad_minima: cantMin,
+          multiplo_compra: multiplo,
+          lead_time_dias: leadTime,
+          prioridad,
+          activo: 1,
+        };
+        if (existingProv) {
+          updateProductoProveedor(existingProv.id, provPayload);
+        } else {
+          createProductoProveedor(provPayload);
+        }
+      };
+
       const stockInicialPendiente = [];
 
       for (let i = 0; i < rows.length; i++) {
@@ -360,6 +463,7 @@ export function importProductos(rows, { dryRun = false } = {}) {
                 stock_minimo: payload.stock_minimo,
               }, { origen: 'importacion', observacion: 'Importación CSV' });
             }
+            upsertProveedorLinea(existing.id, { ...r, proveedor_id, costo, minimo_compra: payload.minimo_compra });
             updated++;
           } else {
             const createdRes = createPlantilla(payload);
@@ -367,6 +471,7 @@ export function importProductos(rows, { dryRun = false } = {}) {
             const rec = { id: pltId, codigo, nombre, tipo: payload.tipo };
             if (codigo) byCodigo.set(codigo.toLowerCase(), rec);
             byNombre.set(nombre.toLowerCase(), rec);
+            upsertProveedorLinea(pltId, { ...r, proveedor_id, costo, minimo_compra: payload.minimo_compra });
 
             if (initialStock > 0 && virtAjusteId) {
               const destId = se_fabrica ? prodTermId : depCentralId;
@@ -402,15 +507,203 @@ export function importProductos(rows, { dryRun = false } = {}) {
         for (const [destId, lineas] of stockInicialPorDestino.entries()) {
           if (lineas.length > 0) {
             createOperacionStock({
-              tipo: 'ajuste',
-              estado: 'Confirmado',
+              tipo: TIPOS_OPERACION_STOCK.AJUSTE,
+              estado: ESTADOS_OP_STOCK.CONFIRMADO,
               ubicacion_origen_id: virtAjusteId,
               ubicacion_destino_id: destId,
               motivo: 'Stock inicial por importación CSV (lote)',
-              referencia_tipo: 'importacion',
+              referencia_tipo: REFERENCIAS_TIPO.IMPORTACION,
               referencia_id: null,
               lineas,
             });
+          }
+        }
+      }
+
+      if (dryRun) {
+        throw new DryRunRollback({ ok: errors.length === 0, dryRun: true, created, updated, errors });
+      }
+      return { created, updated, errors: [] };
+    });
+  } catch (err) {
+    if (err instanceof DryRunRollback) return err.result;
+    throw err;
+  }
+}
+
+export function importRecetas(rows, { dryRun = false } = {}) {
+  if (!Array.isArray(rows)) throw new Error('Se esperaba un array de filas.');
+  if (rows.length > MAX_IMPORT_ROWS) throw new Error(`Límite máximo de ${MAX_IMPORT_ROWS} filas por lote excedido.`);
+
+  try {
+    return recetaRepo.transaction(() => {
+      let created = 0;
+      let updated = 0;
+      const errors = [];
+
+      const allPlantillas = plantillaRepo.findAll();
+      const ptByCodigo = new Map();
+      const ptByNombre = new Map();
+      for (const pt of allPlantillas) {
+        const cod = String(pt.codigo || '').trim().toLowerCase();
+        if (cod) ptByCodigo.set(cod, pt);
+        const nm = String(pt.nombre || '').trim().toLowerCase();
+        if (nm) ptByNombre.set(nm, pt);
+      }
+
+      const allProductos = productoRepo.findAll();
+      const prodBySku = new Map();
+      const prodByNombre = new Map();
+      for (const p of allProductos) {
+        const sku = String(p.sku || p.codigo || '').trim().toLowerCase();
+        if (sku) prodBySku.set(sku, p);
+        const nm = String(p.nombre || '').trim().toLowerCase();
+        if (nm) prodByNombre.set(nm, p);
+      }
+
+      const contactosByNombre = new Map(
+        contactoRepo.findAll().map(c => [String(c.nombre || '').trim().toLowerCase(), c]),
+      );
+      const cuentasByCodigo = new Map(
+        planCuentaRepo.findAll().map(c => [String(c.codigo || '').trim(), c]),
+      );
+      const recetasByKey = new Map(
+        recetaRepo.findAll().map(r => [`${r.plantilla_id}::${String(r.nombre || '').trim().toLowerCase()}`, r]),
+      );
+
+      // Agrupar filas por receta (plantilla + nombre de receta)
+      const groups = new Map();
+      for (let i = 0; i < rows.length; i++) {
+        try {
+          const r = normalizeRow(rows[i], RECETA_ALIASES);
+          const ptCodigo = sanitizeCsvText(r.plantilla_codigo || '', 'plantilla_codigo');
+          const ptNombre = sanitizeCsvText(r.plantilla_nombre || '', 'plantilla_nombre');
+          const recetaNombre = sanitizeCsvText(r.receta_nombre || '', 'receta_nombre');
+
+          if (!ptCodigo && !ptNombre) {
+            throw new Error('falta plantilla_codigo o plantilla_nombre');
+          }
+          if (!recetaNombre) {
+            throw new Error('falta receta_nombre');
+          }
+
+          const pt = (ptCodigo && ptByCodigo.get(ptCodigo.toLowerCase()))
+            || (ptNombre && ptByNombre.get(ptNombre.toLowerCase()));
+          if (!pt) {
+            throw new Error(`Plantilla de producto no encontrada: "${ptNombre || ptCodigo}"`);
+          }
+
+          const gKey = `${pt.id}::${recetaNombre.toLowerCase()}`;
+          if (!groups.has(gKey)) {
+            groups.set(gKey, {
+              pt,
+              nombre: recetaNombre,
+              referencia: sanitizeCsvText(r.referencia || '', 'referencia'),
+              activa: r.activa !== undefined && String(r.activa).trim() !== '' ? parseBool(r.activa) : true,
+              notas: sanitizeCsvText(r.notas || '', 'notas'),
+              items: [],
+            });
+          }
+          groups.get(gKey).items.push({ rowIdx: i, r });
+        } catch (e) {
+          if (dryRun) {
+            errors.push({ fila: i + 1, campo: 'receta', motivo: e.message });
+          } else {
+            importAbort(i, 'receta', e.message);
+          }
+        }
+      }
+
+      const existingRecetaIds = [...groups.keys()]
+        .map(k => recetasByKey.get(k)?.id)
+        .filter(Boolean);
+      if (existingRecetaIds.length > 0) {
+        recetaLineaRepo.query().whereIn('receta_id', existingRecetaIds).delete();
+        recetaEtapaRepo.query().whereIn('receta_id', existingRecetaIds).delete();
+      }
+
+      for (const [gKey, grp] of groups.entries()) {
+        const existing = recetasByKey.get(gKey);
+        let recetaId;
+        if (existing) {
+          recetaRepo.update(existing.id, {
+            referencia: grp.referencia,
+            activa: grp.activa ? 1 : 0,
+            notas: grp.notas,
+          });
+          recetaId = existing.id;
+          updated++;
+        } else {
+          recetaId = createReceta({
+            plantilla_id: grp.pt.id,
+            producto_id: null,
+            nombre: grp.nombre,
+            referencia: grp.referencia,
+            activa: grp.activa,
+            notas: grp.notas,
+          });
+          recetasByKey.set(gKey, { id: recetaId, plantilla_id: grp.pt.id, nombre: grp.nombre });
+          created++;
+        }
+
+        const etapaIdByNombre = new Map();
+        let nextOrden = 1;
+        for (const { rowIdx, r } of grp.items) {
+          try {
+            const etapaNombre = sanitizeCsvText(r.etapa_nombre || '', 'etapa_nombre');
+            let etapaId = null;
+            if (etapaNombre) {
+              const etKey = etapaNombre.toLowerCase();
+              if (etapaIdByNombre.has(etKey)) {
+                etapaId = etapaIdByNombre.get(etKey);
+              } else {
+                const tallerNombre = sanitizeCsvText(r.taller_nombre || '', 'taller_nombre');
+                const taller = tallerNombre ? contactosByNombre.get(tallerNombre.toLowerCase()) : null;
+                const ctaCodigo = sanitizeCsvText(r.cuenta_codigo || '', 'cuenta_codigo');
+                const cta = ctaCodigo ? cuentasByCodigo.get(ctaCodigo) : null;
+                etapaId = addRecetaEtapa(recetaId, {
+                  nombre: etapaNombre,
+                  orden: r.etapa_orden !== undefined && String(r.etapa_orden).trim() !== ''
+                    ? parseArNumber(r.etapa_orden, nextOrden)
+                    : nextOrden,
+                  dias_estimados: parseArNumber(r.etapa_dias, 0),
+                  costo_unidad: parseArNumber(r.etapa_costo, 0),
+                  taller_id: taller?.id || null,
+                  plan_cuenta_id: cta?.id || null,
+                });
+                etapaIdByNombre.set(etKey, etapaId);
+                nextOrden++;
+              }
+            }
+
+            const insSku = sanitizeCsvText(r.insumo_sku || '', 'insumo_sku');
+            const insNombre = sanitizeCsvText(r.insumo_nombre || '', 'insumo_nombre');
+            if (insSku || insNombre) {
+              const ins = (insSku && prodBySku.get(insSku.toLowerCase()))
+                || (insNombre && prodByNombre.get(insNombre.toLowerCase()));
+              if (!ins) {
+                throw new Error(`Insumo no encontrado: "${insNombre || insSku}"`);
+              }
+              const varRaw = sanitizeCsvText(r.variantes || '', 'variantes');
+              const variantes = varRaw
+                ? varRaw.split(/\s*[|;]\s*/).map(s => s.trim()).filter(Boolean)
+                : [];
+              addRecetaLinea(recetaId, {
+                producto_id: ins.id,
+                receta_etapa_id: etapaId,
+                coeficiente: parseArNumber(r.coeficiente, 1),
+                udm_receta: sanitizeCsvText(r.udm_receta || 'unidades', 'udm_receta') || 'unidades',
+                variantes,
+                emparejar_variante: 0,
+              });
+            }
+          } catch (e) {
+            if (dryRun) {
+              errors.push({ fila: rowIdx + 1, campo: 'registro', motivo: e.message });
+            } else {
+              if (e.statusCode === 400 && String(e.message).includes('Importación abortada')) throw e;
+              importAbort(rowIdx, 'registro', e.message);
+            }
           }
         }
       }
@@ -430,6 +723,7 @@ export class ImportService {
   constructor(deps = {}) {
     this.importContactosFn = deps.importContactos || importContactos;
     this.importProductosFn = deps.importProductos || importProductos;
+    this.importRecetasFn = deps.importRecetas || importRecetas;
   }
 
   importContactos(rows, opts = {}, user = null) {
@@ -438,6 +732,10 @@ export class ImportService {
 
   importProductos(rows, opts = {}, user = null) {
     return this.importProductosFn(rows, opts, user);
+  }
+
+  importRecetas(rows, opts = {}, user = null) {
+    return this.importRecetasFn(rows, opts, user);
   }
 }
 

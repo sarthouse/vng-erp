@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_NOMINA } from '../../lib/stateMachine.js';
 import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
 import { navigate } from '../../router.js';
 import { openPdfFromEndpoint } from '../../lib/print/index.js';
@@ -166,7 +167,7 @@ export async function renderLiquidacionDetalleView(params = {}) {
     }
 
     const { liquidacion: liq, recibos = [] } = det;
-    const isBorrador = liq.estado === 'Borrador';
+    const isBorrador = liq.estado === ESTADOS_NOMINA.BORRADOR;
     if (!selectedReciboId || !recibos.some(r => Number(r.id) === Number(selectedReciboId))) {
       selectedReciboId = recibos[0]?.id || null;
     }
@@ -190,7 +191,7 @@ export async function renderLiquidacionDetalleView(params = {}) {
           } catch (err) { toast(err.message, true); }
         },
       });
-    } else if (liq.estado === 'Confirmada') {
+    } else if (liq.estado === ESTADOS_NOMINA.CONFIRMADA) {
       actions.push({
         label: 'Anular Liquidación',
         onClick: async () => {
@@ -204,7 +205,7 @@ export async function renderLiquidacionDetalleView(params = {}) {
       });
     }
 
-    const steps = liq.estado === 'Anulada'
+    const steps = liq.estado === ESTADOS_NOMINA.ANULADA
       ? [{ id: 'Borrador', label: 'Borrador' }, { id: 'Anulada', label: 'Anulada' }]
       : [{ id: 'Borrador', label: 'Borrador' }, { id: 'Confirmada', label: 'Confirmada' }];
 
@@ -292,7 +293,7 @@ export async function renderLiquidacionDetalleView(params = {}) {
                   <span class="muted text-sm">${isBorrador ? 'Completá la fila inferior para agregar horas extra, vacaciones, premios o deducciones al recibo seleccionado.' : 'Detalle calculado de conceptos.'}</span>
                 </div>
                 <div class="actions">
-                  ${selRecibo ? `<button type="button" class="btn btn-sm" id="btn-print-sel-recibo">Imprimir Recibo PDF</button>` : ''}
+                  ${selRecibo ? `<button type="button" class="btn" id="btn-print-sel-recibo">Imprimir Recibo PDF</button>` : ''}
                 </div>
               </div>
               <div id="liq-lineas-sheet"></div>

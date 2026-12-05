@@ -1,6 +1,8 @@
 import * as tesSvc from '../services/finanzas/tesoreriaService.js';
 import * as asientoSvc from '../services/finanzas/asientoService.js';
 import * as chequeSvc from '../services/finanzas/chequeService.js';
+import * as contAvSvc from '../services/finanzas/contabilidadAvanzadaService.js';
+import { MONEDAS_AR } from '../services/afip/fiscalRules.js';
 import { db } from '../db.js';
 import { listPlanCuentasTemplates, applyPlanCuentasTemplate } from '../services/finanzas/planCuentasTemplates.js';
 import { json, parseBody } from './http.js';
@@ -337,6 +339,31 @@ export async function handleTesoreriaRoutes(req, res, pathname, user) {
       else if (act === 'debitar') out = chequeSvc.debitarCheque(id, b);
       else if (act === 'rechazar') out = chequeSvc.rechazarCheque(id, b);
       json(res, 200, out);
+    } catch (e) {
+      json(res, 400, { error: e.message });
+    }
+    return true;
+  }
+  if (pathname === '/api/monedas' && req.method === 'GET') {
+    json(res, 200, MONEDAS_AR);
+    return true;
+  }
+  if (pathname === '/api/contabilidad/cotizaciones' && req.method === 'GET') {
+    const urlObj = new URL(req.url, 'http://localhost');
+    json(res, 200, contAvSvc.listCotizaciones({ moneda: urlObj.searchParams.get('moneda') || undefined }));
+    return true;
+  }
+  if (pathname === '/api/contabilidad/cotizaciones/vigente' && req.method === 'GET') {
+    const urlObj = new URL(req.url, 'http://localhost');
+    const moneda = urlObj.searchParams.get('moneda') || 'ARS';
+    const fecha = urlObj.searchParams.get('fecha') || '';
+    json(res, 200, { moneda, fecha, cotizacion: contAvSvc.getCotizacionVigente(moneda, fecha) });
+    return true;
+  }
+  if (pathname === '/api/contabilidad/cotizaciones' && req.method === 'POST') {
+    try {
+      const id = contAvSvc.upsertCotizacion(await parseBody(req));
+      json(res, 201, { id });
     } catch (e) {
       json(res, 400, { error: e.message });
     }

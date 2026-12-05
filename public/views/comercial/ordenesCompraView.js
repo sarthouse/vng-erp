@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_OC } from '../../lib/stateMachine.js';
 import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
 import {
   mountPageView,
@@ -19,10 +20,10 @@ export async function renderOrdenesCompraView() {
   const draw = async () => {
     const ordenes = await api('/api/ordenes-compra').catch(() => []);
 
-    const borradores = ordenes.filter(o => o.estado === 'Borrador').length;
-    const enviadas = ordenes.filter(o => o.estado === 'Enviada' || o.estado === 'Recibida Parcial').length;
+    const borradores = ordenes.filter(o => o.estado === ESTADOS_OC.BORRADOR).length;
+    const enviadas = ordenes.filter(o => o.estado === ESTADOS_OC.ENVIADA || o.estado === ESTADOS_OC.RECIBIDA_PARCIAL).length;
     const totalPendiente = ordenes
-      .filter(o => !['Facturada', 'Cancelada'].includes(o.estado))
+      .filter(o => ![ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA].includes(o.estado))
       .reduce((s, o) => s + Number(o.total_estimado || 0), 0);
 
     mountPageView(root, {
@@ -88,7 +89,7 @@ export async function renderOrdenesCompraView() {
               render: o => `
                 <div class="actions justify-end">
                   ${renderActionBtn({ icon: 'view', title: 'Abrir orden de compra', variant: 'primary', href: `/ordenes-compra/${o.id}` })}
-                  ${['Borrador', 'Cancelada'].includes(o.estado) ? renderActionBtn({ icon: 'delete', title: 'Eliminar orden de compra', variant: 'danger', attrs: { 'data-del-oc': o.id } }) : ''}
+                  ${[ESTADOS_OC.BORRADOR, ESTADOS_OC.CANCELADA].includes(o.estado) ? renderActionBtn({ icon: 'delete', title: 'Eliminar orden de compra', variant: 'danger', attrs: { 'data-del-oc': o.id } }) : ''}
                 </div>
               `,
             },

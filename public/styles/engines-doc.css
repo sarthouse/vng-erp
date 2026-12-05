@@ -48,22 +48,26 @@
   color: var(--color-surface);
   border-color: var(--color-primary);
 }
+.ve-doc-sheet .ve-hero-title-input,
 .ve-hero-title-input {
   width: 100%;
-  font-size: 24px;
+  font-size: 26px;
   font-weight: 700;
+  line-height: 1.2;
   color: var(--color-primary);
-  border: 1px solid transparent;
-  border-bottom-color: var(--color-border);
-  border-radius: 6px;
-  padding: 6px 10px;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
+  padding: 2px 0;
+  min-height: 0;
   background: transparent;
   transition: border-color 0.15s, background 0.15s;
 }
+.ve-doc-sheet .ve-hero-title-input:focus,
 .ve-hero-title-input:focus {
   outline: none;
-  border-color: var(--color-blue);
-  background: var(--color-surface);
+  border-bottom-color: var(--color-blue);
+  background: transparent;
 }
 .ve-hero-title-readonly {
   margin: 0;
@@ -543,8 +547,8 @@
 }
 .ve-col-menu {
   position: fixed;
-  min-width: 210px;
-  max-height: 280px;
+  min-width: 220px;
+  max-height: min(75vh, 520px);
   overflow-y: auto;
   background: var(--color-surface);
   border: 1px solid var(--color-border);

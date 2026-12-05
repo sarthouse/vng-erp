@@ -1,11 +1,14 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
 import { getCurrentDbName, runWithDatabase } from '../../db.js';
+import { getActiveEmpresaId, runWithEmpresa } from '../../core/empresaContext.js';
 import { listDatabases } from '../auth/dbManagerService.js';
 import { createContacto, updateContacto } from './contactoService.js';
 import { createVenta } from './ventaService.js';
 import { createCobro } from '../finanzas/tesoreriaService.js';
 import { calcularStockDisponibleProducto } from './wooService.js';
+import { setPlantillaExternalId } from '../inventario/productoService.js';
+import { ESTADOS_VENTA, ESTADOS_COBRO, TIPOS_CUENTA_TESORERIA } from '../../core/stateMachine.js';
 import { createLogger } from '../../core/logger.js';
 
 const log = createLogger('meli');
@@ -22,6 +25,7 @@ const listaPrecioItemRepo = new BaseRepository({ model: MODELS.lista_precio_item
 const jurisdiccionRepo = new BaseRepository({ model: MODELS.jurisdicciones });
 const cuentaTesoreriaRepo = new BaseRepository({ model: MODELS.cuentas });
 const metodoPagoRepo = new BaseRepository({ model: MODELS.metodos_pago });
+const empresaRepo = new BaseRepository({ model: MODELS.empresas });
 
 const MELI_API_BASE = 'https://api.mercadolibre.com';
 const MASK_PREFIX = '****';
@@ -60,10 +64,14 @@ export function logMeliSync({ direccion = 'inbound', entidad = '', referencia = 
   }
 }
 
-export function getMeliConfig({ unmask = false } = {}) {
-  let row = meliConfigRepo.query().orderBy('id', 'ASC').get();
-  if (!row) {
+export function getMeliConfig({ unmask = false, tienda_id = null } = {}) {
+  let row = tienda_id
+    ? meliConfigRepo.findById(Number(tienda_id))
+    : meliConfigRepo.query().orderBy('es_default', 'DESC').orderBy('id', 'ASC').get();
+  if (!row && !tienda_id) {
     const id = meliConfigRepo.create({
+      nombre_tienda: 'Tienda Principal',
+      es_default: 1,
       site_id: 'MLA',
       polling_intervalo_min: 5,
       auto_confirmar_ventas: 1,
@@ -74,6 +82,7 @@ export function getMeliConfig({ unmask = false } = {}) {
     });
     row = meliConfigRepo.findById(id);
   }
+  if (!row) return null;
   if (unmask) return row;
   return {
     ...row,
@@ -87,24 +96,38 @@ export function getMeliConfig({ unmask = false } = {}) {
 }
 
 export function saveMeliConfig(b = {}, user = null) {
-  const cur = getMeliConfig({ unmask: true });
+  const targetId = Number(b.tienda_id || b.id) || null;
+  let cur;
+  if (targetId) {
+    cur = meliConfigRepo.findById(targetId);
+    if (!cur) throw new Error('Tienda Mercado Libre no encontrada');
+  } else if (b.crear_tienda) {
+    cur = {};
+  } else {
+    cur = getMeliConfig({ unmask: true }) || {};
+  }
+
   const patch = {
+    nombre_tienda: b.nombre_tienda !== undefined
+      ? (String(b.nombre_tienda || '').trim() || 'Tienda Principal')
+      : (cur.nombre_tienda || 'Tienda Principal'),
+    es_default: b.es_default !== undefined ? (b.es_default ? 1 : 0) : (cur.id ? (cur.es_default ?? 1) : 1),
     app_id: b.app_id !== undefined ? String(b.app_id || '').trim() : (cur.app_id || ''),
     redirect_uri: b.redirect_uri !== undefined ? String(b.redirect_uri || '').trim() : (cur.redirect_uri || ''),
     seller_id: b.seller_id !== undefined ? (b.seller_id ? Number(b.seller_id) : null) : (cur.seller_id || null),
     site_id: b.site_id !== undefined ? String(b.site_id || 'MLA').trim().toUpperCase() : (cur.site_id || 'MLA'),
-    ubicacion_stock_id: b.ubicacion_stock_id !== undefined ? (b.ubicacion_stock_id ? Number(b.ubicacion_stock_id) : null) : cur.ubicacion_stock_id,
-    lista_precio_id: b.lista_precio_id !== undefined ? (b.lista_precio_id ? Number(b.lista_precio_id) : null) : cur.lista_precio_id,
-    diario_venta_id: b.diario_venta_id !== undefined ? (b.diario_venta_id ? Number(b.diario_venta_id) : null) : cur.diario_venta_id,
-    diario_cobro_id: b.diario_cobro_id !== undefined ? (b.diario_cobro_id ? Number(b.diario_cobro_id) : null) : cur.diario_cobro_id,
-    cuenta_cobro_id: b.cuenta_cobro_id !== undefined ? (b.cuenta_cobro_id ? Number(b.cuenta_cobro_id) : null) : cur.cuenta_cobro_id,
-    metodo_pago_id: b.metodo_pago_id !== undefined ? (b.metodo_pago_id ? Number(b.metodo_pago_id) : null) : cur.metodo_pago_id,
-    auto_confirmar_ventas: b.auto_confirmar_ventas !== undefined ? (b.auto_confirmar_ventas ? 1 : 0) : cur.auto_confirmar_ventas,
-    auto_crear_cobros: b.auto_crear_cobros !== undefined ? (b.auto_crear_cobros ? 1 : 0) : cur.auto_crear_cobros,
-    sync_stock_auto: b.sync_stock_auto !== undefined ? (b.sync_stock_auto ? 1 : 0) : cur.sync_stock_auto,
-    polling_activo: b.polling_activo !== undefined ? (b.polling_activo ? 1 : 0) : cur.polling_activo,
-    polling_intervalo_min: b.polling_intervalo_min !== undefined ? Math.max(1, Number(b.polling_intervalo_min || 5)) : cur.polling_intervalo_min,
-    activo: b.activo !== undefined ? (b.activo ? 1 : 0) : cur.activo,
+    ubicacion_stock_id: b.ubicacion_stock_id !== undefined ? (b.ubicacion_stock_id ? Number(b.ubicacion_stock_id) : null) : (cur.ubicacion_stock_id ?? null),
+    lista_precio_id: b.lista_precio_id !== undefined ? (b.lista_precio_id ? Number(b.lista_precio_id) : null) : (cur.lista_precio_id ?? null),
+    diario_venta_id: b.diario_venta_id !== undefined ? (b.diario_venta_id ? Number(b.diario_venta_id) : null) : (cur.diario_venta_id ?? null),
+    diario_cobro_id: b.diario_cobro_id !== undefined ? (b.diario_cobro_id ? Number(b.diario_cobro_id) : null) : (cur.diario_cobro_id ?? null),
+    cuenta_cobro_id: b.cuenta_cobro_id !== undefined ? (b.cuenta_cobro_id ? Number(b.cuenta_cobro_id) : null) : (cur.cuenta_cobro_id ?? null),
+    metodo_pago_id: b.metodo_pago_id !== undefined ? (b.metodo_pago_id ? Number(b.metodo_pago_id) : null) : (cur.metodo_pago_id ?? null),
+    auto_confirmar_ventas: b.auto_confirmar_ventas !== undefined ? (b.auto_confirmar_ventas ? 1 : 0) : (cur.auto_confirmar_ventas ?? 1),
+    auto_crear_cobros: b.auto_crear_cobros !== undefined ? (b.auto_crear_cobros ? 1 : 0) : (cur.auto_crear_cobros ?? 1),
+    sync_stock_auto: b.sync_stock_auto !== undefined ? (b.sync_stock_auto ? 1 : 0) : (cur.sync_stock_auto ?? 1),
+    polling_activo: b.polling_activo !== undefined ? (b.polling_activo ? 1 : 0) : (cur.polling_activo ?? 0),
+    polling_intervalo_min: b.polling_intervalo_min !== undefined ? Math.max(1, Number(b.polling_intervalo_min || 5)) : (cur.polling_intervalo_min ?? 5),
+    activo: b.activo !== undefined ? (b.activo ? 1 : 0) : (cur.activo ?? 0),
   };
   if (b.client_secret !== undefined && !isMaskedValue(b.client_secret)) {
     patch.client_secret = String(b.client_secret || '').trim();
@@ -115,9 +138,49 @@ export function saveMeliConfig(b = {}, user = null) {
   if (b.refresh_token !== undefined && !isMaskedValue(b.refresh_token)) {
     patch.refresh_token = String(b.refresh_token || '').trim();
   }
-  meliConfigRepo.validate(patch, { partial: true });
-  meliConfigRepo.update(cur.id, patch, user);
-  return getMeliConfig();
+  let savedId = cur.id || null;
+  if (cur.id) {
+    meliConfigRepo.validate(patch, { partial: true });
+    meliConfigRepo.update(cur.id, patch, user);
+  } else {
+    meliConfigRepo.validate(patch);
+    savedId = meliConfigRepo.create(patch, user);
+  }
+  if (patch.es_default === 1 && savedId) {
+    for (const s of meliConfigRepo.query().all()) {
+      if (s.id !== savedId && Number(s.es_default)) {
+        meliConfigRepo.update(s.id, { es_default: 0 }, user);
+      }
+    }
+  }
+  return getMeliConfig({ tienda_id: savedId });
+}
+
+export function listMeliTiendas() {
+  return meliConfigRepo.query()
+    .orderBy('es_default', 'DESC')
+    .orderBy('id', 'ASC')
+    .all()
+    .map(row => ({
+      ...row,
+      client_secret_masked: maskSecret(row.client_secret),
+      client_secret: row.client_secret ? maskSecret(row.client_secret) : '',
+      access_token: row.access_token ? maskSecret(row.access_token) : '',
+      refresh_token: row.refresh_token ? maskSecret(row.refresh_token) : '',
+      has_client_secret: Boolean(row.client_secret),
+      has_oauth_tokens: Boolean(row.access_token && row.refresh_token),
+    }));
+}
+
+export function deleteMeliTienda(id, user = null) {
+  const existing = meliConfigRepo.findById(Number(id));
+  if (!existing) throw new Error('Tienda Mercado Libre no encontrada');
+  meliConfigRepo.delete(existing.id, user);
+  if (Number(existing.es_default)) {
+    const next = meliConfigRepo.query().orderBy('id', 'ASC').get();
+    if (next) meliConfigRepo.update(next.id, { es_default: 1 }, user);
+  }
+  return { deleted: true, id: existing.id };
 }
 
 export function getMeliOAuthUrl() {
@@ -178,9 +241,8 @@ export async function exchangeMeliOAuthCode(code, user = null) {
   return getMeliConfig();
 }
 
-async function refreshMeliTokenLocked(dbName) {
-  const cfg = getMeliConfig({ unmask: true });
-  if (!cfg.app_id || !cfg.client_secret || !cfg.refresh_token) {
+async function refreshMeliTokenLocked(cfg) {
+  if (!cfg?.app_id || !cfg?.client_secret || !cfg?.refresh_token) {
     throw new Error('Faltan credenciales OAuth (App ID, Client Secret o Refresh Token) de Mercado Libre.');
   }
   const body = new URLSearchParams({
@@ -214,18 +276,20 @@ async function refreshMeliTokenLocked(dbName) {
   return data.access_token;
 }
 
-export async function getValidAccessToken({ forceRefresh = false } = {}) {
-  const cfg = getMeliConfig({ unmask: true });
-  const expMs = cfg.token_expires_at ? new Date(cfg.token_expires_at).getTime() : 0;
-  const needsRefresh = forceRefresh || !cfg.access_token || !expMs || (expMs - Date.now() < 15 * 60 * 1000);
-  if (!needsRefresh) return cfg.access_token;
+export async function getValidAccessToken({ forceRefresh = false, cfg = null } = {}) {
+  const conf = cfg || getMeliConfig({ unmask: true });
+  const expMs = conf?.token_expires_at ? new Date(conf.token_expires_at).getTime() : 0;
+  const needsRefresh = forceRefresh || !conf?.access_token || !expMs || (expMs - Date.now() < 15 * 60 * 1000);
+  if (!needsRefresh) return conf.access_token;
 
   const dbName = getCurrentDbName() || 'default';
-  if (!refreshLocks.has(dbName)) {
-    const p = refreshMeliTokenLocked(dbName).finally(() => refreshLocks.delete(dbName));
-    refreshLocks.set(dbName, p);
+  const empresaId = getActiveEmpresaId() || 1;
+  const lockKey = `${dbName}:${empresaId}:${conf?.id || 0}`;
+  if (!refreshLocks.has(lockKey)) {
+    const p = refreshMeliTokenLocked(conf).finally(() => refreshLocks.delete(lockKey));
+    refreshLocks.set(lockKey, p);
   }
-  return refreshLocks.get(dbName);
+  return refreshLocks.get(lockKey);
 }
 
 export async function meliFetch(endpoint, { method = 'GET', body = null, query = null, headers = {}, cfg = null, _retried = false } = {}) {
@@ -233,7 +297,7 @@ export async function meliFetch(endpoint, { method = 'GET', body = null, query =
   if (!conf?.activo && method !== 'GET') {
     throw new Error('La integración con Mercado Libre está desactivada.');
   }
-  const token = await getValidAccessToken();
+  const token = await getValidAccessToken({ cfg: conf });
   const cleanPath = String(endpoint || '').startsWith('/') ? endpoint : `/${endpoint}`;
   const url = new URL(`${MELI_API_BASE}${cleanPath}`);
   if (query && typeof query === 'object') {
@@ -381,7 +445,7 @@ export async function importarPublicacionesMeli({ offset = 0, limit = 50 } = {},
             localPlt = plantillaRepo.findById(prod.plantilla_id);
           }
           if (localPlt && !localPlt.meli_item_id) {
-            plantillaRepo.update(localPlt.id, { meli_item_id: String(item.id) }, user);
+            setPlantillaExternalId(localPlt.id, { meli_item_id: String(item.id) });
           }
           const attrNames = (v.attribute_combinations || []).map(a => a.value_name).filter(Boolean).join(' / ');
           upsertMeliPubMirror({
@@ -405,7 +469,7 @@ export async function importarPublicacionesMeli({ offset = 0, limit = 50 } = {},
         const prod = resolveLocalProductoMeli({ meliItemId: item.id, sku });
         const plt = prod?.plantilla_id ? plantillaRepo.findById(prod.plantilla_id) : plantillaRepo.query().where('meli_item_id', String(item.id)).get();
         if (plt && !plt.meli_item_id) {
-          plantillaRepo.update(plt.id, { meli_item_id: String(item.id) }, user);
+          setPlantillaExternalId(plt.id, { meli_item_id: String(item.id) });
         }
         upsertMeliPubMirror({
           itemId: item.id,
@@ -584,7 +648,7 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
       diario_id: conf.diario_venta_id || undefined,
       jurisdiccion_codigo: contacto.jurisdiccion_codigo || '',
       ubicacion_id: conf.ubicacion_stock_id || undefined,
-      estado: (isPaid && Number(conf.auto_confirmar_ventas)) ? 'Confirmada' : 'Presupuesto',
+      estado: (isPaid && Number(conf.auto_confirmar_ventas)) ? ESTADOS_VENTA.CONFIRMADA : ESTADOS_VENTA.PRESUPUESTO,
       moneda: String(order.currency_id || 'ARS').toUpperCase(),
       external_source: 'mercadolibre',
       external_id: String(order.id),
@@ -598,7 +662,7 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
     if (isPaid && Number(conf.auto_crear_cobros) && Number(order.total_amount || 0) > 0) {
       let cuentaId = conf.cuenta_cobro_id || null;
       if (!cuentaId) {
-        cuentaId = cuentaTesoreriaRepo.query().where('tipo', 'banco').get()?.id
+        cuentaId = cuentaTesoreriaRepo.query().where('tipo', TIPOS_CUENTA_TESORERIA.BANCO).get()?.id
           || cuentaTesoreriaRepo.query().get()?.id
           || null;
       }
@@ -622,7 +686,7 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
           monto: Number(order.total_amount),
           moneda: String(order.currency_id || 'ARS').toUpperCase(),
           concepto: `Cobro Orden Mercado Libre #${order.id}`,
-          estado: 'Confirmado',
+          estado: ESTADOS_COBRO.CONFIRMADO,
         }, user);
       }
     }
@@ -638,8 +702,8 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
   });
 }
 
-export async function importarOrdenesMeli({ date_from = '', offset = 0, limit = 50 } = {}, user = null) {
-  const cfg = getMeliConfig({ unmask: true });
+export async function importarOrdenesMeli({ date_from = '', offset = 0, limit = 50, tienda_id = null } = {}, user = null) {
+  const cfg = getMeliConfig({ unmask: true, tienda_id });
   const sellerId = cfg.seller_id;
   if (!sellerId) throw new Error('Falta seller_id en la configuración de Mercado Libre.');
 
@@ -699,11 +763,15 @@ function resolvePrecioMeli(productoId, cfg) {
   return Number(prod.precio || 0);
 }
 
-export async function syncStockPreciosMeli(productoIds = null, { syncStock = true, syncPrice = true } = {}, user = null) {
-  const cfg = getMeliConfig({ unmask: true });
+export async function syncStockPreciosMeli(productoIds = null, { syncStock = true, syncPrice = true, tienda_id = null } = {}, user = null) {
+  const cfg = getMeliConfig({ unmask: true, tienda_id });
   if (!cfg?.activo) return { synced: 0, errors: 0 };
 
   const qb = meliPubRepo.query();
+  if (cfg?.id) {
+    if (Number(cfg.es_default)) qb.whereIn('tienda_id', [cfg.id, 0]);
+    else qb.where('tienda_id', cfg.id);
+  }
   if (Array.isArray(productoIds) && productoIds.length > 0) {
     qb.whereIn('producto_id', productoIds.map(Number));
   }
@@ -762,79 +830,112 @@ export async function syncStockPreciosMeli(productoIds = null, { syncStock = tru
 }
 
 export async function syncStockMeliPostCommit(productoIds = []) {
-  const cfg = getMeliConfig({ unmask: true });
-  if (!cfg || !Number(cfg.activo) || !Number(cfg.sync_stock_auto)) return;
-  try {
-    await syncStockPreciosMeli(productoIds, { syncStock: true, syncPrice: false });
-  } catch (err) {
-    log.warn('Error en syncStockMeliPostCommit', { error: err.message });
+  const tiendas = meliConfigRepo.query().where('activo', 1).where('sync_stock_auto', 1).all();
+  for (const t of tiendas) {
+    try {
+      await syncStockPreciosMeli(productoIds, { syncStock: true, syncPrice: false, tienda_id: t.id });
+    } catch (err) {
+      log.warn('Error en syncStockMeliPostCommit', { tienda_id: t.id, error: err.message });
+    }
   }
 }
 
 export async function runMeliPollingCycleForCurrentDb({ force = false } = {}) {
   const dbName = getCurrentDbName() || 'default';
-  if (pollingLocks.get(dbName)) return { skipped: true, reason: 'locked' };
-  pollingLocks.set(dbName, true);
-  try {
-    const cfg = getMeliConfig({ unmask: true });
-    if (!cfg || !Number(cfg.activo) || !Number(cfg.polling_activo) || !cfg.seller_id) {
-      return { skipped: true, reason: 'inactive' };
-    }
-    const intervalMs = Math.max(1, Number(cfg.polling_intervalo_min) || 5) * 60 * 1000;
-    const prevRun = lastPolledAt.get(dbName) || 0;
-    if (!force && prevRun > 0 && (Date.now() - prevRun) < intervalMs) {
-      return { skipped: true, reason: 'interval' };
-    }
+  const empresaId = getActiveEmpresaId() || 1;
+  const tiendas = meliConfigRepo.query().where('activo', 1).where('polling_activo', 1).all();
+  if (tiendas.length === 0) return { skipped: true, reason: 'inactive' };
 
-    let dateFrom = '';
-    if (cfg.ultimo_sync_ordenes_at) {
-      const dt = new Date(cfg.ultimo_sync_ordenes_at);
-      if (!Number.isNaN(dt.getTime())) {
-        dateFrom = new Date(dt.getTime() - 5 * 60 * 1000).toISOString();
+  const results = [];
+  let totalCount = 0;
+  let totalCreated = 0;
+  let totalErrors = 0;
+
+  for (const t of tiendas) {
+    const lockKey = `${dbName}:${empresaId}:${t.id}`;
+    if (pollingLocks.get(lockKey)) {
+      results.push({ tienda_id: t.id, skipped: true, reason: 'locked' });
+      continue;
+    }
+    pollingLocks.set(lockKey, true);
+    try {
+      const cfg = getMeliConfig({ unmask: true, tienda_id: t.id });
+      if (!cfg || !Number(cfg.activo) || !Number(cfg.polling_activo) || !cfg.seller_id) {
+        results.push({ tienda_id: t.id, skipped: true, reason: 'inactive' });
+        continue;
       }
+      const intervalMs = Math.max(1, Number(cfg.polling_intervalo_min) || 5) * 60 * 1000;
+      const prevRun = lastPolledAt.get(lockKey) || 0;
+      if (!force && prevRun > 0 && (Date.now() - prevRun) < intervalMs) {
+        results.push({ tienda_id: t.id, skipped: true, reason: 'interval' });
+        continue;
+      }
+
+      let dateFrom = '';
+      if (cfg.ultimo_sync_ordenes_at) {
+        const dt = new Date(cfg.ultimo_sync_ordenes_at);
+        if (!Number.isNaN(dt.getTime())) {
+          dateFrom = new Date(dt.getTime() - 5 * 60 * 1000).toISOString();
+        }
+      }
+
+      let offset = 0;
+      let storeCount = 0;
+      let storeCreated = 0;
+      let storeErrors = 0;
+      let maxUpd = cfg.ultimo_sync_ordenes_at || '';
+
+      while (true) {
+        const res = await importarOrdenesMeli({ date_from: dateFrom, offset, limit: 50, tienda_id: t.id });
+        storeCount += res.count;
+        storeCreated += res.created;
+        storeErrors += res.errors;
+        if (res.maxUpdated && res.maxUpdated > maxUpd) maxUpd = res.maxUpdated;
+        if (res.count < 50) break;
+        offset += 50;
+      }
+
+      const checkpoint = maxUpd || new Date().toISOString();
+      meliConfigRepo.update(t.id, { ultimo_sync_ordenes_at: checkpoint });
+      lastPolledAt.set(lockKey, Date.now());
+
+      totalCount += storeCount;
+      totalCreated += storeCreated;
+      totalErrors += storeErrors;
+      results.push({ tienda_id: t.id, count: storeCount, created: storeCreated, errors: storeErrors, checkpoint });
+    } catch (err) {
+      log.error('Error en polling Mercado Libre', err, { db: dbName, empresa_id: empresaId, tienda_id: t.id });
+      logMeliSync({ direccion: 'polling', entidad: 'ordenes', referencia: `tienda:${t.id}`, estado: 'error', mensaje: err.message });
+      results.push({ tienda_id: t.id, error: err.message });
+    } finally {
+      pollingLocks.set(lockKey, false);
     }
-
-    let offset = 0;
-    let totalCount = 0;
-    let totalCreated = 0;
-    let totalErrors = 0;
-    let maxUpd = cfg.ultimo_sync_ordenes_at || '';
-
-    while (true) {
-      const res = await importarOrdenesMeli({ date_from: dateFrom, offset, limit: 50 });
-      totalCount += res.count;
-      totalCreated += res.created;
-      totalErrors += res.errors;
-      if (res.maxUpdated && res.maxUpdated > maxUpd) maxUpd = res.maxUpdated;
-      if (res.count < 50) break;
-      offset += 50;
-    }
-
-    const checkpoint = maxUpd || new Date().toISOString();
-    meliConfigRepo.update(cfg.id, { ultimo_sync_ordenes_at: checkpoint });
-    lastPolledAt.set(dbName, Date.now());
-
-    logMeliSync({
-      direccion: 'polling',
-      entidad: 'ordenes',
-      estado: totalErrors > 0 ? 'warning' : 'ok',
-      mensaje: `Polling MeLi completado: ${totalCount} órdenes leídas, ${totalCreated} ventas nuevas`,
-    });
-    return { count: totalCount, created: totalCreated, errors: totalErrors, checkpoint };
-  } catch (err) {
-    log.error('Error en polling Mercado Libre', err, { db: dbName });
-    logMeliSync({ direccion: 'polling', entidad: 'ordenes', estado: 'error', mensaje: err.message });
-    return { error: err.message };
-  } finally {
-    pollingLocks.set(dbName, false);
   }
+
+  logMeliSync({
+    direccion: 'polling',
+    entidad: 'ordenes',
+    estado: totalErrors > 0 ? 'warning' : 'ok',
+    mensaje: `Polling MeLi completado (${tiendas.length} tiendas): ${totalCount} órdenes leídas, ${totalCreated} ventas nuevas`,
+  });
+  return { count: totalCount, created: totalCreated, errors: totalErrors, tiendas: results };
 }
 
 export async function runMeliPollingAcrossDatabases({ force = false } = {}) {
   const dbs = listDatabases();
   for (const dbInfo of dbs) {
     try {
-      await runWithDatabase(dbInfo.name, () => runMeliPollingCycleForCurrentDb({ force }));
+      await runWithDatabase(dbInfo.name, async () => {
+        const empresas = empresaRepo.query().where('activa', 1).all();
+        const targets = empresas.length > 0 ? empresas : [{ id: 1 }];
+        for (const emp of targets) {
+          try {
+            await runWithEmpresa(emp.id, () => runMeliPollingCycleForCurrentDb({ force }));
+          } catch (empErr) {
+            log.warn('Error ejecutando polling MeLi en empresa', { db: dbInfo.name, empresa_id: emp.id, error: empErr.message });
+          }
+        }
+      });
     } catch (err) {
       log.warn('Error ejecutando polling MeLi en base', { db: dbInfo.name, error: err.message });
     }

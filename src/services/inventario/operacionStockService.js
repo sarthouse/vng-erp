@@ -1,5 +1,11 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_OP_STOCK } from '../../core/stateMachine.js';
+import {
+  createStateMachine,
+  ESTADOS_OP_STOCK,
+  TIPOS_OPERACION_STOCK,
+  TIPOS_MOVIMIENTO_STOCK,
+  REFERENCIAS_TIPO,
+} from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { registrarMovimientoStock, resolveOrCreateLote, reconciliarReservasStock } from './inventarioService.js';
@@ -7,9 +13,9 @@ import { stockQuantRepo } from './stockQuantHelper.js';
 import { convertUnitFromDb, resolveNumeroDocumento, resolverCaiVigente } from '../config/configService.js';
 
 export const OP_STOCK_SM = createStateMachine({
-  Borrador: ['Confirmado'],
-  Confirmado: ['Anulado'],
-  Anulado: [],
+  [ESTADOS_OP_STOCK.BORRADOR]: [ESTADOS_OP_STOCK.CONFIRMADO],
+  [ESTADOS_OP_STOCK.CONFIRMADO]: [ESTADOS_OP_STOCK.ANULADO],
+  [ESTADOS_OP_STOCK.ANULADO]: [],
 }, { label: 'Operación de Stock' });
 
 export const operacionStockRepo = new BaseRepository({
@@ -18,10 +24,17 @@ export const operacionStockRepo = new BaseRepository({
 });
 const lineaRepo = new BaseRepository({ model: MODELS.operacion_stock_lineas });
 const ubicacionRepo = new BaseRepository({ model: MODELS.ubicaciones });
+const metodoEnvioRepo = new BaseRepository({ model: MODELS.metodos_envio });
 const productoRepo = new BaseRepository({ model: MODELS.productos });
 const notaRepo = new BaseRepository({ model: MODELS.notas_internas });
 
-const VALID_TIPOS = new Set(['recepcion', 'entrega', 'traslado', 'remito_taller', 'ajuste']);
+const VALID_TIPOS = new Set([
+  TIPOS_OPERACION_STOCK.RECEPCION,
+  TIPOS_OPERACION_STOCK.ENTREGA,
+  TIPOS_OPERACION_STOCK.TRASLADO,
+  TIPOS_OPERACION_STOCK.REMITO_TALLER,
+  TIPOS_OPERACION_STOCK.AJUSTE,
+]);
 
 function getUbicacionIdByCodigo(codigo) {
   return ubicacionRepo.query().select('id').where('codigo', codigo).get()?.id || null;
@@ -56,7 +69,15 @@ function sanitizeLineas(lineas) {
 function applyOperacionMovements(op, lineas, reverse = false, user = null) {
   const origId = reverse ? op.ubicacion_destino_id : op.ubicacion_origen_id;
   const destId = reverse ? op.ubicacion_origen_id : op.ubicacion_destino_id;
-  const movTipo = op.tipo === 'ajuste' ? 'ajuste' : op.tipo === 'remito_taller' ? 'remito_taller' : op.tipo === 'recepcion' ? 'entrada' : op.tipo === 'entrega' ? 'salida' : 'transferencia';
+  const movTipo = op.tipo === TIPOS_OPERACION_STOCK.AJUSTE
+    ? TIPOS_MOVIMIENTO_STOCK.AJUSTE
+    : op.tipo === TIPOS_OPERACION_STOCK.REMITO_TALLER
+      ? TIPOS_MOVIMIENTO_STOCK.REMITO_TALLER
+      : op.tipo === TIPOS_OPERACION_STOCK.RECEPCION
+        ? TIPOS_MOVIMIENTO_STOCK.ENTRADA
+        : op.tipo === TIPOS_OPERACION_STOCK.ENTREGA
+          ? TIPOS_MOVIMIENTO_STOCK.SALIDA
+          : TIPOS_MOVIMIENTO_STOCK.TRANSFERENCIA;
   const notaPrefix = reverse ? `Anulación ${op.numero}` : op.numero;
   const notaText = op.motivo ? `${notaPrefix} — ${op.motivo}` : notaPrefix;
 
@@ -81,7 +102,7 @@ function applyOperacionMovements(op, lineas, reverse = false, user = null) {
       ubicacion_destino_id: destId,
       lote_id: l.lote_id || null,
       lote: l.lote || '',
-      referencia_tipo: 'operacion_stock',
+      referencia_tipo: REFERENCIAS_TIPO.OPERACION_STOCK,
       referencia_id: op.id,
       nota: notaText,
       user,
@@ -184,16 +205,23 @@ export class OperacionStockService {
       "COALESCE(c.telefono, vc.telefono, '') as contacto_telefono",
       "COALESCE(c.email, vc.email, '') as contacto_email",
       "COALESCE(c.observaciones, vc.observaciones, '') as contacto_observaciones",
+      "COALESCE(me.nombre, '') as metodo_envio_nombre",
+      "COALESCE(os.transportista_id, me.proveedor_id) as transportista_resuelto_id",
+      "COALESCE(tr.nombre, mep.nombre, '') as transportista_nombre",
+      "COALESCE(tr.cuit, mep.cuit, '') as transportista_cuit",
     )
     .leftJoin('ubicaciones', 'uo', 'uo.id', 'os.ubicacion_origen_id')
     .leftJoin('ubicaciones', 'ud', 'ud.id', 'os.ubicacion_destino_id')
     .leftJoin('contactos', 'c', 'c.id', 'os.contacto_id')
     .leftJoin('ventas', 'v', 'v.id', 'os.referencia_id')
     .leftJoin('contactos', 'vc', 'vc.id', 'v.contacto_id')
+    .leftJoin('metodos_envio', 'me', 'me.id', 'os.metodo_envio_id')
+    .leftJoin('contactos', 'tr', 'tr.id', 'os.transportista_id')
+    .leftJoin('contactos', 'mep', 'mep.id', 'me.proveedor_id')
     .where('os.id', Number(id))
     .get();
   if (!operacion) return null;
-  if ((operacion.tipo === 'remito_taller' || operacion.tipo === 'entrega') && !operacion.cai) {
+  if ((operacion.tipo === TIPOS_OPERACION_STOCK.REMITO_TALLER || operacion.tipo === TIPOS_OPERACION_STOCK.ENTREGA) && !operacion.cai) {
     const pvMatch = String(operacion.numero || '').match(/^(?:[A-Za-z]+\s+)?(\d{4,5})-(\d{6,8})$/);
     const caiInfo = resolverCaiVigente({
       puntoVentaNumero: pvMatch ? parseInt(pvMatch[1], 10) : null,
@@ -211,7 +239,7 @@ export class OperacionStockService {
   const notasContacto = operacion.contacto_resuelto_id
     ? notaRepo.findWhere({ entidad_tipo: 'contacto', entidad_id: Number(operacion.contacto_resuelto_id) })
     : [];
-  const notasVenta = (operacion.referencia_tipo === 'venta' && operacion.referencia_id)
+  const notasVenta = (operacion.referencia_tipo === REFERENCIAS_TIPO.VENTA && operacion.referencia_id)
     ? notaRepo.findWhere({ entidad_tipo: 'venta', entidad_id: Number(operacion.referencia_id) })
     : [];
   const notasRows = [...notasOp, ...notasContacto, ...notasVenta].sort((a, b) => Number(b.id) - Number(a.id));
@@ -232,7 +260,7 @@ export class OperacionStockService {
 }
 
   createOperacionStock(b, user = null) {
-  const tipo = VALID_TIPOS.has(b.tipo) ? b.tipo : 'traslado';
+  const tipo = VALID_TIPOS.has(b.tipo) ? b.tipo : TIPOS_OPERACION_STOCK.TRASLADO;
   const estado = b.estado === ESTADOS_OP_STOCK.BORRADOR ? ESTADOS_OP_STOCK.BORRADOR : ESTADOS_OP_STOCK.CONFIRMADO;
 
   let origId = b.ubicacion_origen_id ? Number(b.ubicacion_origen_id) : null;
@@ -248,14 +276,14 @@ export class OperacionStockService {
     }
   }
   if (!origId) {
-    if (tipo === 'recepcion') origId = getUbicacionIdByCodigo('VIRT-PROV');
-    else if (tipo === 'remito_taller' || tipo === 'traslado') origId = getUbicacionIdByCodigo('DEP-CENTRAL');
-    else if (tipo === 'entrega') origId = getUbicacionIdByCodigo('PROD-TERM') || getUbicacionIdByCodigo('DEP-CENTRAL');
+    if (tipo === TIPOS_OPERACION_STOCK.RECEPCION) origId = getUbicacionIdByCodigo('VIRT-PROV');
+    else if (tipo === TIPOS_OPERACION_STOCK.REMITO_TALLER || tipo === TIPOS_OPERACION_STOCK.TRASLADO) origId = getUbicacionIdByCodigo('DEP-CENTRAL');
+    else if (tipo === TIPOS_OPERACION_STOCK.ENTREGA) origId = getUbicacionIdByCodigo('PROD-TERM') || getUbicacionIdByCodigo('DEP-CENTRAL');
   }
   if (!destId) {
-    if (tipo === 'recepcion') destId = getUbicacionIdByCodigo('DEP-CENTRAL');
-    else if (tipo === 'remito_taller') destId = getUbicacionIdByCodigo('TALLER-EXT');
-    else if (tipo === 'entrega') destId = getUbicacionIdByCodigo('VIRT-CLI');
+    if (tipo === TIPOS_OPERACION_STOCK.RECEPCION) destId = getUbicacionIdByCodigo('DEP-CENTRAL');
+    else if (tipo === TIPOS_OPERACION_STOCK.REMITO_TALLER) destId = getUbicacionIdByCodigo('TALLER-EXT');
+    else if (tipo === TIPOS_OPERACION_STOCK.ENTREGA) destId = getUbicacionIdByCodigo('VIRT-CLI');
   }
 
   if (!origId || !destId) throw new Error('Debe seleccionar ubicación de origen y destino');
@@ -267,6 +295,13 @@ export class OperacionStockService {
   const fecha = b.fecha || new Date().toISOString().slice(0, 10);
   const seqTipo = (tipo === 'traslado' || tipo === 'remito_taller') ? 'remito' : 'operacion_stock';
   const numero = resolveNumeroDocumento(seqTipo, b.numero, b.punto_venta);
+
+  const metodoEnvioId = b.metodo_envio_id ? Number(b.metodo_envio_id) : null;
+  const metodoEnvio = metodoEnvioId ? metodoEnvioRepo.findById(metodoEnvioId) : null;
+  const transportistaId = b.transportista_id
+    ? Number(b.transportista_id)
+    : (metodoEnvio?.proveedor_id ? Number(metodoEnvio.proveedor_id) : null);
+  const envioTexto = (b.envio || '').trim() || (metodoEnvio?.nombre || '');
 
   return operacionStockRepo.transaction(() => {
     const id = operacionStockRepo.create({
@@ -281,7 +316,9 @@ export class OperacionStockService {
       estado,
       motivo: (b.motivo || '').trim(),
       observaciones: (b.observaciones || '').trim(),
-      envio: (b.envio || '').trim(),
+      metodo_envio_id: metodoEnvioId,
+      transportista_id: transportistaId,
+      envio: envioTexto,
       codigo_seguimiento: (b.codigo_seguimiento || '').trim(),
     }, user);
 
@@ -307,7 +344,7 @@ export class OperacionStockService {
       });
     }
 
-    if (estado === 'Confirmado') {
+    if (estado === ESTADOS_OP_STOCK.CONFIRMADO) {
       assertStockDisponiblePorLote({ tipo, ubicacion_origen_id: origId, lineas });
       applyOperacionMovements({
         id, numero, fecha, tipo,
@@ -315,14 +352,14 @@ export class OperacionStockService {
         ubicacion_destino_id: destId,
         motivo: (b.motivo || '').trim(),
       }, lineas, false, user);
-      if (tipo === 'entrega' && (b.referencia_tipo || '').trim() === 'venta' && b.referencia_id) {
+      if (tipo === TIPOS_OPERACION_STOCK.ENTREGA && (b.referencia_tipo || '').trim() === REFERENCIAS_TIPO.VENTA && b.referencia_id) {
         domainBus.emit('entrega_venta.confirmada', {
           operacion: {
             id,
             numero,
             fecha,
             tipo,
-            referencia_tipo: 'venta',
+            referencia_tipo: REFERENCIAS_TIPO.VENTA,
             referencia_id: Number(b.referencia_id),
           },
           lineas,
@@ -344,6 +381,8 @@ export class OperacionStockService {
     const op = this.operacionStockRepo.findById(id);
     if (!op) return false;
     const patch = {};
+    if (b.metodo_envio_id !== undefined) patch.metodo_envio_id = b.metodo_envio_id ? Number(b.metodo_envio_id) : null;
+    if (b.transportista_id !== undefined) patch.transportista_id = b.transportista_id ? Number(b.transportista_id) : null;
     if (b.envio !== undefined) patch.envio = String(b.envio || '').trim();
     if (b.codigo_seguimiento !== undefined) patch.codigo_seguimiento = String(b.codigo_seguimiento || '').trim();
     if (b.observaciones !== undefined) patch.observaciones = String(b.observaciones || '').trim();
@@ -429,10 +468,10 @@ export class OperacionStockService {
       lineas: confirmedLines,
     });
 
-    operacionStockRepo.update(id, { estado: 'Confirmado' }, user);
+    operacionStockRepo.update(id, { estado: ESTADOS_OP_STOCK.CONFIRMADO }, user);
     applyOperacionMovements(ex.operacion, confirmedLines, false, user);
 
-    if (ex.operacion.tipo === 'entrega' && ex.operacion.referencia_tipo === 'venta' && ex.operacion.referencia_id) {
+    if (ex.operacion.tipo === TIPOS_OPERACION_STOCK.ENTREGA && ex.operacion.referencia_tipo === REFERENCIAS_TIPO.VENTA && ex.operacion.referencia_id) {
       domainBus.emit('entrega_venta.confirmada', {
         operacion: ex.operacion,
         lineas: confirmedLines,
@@ -455,7 +494,7 @@ export class OperacionStockService {
         contacto_id: ex.operacion.contacto_id,
         referencia_tipo: ex.operacion.referencia_tipo,
         referencia_id: ex.operacion.referencia_id,
-        estado: 'Borrador',
+        estado: ESTADOS_OP_STOCK.BORRADOR,
         motivo: `Saldo pendiente de ${ex.operacion.numero || '#' + id}${ex.operacion.motivo ? ' · ' + ex.operacion.motivo : ''}`,
         observaciones: ex.operacion.observaciones,
         envio: ex.operacion.envio,
@@ -477,9 +516,9 @@ export class OperacionStockService {
     if (!ex) return false;
     OP_STOCK_SM.assertTransition(ex.operacion.estado, 'Anulado');
     return this.operacionStockRepo.transaction(() => {
-      this.operacionStockRepo.update(id, { estado: 'Anulado' }, user);
+      this.operacionStockRepo.update(id, { estado: ESTADOS_OP_STOCK.ANULADO }, user);
       applyOperacionMovements(ex.operacion, ex.lineas, true, user);
-      if (ex.operacion.cmv_asiento_id || (ex.operacion.tipo === 'entrega' && ex.operacion.referencia_tipo === 'venta')) {
+      if (ex.operacion.cmv_asiento_id || (ex.operacion.tipo === TIPOS_OPERACION_STOCK.ENTREGA && ex.operacion.referencia_tipo === REFERENCIAS_TIPO.VENTA)) {
         this.domainBus.emit('entrega_venta.anulada', { operacion: ex.operacion, user });
       }
       this.domainBus.emit('operacion_stock.confirmada', {

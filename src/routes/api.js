@@ -25,6 +25,10 @@ import { handleNominaRoutes } from './nominaRoutes.js';
 import { handleTareaRoutes } from './tareaRoutes.js';
 import { handleWooRoutes } from './wooRoutes.js';
 import { handleMeliRoutes } from './meliRoutes.js';
+import { handlePosRoutes } from './posRoutes.js';
+import { handleLabelRoutes } from './labelRoutes.js';
+import { handleSpoolRoutes } from './spoolRoutes.js';
+import { handleCrmRoutes } from './crmRoutes.js';
 
 export { json };
 
@@ -59,7 +63,7 @@ export async function handleApi(req, res, pathname) {
   const hasAny = (perms) => perms.some(p => authSvc.hasPermission(user, p));
   const isWrite = req.method !== 'GET';
   if ((pathname.startsWith('/api/permisos') || pathname.startsWith('/api/grupos') || pathname.startsWith('/api/usuarios')) && deny('sistema.usuarios')) return;
-  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/config/puntos-venta') || pathname.startsWith('/api/config/empresas') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/config/tipos-comprobante') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
+  if (isWrite && (pathname.startsWith('/api/categorias') || pathname.startsWith('/api/unidades') || pathname.startsWith('/api/variantes') || pathname.startsWith('/api/puntos-venta') || pathname.startsWith('/api/config/puntos-venta') || pathname.startsWith('/api/config/empresas') || pathname.startsWith('/api/secuencias') || pathname.startsWith('/api/config/tipos-comprobante') || pathname.startsWith('/api/empresa') || pathname.startsWith('/api/etapas') || pathname.startsWith('/api/importar') || pathname.startsWith('/api/json/') || pathname.startsWith('/api/impuestos') || pathname.startsWith('/api/afip') || pathname.startsWith('/api/custom-fields')) && deny('sistema.config')) return;
   if (pathname === '/api/afip/csr/download' && deny('sistema.config')) return;
   if (pathname.startsWith('/api/contactos')) {
     if (isWrite) {
@@ -75,7 +79,25 @@ export async function handleApi(req, res, pathname) {
       if (deny(isWrite ? 'comercial.editar' : 'comercial.ver')) return;
     }
   }
-  if (pathname.startsWith('/api/ventas')) {
+  if (pathname.startsWith('/api/spool/impresoras') && isWrite) {
+    if (!hasAny(['sistema.config', 'configuracion.editar'])) {
+      if (deny('configuracion.editar')) return;
+    }
+  } else if (pathname.startsWith('/api/spool')) {
+    if (!hasAny(['inventario.ver', 'produccion.ver', 'comercial.ver', 'configuracion.ver'])) {
+      if (deny('comercial.ver')) return;
+    }
+  }
+  if (pathname.startsWith('/api/etiquetas/plantillas') && isWrite) {
+    if (!hasAny(['sistema.config', 'configuracion.editar', 'inventario.editar'])) {
+      if (deny('configuracion.editar')) return;
+    }
+  } else if (pathname.startsWith('/api/etiquetas')) {
+    if (!hasAny(['inventario.ver', 'produccion.ver', 'comercial.ver', 'configuracion.ver'])) {
+      if (deny('inventario.ver')) return;
+    }
+  }
+  if (pathname.startsWith('/api/ventas') || pathname.startsWith('/api/pos') || pathname.startsWith('/api/crm')) {
     if (!hasAny(isWrite ? ['comercial.editar', 'ventas.editar'] : ['comercial.ver', 'ventas.ver'])) {
       if (deny(isWrite ? 'comercial.editar' : 'comercial.ver')) return;
     }
@@ -221,6 +243,10 @@ export async function handleApi(req, res, pathname) {
   if (await handleTareaRoutes(req, res, pathname, user)) return;
   if (await handleWooRoutes(req, res, pathname, user)) return;
   if (await handleMeliRoutes(req, res, pathname, user)) return;
+  if (await handlePosRoutes(req, res, pathname, user)) return;
+  if (await handleLabelRoutes(req, res, pathname, user)) return;
+  if (await handleSpoolRoutes(req, res, pathname, user)) return;
+  if (await handleCrmRoutes(req, res, pathname, user)) return;
 
   return json(res, 404, { error: 'Endpoint no encontrado' });
   });

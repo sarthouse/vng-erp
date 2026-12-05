@@ -1,5 +1,6 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import { REFERENCIAS_TIPO } from '../../core/stateMachine.js';
 import { convertUnitFromDb } from '../config/configService.js';
 import { productoRepo, registrarHistorialCostoPrecio } from '../inventario/productoService.js';
 
@@ -551,7 +552,7 @@ export function calcularCostoDesdeReceta(recetaId, { aplicar = false, user = nul
         precio_anterior: p.precio ?? 0,
         precio_nuevo: p.precio ?? 0,
         origen: 'receta',
-        referencia_tipo: 'receta',
+        referencia_tipo: REFERENCIAS_TIPO.RECETA,
         referencia_id: receta.id,
         observacion: receta.nombre || `Receta #${receta.id}`,
         user,

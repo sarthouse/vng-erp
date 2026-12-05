@@ -8,6 +8,9 @@
 - **Lotes con `fecha_vencimiento` e índice único en `stock_quants`:** `MODELS.lotes.fecha_vencimiento`, deduplicación + índice `idx_quants_prod_ubic_lote_uniq` en `src/db/schema.js`, y validación por lote/ubicación en salidas (`confirmarOperacionStock`).
 - **Endurecimiento de importadores (`importService.js` / `jsonExchangeService.js`):** modo `dryRun: true` con rollback y errores `{ fila, campo, motivo }`, precarga `Map` sin N+1, protección contra CSV Formula Injection, normalización AR y batching de stock inicial vía `operaciones_stock`.
 - **Unificación de rutas legacy y redimensionamiento de columnas:** redirección de `/entregas`, `/remitos` y `/traslados` hacia `/operaciones-stock?tipo=...` en `public/app.js`, y soporte `resizable` + `lock` + botón **"Restaurar columnas y anchos"** en `public/lib/engine/tableEngine.js`.
+- **POS, Barcode, Etiquetas Fase 6 y Spool:** caja mostrador `/pos` con atajos ampliados (`F2–F12`), lector de barras (`barcodeScanner.js`) + generación EAN-13, presets con/sin precio, `lista_precio_id`, entidades `ubicacion`, `stock_quant`, `venta`, `activo_fijo`, y UI `/config` para impresoras, plantillas y monitor de spool (`impresionConfigTabs.js`).
+- **RRHH Avanzado:** contratos laborales (`CONTRATO_SM`), feriados nacionales, saldos LCT de vacaciones, flujo de licencias sin solapamiento (`LICENCIA_SM`), calendario mensual y liquidación automática de entradas de trabajo (`nomina_entradas_trabajo`).
+- **CRM Fases 1, 2, 4 y 5 + Tareas Contextuales:** Pipeline (`/crm/pipeline`), motivos de pérdida + lista de espera automática por reposición de stock, Outbox + adaptadores (`FluentCRM`, `WhatsApp`, `Telegram`, `Mailchimp`), Analíticas RFM (`/crm/analiticas`), Comisiones (`/crm/comisiones` + vínculo `Contacto ↔ Usuario ↔ Empleado`) y pestaña **Tareas** automática en `mountDetailView`.
 
 ---
 
@@ -69,16 +72,24 @@
 
 ---
 
-## 5. Tareas Contextuales (`referencia_tipo` / `referencia_id`)
+## 5. Tareas Contextuales (`referencia_tipo` / `referencia_id`) — [COMPLETADO]
 
 ### Alcance técnico
-- Exponer filtro `GET /api/tareas?referencia_tipo=...&referencia_id=...` en `tareaRoutes.js` / `tareaService.js`.
-- Integrar widget de tareas vinculadas dentro del sidebar/tab de `mountDetailView` en Órdenes, Pedidos, Ventas, Compras y Contactos.
-- Widget de tareas vencidas en Dashboard (`GET /api/dashboard`).
+- Filtro `GET /api/tareas?referencia_tipo=...&referencia_id=...` en `tareaRoutes.js` / `tareaService.js`.
+- Tab automático **Tareas** en `mountDetailView` (`public/lib/engine/detailEngine.js` + `contextTasksTab.js`) para todas las fichas con `meta` (Órdenes, Pedidos, Ventas, Compras, Contactos, Empleados).
 
 ---
 
 ## 6. Deuda Técnica Arquitectónica (POO + Frontend SSOT)
 
-- **Backend POO (`src/services/`):** migrar los `19` servicios procedurales restantes (prioridad media: `afipService.js`, `wooService.js`, `meliService.js`, `authService.js`, `configService.js`, `tareaService.js`, `recetaService.js`, `curvaService.js`) al patrón de clase + constructor DI descrito en [`DEVELOPMENT_RULES.md`](../DEVELOPMENT_RULES.md) §3, sumando sus tests en `tests/solid.test.js`.
-- **Frontend SSOT (`public/views/`):** reemplazar los 2 usos restantes de `toLocaleString()` detectados por `scripts/auditRules.mjs` (`databasesView.js:88` y `recetaDetalleView.js:205`) por helpers de `public/lib/format.js`.
+- **Backend POO (`src/services/`):** `45` servicios con clase POO+DI (`0` pendientes procedurales detectados por `scripts/auditRules.mjs`).
+- **Frontend SSOT (`public/views/`):** 0 usos restantes de `toLocaleString()` (limpieza completada).
+
+---
+
+## 7. Módulo Opcional de Reclutamiento (RRHH)
+
+### Alcance técnico
+- **Puestos / Búsquedas abiertas (`puestos_trabajo`):** cargo, sector/taller, cantidad de vacantes, descripción, requisitos y estado (`Abierta`, `Pausada`, `Cerrada`).
+- **Pipeline Kanban de Postulantes (`postulantes`):** etapas configurables (*Postulación Inicial*, *Preselección*, *Entrevista*, *Propuesta*, *Contratado*, *Descartado*), fuente (LinkedIn, referido, portal), puntuación, notas de entrevista, CV adjunto y motivo de rechazo.
+- **Conversión 1-clic a Empleado:** acción **"Contratar"** desde postulante en etapa final que crea automáticamente su registro en `empleados` y su contrato inicial en `empleado_contratos`.

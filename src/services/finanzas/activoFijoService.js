@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_ACTIVO } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_ACTIVO, ESTADOS_ASIENTO, TIPOS_PLAN_CUENTA, NATURALEZAS_CUENTA } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { defaultAsientoService } from './asientoService.js';
 
@@ -8,9 +8,9 @@ export const amortRepo = new BaseRepository({ model: MODELS.activo_amortizacione
 const planCuentaRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 
 export const ACTIVO_SM = createStateMachine({
-  Activo: ['Amortizado', 'Dado de Baja'],
-  Amortizado: ['Dado de Baja'],
-  'Dado de Baja': [],
+  [ESTADOS_ACTIVO.ACTIVO]: [ESTADOS_ACTIVO.AMORTIZADO, ESTADOS_ACTIVO.DADO_DE_BAJA],
+  [ESTADOS_ACTIVO.AMORTIZADO]: [ESTADOS_ACTIVO.DADO_DE_BAJA],
+  [ESTADOS_ACTIVO.DADO_DE_BAJA]: [],
 }, { label: 'Activo Fijo' });
 
 function ensureCuenta(codigo, def) {
@@ -28,11 +28,11 @@ function ensureCuenta(codigo, def) {
 
 function getDefaultCuentasActivo() {
   const ctaActivo = defaultAsientoService.resolveDefaultCuenta('cta_bienes_uso_id', '1.2.01')
-    || ensureCuenta('1.2.01', { nombre: 'Bienes de Uso (Maquinaria y Equipos)', tipo: 'activo', naturaleza: 'deudora' });
+    || ensureCuenta('1.2.01', { nombre: 'Bienes de Uso (Maquinaria y Equipos)', tipo: TIPOS_PLAN_CUENTA.ACTIVO, naturaleza: NATURALEZAS_CUENTA.DEUDORA });
   const ctaAmortAcum = defaultAsientoService.resolveDefaultCuenta('cta_amort_acum_id', '1.2.02')
-    || ensureCuenta('1.2.02', { nombre: 'Amortizaciones Acumuladas Bienes de Uso', tipo: 'activo', naturaleza: 'acreedora' });
+    || ensureCuenta('1.2.02', { nombre: 'Amortizaciones Acumuladas Bienes de Uso', tipo: TIPOS_PLAN_CUENTA.ACTIVO, naturaleza: NATURALEZAS_CUENTA.ACREEDORA });
   const ctaGasto = defaultAsientoService.resolveDefaultCuenta('cta_amort_gasto_id', '5.2.09')
-    || ensureCuenta('5.2.09', { nombre: 'Amortizaciones del Ejercicio', tipo: 'egreso', naturaleza: 'deudora' });
+    || ensureCuenta('5.2.09', { nombre: 'Amortizaciones del Ejercicio', tipo: TIPOS_PLAN_CUENTA.EGRESO, naturaleza: NATURALEZAS_CUENTA.DEUDORA });
   return { ctaActivo, ctaAmortAcum, ctaGasto };
 }
 
@@ -119,7 +119,7 @@ export class ActivoFijoService {
     cuenta_amort_acum_id: b.cuenta_amort_acum_id ? Number(b.cuenta_amort_acum_id) : ctaAmortAcum.id,
     cuenta_gasto_id: b.cuenta_gasto_id ? Number(b.cuenta_gasto_id) : ctaGasto.id,
     compra_id: b.compra_id ? Number(b.compra_id) : null,
-    estado: 'Activo',
+    estado: ESTADOS_ACTIVO.ACTIVO,
     observaciones: String(b.observaciones || '').trim(),
   };
 
@@ -175,7 +175,7 @@ export class ActivoFijoService {
   const { ctaAmortAcum, ctaGasto } = getDefaultCuentasActivo();
 
   return activoRepo.transaction(() => {
-    const activos = activoRepo.where('estado', 'Activo').all();
+    const activos = activoRepo.where('estado', ESTADOS_ACTIVO.ACTIVO).all();
     const yaAmortizados = new Set(
       amortRepo.where('periodo', per).pluck('activo_id').map(Number)
     );
@@ -187,7 +187,7 @@ export class ActivoFijoService {
       const acumActual = Number(a.amortizacion_acumulada || 0);
       const remanente = Number(Math.max(0, valorAmortizable - acumActual).toFixed(2));
       if (remanente <= 0.009) {
-        activoRepo.update(a.id, { estado: 'Amortizado' }, user);
+        activoRepo.update(a.id, { estado: ESTADOS_ACTIVO.AMORTIZADO }, user);
         continue;
       }
       const cuota = Number((valorAmortizable / Math.max(1, Number(a.vida_util_meses || 1))).toFixed(2));
@@ -238,7 +238,7 @@ export class ActivoFijoService {
       tipo_origen: 'amortizacion',
       origen_id: null,
       concepto: `Amortización Bienes de Uso — Período ${per}`,
-      estado: 'Confirmado',
+      estado: ESTADOS_ASIENTO.CONFIRMADO,
       lineas: lineasAsiento,
     });
 
@@ -250,7 +250,7 @@ export class ActivoFijoService {
         asiento_id: asientoId,
         fecha: fechaAsiento,
       });
-      const nuevoEstado = item.nuevaAcum >= item.valorAmortizable - 0.01 ? 'Amortizado' : 'Activo';
+      const nuevoEstado = item.nuevaAcum >= item.valorAmortizable - 0.01 ? ESTADOS_ACTIVO.AMORTIZADO : ESTADOS_ACTIVO.ACTIVO;
       activoRepo.update(item.activo.id, {
         amortizacion_acumulada: item.nuevaAcum,
         estado: nuevoEstado,
@@ -274,7 +274,7 @@ export class ActivoFijoService {
   const fechaBaja = fecha || new Date().toISOString().slice(0, 10);
   const { ctaActivo, ctaAmortAcum } = getDefaultCuentasActivo();
   const ctaResultadoBaja = defaultAsientoService.resolveDefaultCuenta('cta_gastos_id', '5.2.07')
-    || ensureCuenta('5.2.07', { nombre: 'Otros Gastos Operativos', tipo: 'egreso', naturaleza: 'deudora' });
+    || ensureCuenta('5.2.07', { nombre: 'Otros Gastos Operativos', tipo: TIPOS_PLAN_CUENTA.EGRESO, naturaleza: NATURALEZAS_CUENTA.DEUDORA });
 
   return activoRepo.transaction(() => {
     const valorOrigen = Number(Number(existing.valor_origen || 0).toFixed(2));
@@ -314,7 +314,7 @@ export class ActivoFijoService {
         tipo_origen: 'baja_activo',
         origen_id: Number(id),
         concepto: `Baja Activo Fijo ${existing.codigo} — ${existing.nombre}${motivo ? ` (${motivo})` : ''}`,
-        estado: 'Confirmado',
+        estado: ESTADOS_ASIENTO.CONFIRMADO,
         lineas,
       });
     }
@@ -324,7 +324,7 @@ export class ActivoFijoService {
       : existing.observaciones;
 
     activoRepo.update(id, {
-      estado: 'Dado de Baja',
+      estado: ESTADOS_ACTIVO.DADO_DE_BAJA,
       observaciones: obs,
     }, user);
 

@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_OP_STOCK, TIPOS_OPERACION_STOCK, REFERENCIAS_TIPO } from '../../core/stateMachine.js';
 import { createOperacionStock } from '../inventario/operacionStockService.js';
 import { distribuirCantidadEnLineas } from './produccionStockHelper.js';
 
@@ -16,7 +17,7 @@ export function getIngresadoPorOrdenMap(ordenId) {
   const ingresadaMap = new Map();
   const ingresosLegacy = movimientoStockRepo.query('ms')
     .select('ms.producto_id, ms.cantidad')
-    .where('ms.referencia_tipo', 'orden_produccion')
+    .where('ms.referencia_tipo', REFERENCIAS_TIPO.ORDEN_PRODUCCION)
     .where('ms.referencia_id', ordenId)
     .where('ms.tipo', 'ingreso_produccion')
     .all();
@@ -26,10 +27,10 @@ export function getIngresadoPorOrdenMap(ordenId) {
   const ingresosOps = opLineaRepo.query('ol')
     .select('ol.producto_id, ol.cantidad')
     .innerJoin('operaciones_stock', 'os', 'os.id', 'ol.operacion_id')
-    .where('os.referencia_tipo', 'orden')
+    .where('os.referencia_tipo', REFERENCIAS_TIPO.ORDEN)
     .where('os.referencia_id', ordenId)
-    .where('os.tipo', 'recepcion')
-    .where('os.estado', 'Confirmado')
+    .where('os.tipo', TIPOS_OPERACION_STOCK.RECEPCION)
+    .where('os.estado', ESTADOS_OP_STOCK.CONFIRMADO)
     .all();
   for (const ing of ingresosOps) {
     ingresadaMap.set(Number(ing.producto_id), (ingresadaMap.get(Number(ing.producto_id)) || 0) + Number(ing.cantidad || 0));
@@ -76,12 +77,12 @@ export function createIngresoTerminadoOperacion(orden, items, { fecha, destUbi =
       || null);
   return createOperacionStock({
     fecha: fecha || new Date().toISOString().slice(0, 10),
-    tipo: 'recepcion',
+    tipo: TIPOS_OPERACION_STOCK.RECEPCION,
     ubicacion_origen_id: origId,
     ubicacion_destino_id: destId,
-    referencia_tipo: 'orden',
+    referencia_tipo: REFERENCIAS_TIPO.ORDEN,
     referencia_id: orden.id,
-    estado: 'Confirmado',
+    estado: ESTADOS_OP_STOCK.CONFIRMADO,
     motivo: motivo || `Ingreso Prod. Terminado ${orden.codigo}`,
     lineas: validItems.map(it => {
       const pInfo = vProductoRepo.query('p')

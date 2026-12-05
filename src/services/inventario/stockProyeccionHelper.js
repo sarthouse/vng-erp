@@ -1,4 +1,11 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import {
+  TIPOS_OPERACION_STOCK,
+  REFERENCIAS_TIPO,
+  ESTADOS_OP_STOCK,
+  ESTADOS_COMPRA,
+  ESTADOS_ORDEN,
+} from '../../core/stateMachine.js';
 import { convertUnitFromDb } from '../config/configService.js';
 import { resolveVariantForPlantilla } from '../produccion/presupuestoService.js';
 import { applicableQtyForLine, getActiveRecetaForPlantilla } from '../produccion/recetaService.js';
@@ -210,13 +217,13 @@ export function getFlujoStockMatriz({
     .select("os.id, os.numero, os.fecha, os.tipo, os.referencia_tipo, os.referencia_id, COALESCE(co.nombre, '') as contacto_nombre, osl.producto_id, osl.cantidad")
     .innerJoin('operacion_stock_lineas', 'osl', 'osl.operacion_id', 'os.id')
     .leftJoin('contactos', 'co', 'co.id', 'os.contacto_id')
-    .where('os.estado', 'Borrador')
-    .whereIn('os.tipo', ['recepcion', 'recepcion_compra', 'entrega', 'entrega_venta'])
+    .where('os.estado', ESTADOS_OP_STOCK.BORRADOR)
+    .whereIn('os.tipo', [TIPOS_OPERACION_STOCK.RECEPCION, TIPOS_OPERACION_STOCK.RECEPCION_COMPRA, TIPOS_OPERACION_STOCK.ENTREGA, 'entrega_venta'])
     .all();
 
   const comprasConRecepcionBorrador = new Set();
   for (const op of opsBorrador) {
-    if (op.referencia_tipo === 'compra' && op.referencia_id) {
+    if (op.referencia_tipo === REFERENCIAS_TIPO.COMPRA && op.referencia_id) {
       comprasConRecepcionBorrador.add(Number(op.referencia_id));
     }
     const pid = Number(op.producto_id);
@@ -224,13 +231,13 @@ export function getFlujoStockMatriz({
     const qty = Number(op.cantidad || 0);
     if (qty <= 0) continue;
     const pInfo = prodMap.get(pid);
-    const leadDays = (op.tipo === 'recepcion' || op.tipo === 'recepcion_compra') ? Number(pInfo?.lead_time_dias || 0) : 0;
+    const leadDays = (op.tipo === TIPOS_OPERACION_STOCK.RECEPCION || op.tipo === TIPOS_OPERACION_STOCK.RECEPCION_COMPRA) ? Number(pInfo?.lead_time_dias || 0) : 0;
     const estDate = addDaysStockIso(op.fecha || hoyIso, leadDays);
     if (estDate > lastEnd) continue;
     const pk = findProyPeriodKey(estDate);
     if (!pk) continue;
 
-    const isIn = op.tipo === 'recepcion' || op.tipo === 'recepcion_compra';
+    const isIn = op.tipo === TIPOS_OPERACION_STOCK.RECEPCION || op.tipo === TIPOS_OPERACION_STOCK.RECEPCION_COMPRA;
     const signed = isIn ? qty : -qty;
     const itemDetail = {
       fecha: estDate,
@@ -257,7 +264,7 @@ export function getFlujoStockMatriz({
     .select("c.id, c.numero, c.fecha, COALESCE(co.nombre, '') as proveedor_nombre, cl.producto_id, cl.cantidad")
     .innerJoin('compra_lineas', 'cl', 'cl.compra_id', 'c.id')
     .leftJoin('contactos', 'co', 'co.id', 'c.contacto_id')
-    .where('c.estado', 'Borrador')
+    .where('c.estado', ESTADOS_COMPRA.BORRADOR)
     .whereNotNull('cl.producto_id')
     .all();
 
@@ -289,7 +296,7 @@ export function getFlujoStockMatriz({
 
   const ordenesActivas = ordenRepo.query('op')
     .select('op.*')
-    .whereIn('op.estado', ['Planificada', 'En Proceso'])
+    .whereIn('op.estado', [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO])
     .all();
 
   for (const op of ordenesActivas) {
@@ -300,7 +307,7 @@ export function getFlujoStockMatriz({
       .all();
     const ingresosOp = movimientoStockRepo.query('ms')
       .select('ms.producto_id, ms.cantidad')
-      .where('ms.referencia_tipo', 'orden_produccion')
+      .where('ms.referencia_tipo', REFERENCIAS_TIPO.ORDEN_PRODUCCION)
       .where('ms.referencia_id', op.id)
       .where('ms.tipo', 'ingreso_produccion')
       .all();

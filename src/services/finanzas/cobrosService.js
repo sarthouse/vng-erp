@@ -1,16 +1,18 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_COBRO } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_COBRO, TIPOS_COMPROBANTE_TESORERIA, DOMINIOS_COMERCIALES } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 const COBRO_SM = createStateMachine({
-  Borrador: ['Confirmado'],
-  Confirmado: ['Anulado'],
-  Anulado: [],
+  [ESTADOS_COBRO.BORRADOR]: [ESTADOS_COBRO.CONFIRMADO],
+  [ESTADOS_COBRO.CONFIRMADO]: [ESTADOS_COBRO.ANULADO],
+  [ESTADOS_COBRO.ANULADO]: [],
 }, { label: 'Cobro' });
 import { resolveNumeroDocumento } from '../config/configService.js';
 import { defaultChequeService } from './chequeService.js';
 import { defaultAsientoService } from './asientoService.js';
 import { crearImputacion, getFacturaImputado } from './imputacionService.js';
+import { normalizeMoneda } from '../afip/fiscalRules.js';
+import { resolveTipoCambio } from './contabilidadAvanzadaService.js';
 import {
   asientoRepo,
   cuentaRepo,
@@ -130,8 +132,8 @@ export class CobrosService {
     for (const imp of imputaciones) {
       crearImputacion({
         fecha,
-        dominio: 'ventas',
-        comprobante_tipo: 'cobro',
+        dominio: DOMINIOS_COMERCIALES.VENTAS,
+        comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.COBRO,
         comprobante_id: cobroId,
         factura_id: imp.factura_id,
         monto_imputado: imp.monto_imputado,
@@ -145,8 +147,8 @@ export class CobrosService {
       if (aImputar > 0) {
         crearImputacion({
           fecha,
-          dominio: 'ventas',
-          comprobante_tipo: 'cobro',
+          dominio: DOMINIOS_COMERCIALES.VENTAS,
+          comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.COBRO,
           comprobante_id: cobroId,
           factura_id: vta.id,
           monto_imputado: aImputar,
@@ -183,9 +185,9 @@ export class CobrosService {
       metodo_pago_id: metodoPagoId,
       metodo: metodoCab,
       monto,
-      moneda: (b.moneda || 'ARS').toUpperCase(),
-      tipo_cambio: Number(b.tipo_cambio) > 0 ? Number(b.tipo_cambio) : 1,
-      estado: b.estado || 'Confirmado',
+      moneda: normalizeMoneda(b.moneda),
+      tipo_cambio: resolveTipoCambio(normalizeMoneda(b.moneda), fecha, b.tipo_cambio),
+      estado: b.estado || ESTADOS_COBRO.CONFIRMADO,
       observaciones: (b.observaciones || '').trim(),
     }, user);
 
@@ -232,7 +234,7 @@ export class CobrosService {
       });
     }
 
-    if ((b.estado || 'Confirmado') === 'Confirmado') {
+    if ((b.estado || ESTADOS_COBRO.CONFIRMADO) === ESTADOS_COBRO.CONFIRMADO) {
       this._aplicarAsientoEImputacionesCobro(cobroId, {
         fecha,
         contactoId,
@@ -252,7 +254,7 @@ export class CobrosService {
   confirmarCobro(id, b = {}, user = null) {
     const ex = this.cobroRepo.findById(id);
   if (!ex) return false;
-  COBRO_SM.assertTransition(ex.estado, 'Confirmado');
+  COBRO_SM.assertTransition(ex.estado, ESTADOS_COBRO.CONFIRMADO);
   const lineas = cobroLineaRepo.findWhere({ cobro_id: Number(id) });
   const asientoLineas = [];
   const cuentasAfectadas = new Set();
@@ -276,7 +278,7 @@ export class CobrosService {
   }
 
   return cobroRepo.transaction(() => {
-    cobroRepo.update(id, { estado: 'Confirmado' }, user);
+    cobroRepo.update(id, { estado: ESTADOS_COBRO.CONFIRMADO }, user);
     this._aplicarAsientoEImputacionesCobro(Number(id), {
       fecha: b.fecha || ex.fecha,
       contactoId: ex.contacto_id,
@@ -302,7 +304,7 @@ export class CobrosService {
     const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
     if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
     this.cobroRepo.transaction(() => {
-      this.imputacionRepo.query().where('dominio', 'ventas').where('comprobante_tipo', 'cobro').where('comprobante_id', Number(id)).delete();
+      this.imputacionRepo.query().where('dominio', DOMINIOS_COMERCIALES.VENTAS).where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.COBRO).where('comprobante_id', Number(id)).delete();
       this.cobroRepo.delete(id);
       for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
     });
@@ -312,7 +314,7 @@ export class CobrosService {
   anularCobro(id, user = null) {
     const ex = this.cobroRepo.findById(id);
     if (!ex) return false;
-    COBRO_SM.assertTransition(ex.estado || 'Confirmado', 'Anulado');
+    COBRO_SM.assertTransition(ex.estado || ESTADOS_COBRO.CONFIRMADO, ESTADOS_COBRO.ANULADO);
     const lineas = this.cobroLineaRepo.findWhere({ cobro_id: Number(id) });
     const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
     if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
@@ -320,14 +322,14 @@ export class CobrosService {
       const asientos = this.asientoRepo.query()
         .where('tipo_origen', 'cobro')
         .where('origen_id', Number(id))
-        .where('estado', 'Confirmado')
+        .where('estado', ESTADOS_COBRO.CONFIRMADO)
         .all();
       for (const a of asientos) {
         try { this.asientoService.revertirAsiento(a.id, { motivo: 'Anulación de cobro' }); }
         catch { /* ignore */ }
       }
-      this.imputacionRepo.query().where('dominio', 'ventas').where('comprobante_tipo', 'cobro').where('comprobante_id', Number(id)).delete();
-      this.cobroRepo.update(id, { estado: 'Anulado' }, user);
+      this.imputacionRepo.query().where('dominio', DOMINIOS_COMERCIALES.VENTAS).where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.COBRO).where('comprobante_id', Number(id)).delete();
+      this.cobroRepo.update(id, { estado: ESTADOS_COBRO.ANULADO }, user);
       for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
       return true;
     });

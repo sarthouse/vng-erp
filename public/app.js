@@ -2,6 +2,7 @@ import { addRoute, initRouter, navigate } from './router.js';
 import { api, refreshKPIs, setOnUnauthorized, toast } from './lib/api.js';
 import { mountAppShell, renderTopbarEmpresaSelector } from './lib/appShell.js';
 import { observeMoneyInputs } from './lib/format.js';
+import { initShortcuts } from './lib/shortcuts.js';
 import { observeTableBulkSelection } from './lib/engine/index.js';
 import { loadComprobantesCatalog } from './lib/comprobantesAr.js';
 import { renderAuthView } from './views/auth/authView.js';
@@ -32,6 +33,7 @@ import {
 
 import { renderComprasView, renderCompraFormView } from './views/comercial/comprasView.js';
 import { renderVentasView, renderVentaFormView } from './views/comercial/ventasView.js';
+import { renderPosView } from './views/comercial/posView.js';
 import { renderNotasAjusteView, renderNotaAjusteFormView } from './views/comercial/notaAjusteView.js';
 import { renderWooView } from './views/comercial/wooView.js';
 import { renderMeliView } from './views/comercial/meliView.js';
@@ -40,6 +42,9 @@ import { renderCondicionesComercialesView } from './views/comercial/condicionesC
 import { renderOrdenesCompraView } from './views/comercial/ordenesCompraView.js';
 import { renderOrdenCompraDetalleView } from './views/comercial/ordenCompraDetalleView.js';
 import { renderContactosView, renderContactoFormView } from './views/comercial/contactosView.js';
+import { renderCrmPipelineView } from './views/comercial/crmPipelineView.js';
+import { renderCrmAnalyticsView } from './views/comercial/crmAnalyticsView.js';
+import { renderCrmComisionesView } from './views/comercial/crmComisionesView.js';
 import { renderCronogramaView } from './views/comercial/cronogramaView.js';
 
 import { renderTesoreriaView, renderPagosView, renderPagoFormView, renderCobrosView, renderCobroFormView } from './views/finanzas/tesoreriaView.js';
@@ -96,6 +101,7 @@ addRoute('/compras/nueva', () => renderCompraFormView(), 'comercial.editar');
 addRoute('/compras/:id', (_c, params) => renderCompraFormView(params), 'comercial.ver');
 
 addRoute('/ventas', () => renderVentasView(), 'comercial.ver');
+addRoute('/pos', () => renderPosView(), 'comercial.ver');
 addRoute('/ventas/notas-credito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_credito' }), 'comercial.ver');
 addRoute('/ventas/notas-credito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_credito' }), 'comercial.editar');
 addRoute('/ventas/notas-credito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_credito' }), 'comercial.ver');
@@ -115,6 +121,9 @@ addRoute('/ventas/:id', (_c, params) => renderVentaFormView(params), 'comercial.
 addRoute('/contactos', () => renderContactosView(), 'comercial.ver');
 addRoute('/contactos/nuevo', () => renderContactoFormView(), 'comercial.editar');
 addRoute('/contactos/:id', (_c, params) => renderContactoFormView(params), 'comercial.ver');
+addRoute('/crm/pipeline', () => renderCrmPipelineView(), 'comercial.ver');
+addRoute('/crm/analiticas', () => renderCrmAnalyticsView(), 'comercial.ver');
+addRoute('/crm/comisiones', () => renderCrmComisionesView(), 'comercial.ver');
 
 addRoute('/tesoreria', () => renderTesoreriaView(), 'tesoreria.ver');
 addRoute('/tesoreria/flujo-caja', () => renderFlujoCajaView(), 'tesoreria.ver');
@@ -236,7 +245,7 @@ function setAuthenticatedUI(user) {
     refreshKPIs();
     renderTopbarEmpresaSelector(user, (nextUser) => {
       setAuthenticatedUI(nextUser);
-      navigate(window.location.pathname + window.location.search, false);
+      window.dispatchEvent(new PopStateEvent('popstate'));
     });
     api('/api/databases/current').then(res => {
       const badge = document.getElementById('topbar-db-badge');
@@ -283,7 +292,19 @@ document.getElementById('btn-logout')?.addEventListener('click', async () => {
 (async function bootstrap() {
   observeTableBulkSelection(document.getElementById('app-view'));
   observeMoneyInputs(document.body);
+  initShortcuts();
   loadComprobantesCatalog(api);
+
+  const ALLOW_ENTER_SUBMIT_FORMS = new Set([
+    'auth-form',
+    'auth-setup-form',
+    'auth-forgot-form',
+    'auth-reset-form',
+    'form-db-unlock',
+    'form-db-create',
+    'form-auth',
+    'form-login',
+  ]);
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
@@ -292,7 +313,7 @@ document.getElementById('btn-logout')?.addEventListener('click', async () => {
     const t = (target.type || '').toLowerCase();
     if (t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio') return;
     const form = target.closest('form');
-    if (!form || form.id === 'form-auth' || form.id === 'form-login') return;
+    if (!form || ALLOW_ENTER_SUBMIT_FORMS.has(form.id) || form.dataset.allowEnter === 'true') return;
     e.preventDefault();
   });
   try {
@@ -341,4 +362,28 @@ nav?.addEventListener('click', (e) => {
   if (e.target.closest('a[data-link]') && window.innerWidth <= 960) {
     shell?.classList.remove('sidebar-open');
   }
+});
+
+// Global post-mount error & unhandledrejection capture
+let _lastGlobalErrMsg = '';
+let _lastGlobalErrAt = 0;
+
+function notifyGlobalError(errOrMsg) {
+  const msg = (errOrMsg?.message || String(errOrMsg || '')).trim();
+  if (!msg || msg === 'ResizeObserver loop limit exceeded' || msg === 'ResizeObserver loop completed with undelivered notifications.') return;
+  const now = Date.now();
+  if (msg === _lastGlobalErrMsg && now - _lastGlobalErrAt < 2500) return;
+  _lastGlobalErrMsg = msg;
+  _lastGlobalErrAt = now;
+  toast(msg, true);
+}
+
+window.addEventListener('error', (event) => {
+  if (!event) return;
+  notifyGlobalError(event.error || event.message || 'Error inesperado en la aplicación');
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  if (!event) return;
+  notifyGlobalError(event.reason || 'Error inesperado en una operación');
 });

@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_CUENTA_TESORERIA } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtNum, renderActionBtn } from '../../lib/format.js';
 import { mountPageView, renderSpreadsheetTable } from '../../lib/engine/index.js';
 import { renderComercialReglasView } from './comercialReglasView.js';
@@ -147,7 +148,7 @@ export async function renderCondicionesComercialesView() {
         renderSpreadsheetTable(root.querySelector('#mp-sheet-host'), {
           rows: metodos,
           compact: true,
-          defaultNewRow: () => ({ nombre: '', tipo: 'banco', cuenta_id: '', requiere_referencia: 1, activo: 1 }),
+          defaultNewRow: () => ({ nombre: '', tipo: TIPOS_CUENTA_TESORERIA.BANCO, cuenta_id: '', requiere_referencia: 1, activo: 1 }),
           onCreateRow: async ({ row }) => {
             if (!String(row.nombre || '').trim()) return false;
             const res = await api('/api/metodos-pago', {
@@ -385,7 +386,7 @@ export async function renderCondicionesComercialesView() {
           renderSpreadsheetTable(host, {
             rows: tarifasRows,
             compact: true,
-            defaultNewRow: () => ({ contacto_id: null, plantilla_id: null, producto_id: null, codigo_proveedor: '', precio: 0, cantidad_minima: 1, lead_time_dias: 0 }),
+            defaultNewRow: () => ({ contacto_id: null, plantilla_id: null, producto_id: null, codigo_proveedor: '', precio: 0, cantidad_minima: 1, multiplo_compra: 1, lead_time_dias: 0 }),
             onCreateRow: async ({ row }) => {
               if (!row.contacto_id || (!row.producto_id && !row.plantilla_id)) return false;
               const res = await api('/api/producto-proveedores', {
@@ -397,6 +398,7 @@ export async function renderCondicionesComercialesView() {
                   codigo_proveedor: row.codigo_proveedor || '',
                   precio: Number(row.precio || 0),
                   cantidad_minima: Number(row.cantidad_minima || 1),
+                  multiplo_compra: Number(row.multiplo_compra || 1),
                   lead_time_dias: Number(row.lead_time_dias || 0),
                 },
               });
@@ -452,6 +454,7 @@ export async function renderCondicionesComercialesView() {
                 render: (t) => `<strong>${fmtMoney(t.precio || 0)}</strong>`,
               },
               { key: 'cantidad_minima', label: 'Mín.', type: 'number', step: 1, min: 1, align: 'right', parse: (v) => Math.max(1, Number(v) || 1) },
+              { key: 'multiplo_compra', label: 'Múltiplo', type: 'number', step: 1, min: 1, align: 'right', parse: (v) => Math.max(1, Number(v) || 1) },
               { key: 'lead_time_dias', label: 'Plazo (d)', type: 'number', step: 1, min: 0, align: 'right', parse: (v) => Math.max(0, Number(v) || 0) },
             ],
             onDeleteRow: async (t, idx) => {
@@ -471,6 +474,7 @@ export async function renderCondicionesComercialesView() {
                   codigo_proveedor: row.codigo_proveedor || '',
                   precio: Number(row.precio || 0),
                   cantidad_minima: Number(row.cantidad_minima || 1),
+                  multiplo_compra: Number(row.multiplo_compra || 1),
                   lead_time_dias: Number(row.lead_time_dias || 0),
                 },
               });

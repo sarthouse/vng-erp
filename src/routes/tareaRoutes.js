@@ -15,6 +15,8 @@ export async function handleTareaRoutes(req, res, pathname, user = null) {
       responsable_id: url.searchParams.get('responsable_id') || '',
       vencimiento: url.searchParams.get('vencimiento') || '',
       q: url.searchParams.get('q') || '',
+      referencia_tipo: url.searchParams.get('referencia_tipo') || '',
+      referencia_id: url.searchParams.get('referencia_id') || '',
     }));
     return true;
   }

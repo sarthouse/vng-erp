@@ -1,6 +1,7 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { getActiveEmpresaId } from '../../core/empresaContext.js';
 import { MODELS } from '../../db/models.js';
+import { ESTADOS_VENTA, CARACTERES_DOCUMENTO, TIPOS_DIARIO, TIPOS_IMPUESTO } from '../../core/stateMachine.js';
 
 export const secuenciaRepo = new BaseRepository({ model: MODELS.secuencias });
 export const tipoComprobanteRepo = new BaseRepository({ model: MODELS.tipos_comprobante });
@@ -132,7 +133,20 @@ export function createEmpresa(b = {}, user = null) {
   const razonSocial = String(b.razon_social || b.nombre_fantasia || '').trim();
   if (!razonSocial) throw new Error('La razón social o nombre de fantasía es obligatorio.');
   const baseCur = getEmpresaConfig(1);
-  const payload = buildEmpresaPayload({ ...b, razon_social: razonSocial }, baseCur);
+  const newEmpDefaults = {
+    alicuota_iva_defecto: baseCur.alicuota_iva_defecto ?? 21,
+    alicuota_iva_compras_defecto: baseCur.alicuota_iva_compras_defecto ?? 21,
+    alicuota_iva_ventas_defecto: baseCur.alicuota_iva_ventas_defecto ?? 21,
+    dias_entrega_defecto: baseCur.dias_entrega_defecto ?? 7,
+    print_formato: baseCur.print_formato || 'A4',
+    print_copias: baseCur.print_copias || 'original',
+    print_mostrar_logo: baseCur.print_mostrar_logo ?? 1,
+    print_modo_economico: baseCur.print_modo_economico ?? 0,
+  };
+  for (const k of Object.keys(baseCur)) {
+    if (k.startsWith('cta_')) newEmpDefaults[k] = baseCur[k];
+  }
+  const payload = buildEmpresaPayload({ ...b, razon_social: razonSocial }, newEmpDefaults);
   payload.activa = b.activa !== undefined ? (b.activa ? 1 : 0) : 1;
 
   return empresasRepo.transaction(() => {
@@ -154,10 +168,10 @@ export function createEmpresa(b = {}, user = null) {
     });
     const scopedDiario = diarioRepo.withEmpresa(empId);
     const defaultDiarios = [
-      { codigo: 'VEN', nombre: 'Ventas Fiscales', tipo: 'ventas', caracter: 'fiscal', es_fiscal: 1, punto_venta_id: pvId, activo: 1 },
-      { codigo: 'COM', nombre: 'Compras Fiscales', tipo: 'compras', caracter: 'fiscal', es_fiscal: 1, activo: 1 },
-      { codigo: 'TES', nombre: 'Tesorería General', tipo: 'banco', caracter: 'interno', es_fiscal: 0, activo: 1 },
-      { codigo: 'CAJ', nombre: 'Caja Efectivo', tipo: 'caja', caracter: 'interno', es_fiscal: 0, activo: 1 },
+      { codigo: 'VEN', nombre: 'Ventas Fiscales', tipo: TIPOS_DIARIO.VENTAS, caracter: CARACTERES_DOCUMENTO.FISCAL, es_fiscal: 1, punto_venta_id: pvId, activo: 1 },
+      { codigo: 'COM', nombre: 'Compras Fiscales', tipo: TIPOS_DIARIO.COMPRAS, caracter: CARACTERES_DOCUMENTO.FISCAL, es_fiscal: 1, activo: 1 },
+      { codigo: 'TES', nombre: 'Tesorería General', tipo: TIPOS_DIARIO.BANCO, caracter: CARACTERES_DOCUMENTO.INTERNO, es_fiscal: 0, activo: 1 },
+      { codigo: 'CAJ', nombre: 'Caja Efectivo', tipo: TIPOS_DIARIO.CAJA, caracter: CARACTERES_DOCUMENTO.INTERNO, es_fiscal: 0, activo: 1 },
     ];
     for (const d of defaultDiarios) {
       scopedDiario.create({ ...d, empresa_id: empId });
@@ -387,8 +401,8 @@ export function resolveRemitoCaiPayload(data = {}) {
 export function resolveVentaCaiPayload(payload = {}) {
   const venta = payload?.venta;
   if (!venta || venta.cae || venta.cai) return payload;
-  const isPresupuesto = venta.estado === 'Borrador' || venta.estado === 'Presupuesto';
-  if (isPresupuesto || venta.caracter === 'interno') return payload;
+  const isPresupuesto = venta.estado === ESTADOS_VENTA.BORRADOR || venta.estado === ESTADOS_VENTA.PRESUPUESTO;
+  if (isPresupuesto || venta.caracter === CARACTERES_DOCUMENTO.INTERNO) return payload;
   const { pvNum, cbteNro } = parseComprobanteNumeroParts(venta.numero);
   const code = String(venta.tipo_comprobante || '').trim().toUpperCase();
   if (!code) return payload;
@@ -802,7 +816,7 @@ export function listImpuestos({ aplica_a, tipo, solo_activos } = {}) {
 export function createImpuesto(b) {
   const nombre = (b.nombre || '').trim();
   if (!nombre) throw new Error('El nombre del impuesto es obligatorio');
-  const tipo = ['iva', 'percepcion', 'retencion', 'otro'].includes(b.tipo) ? b.tipo : 'percepcion';
+  const tipo = [TIPOS_IMPUESTO.IVA, TIPOS_IMPUESTO.PERCEPCION, TIPOS_IMPUESTO.RETENCION, TIPOS_IMPUESTO.OTRO].includes(b.tipo) ? b.tipo : TIPOS_IMPUESTO.PERCEPCION;
   const aplicaA = ['compras', 'ventas', 'ambos'].includes(b.aplica_a) ? b.aplica_a : 'ambos';
   const baseCalc = ['neto', 'total', 'manual', 'fijo'].includes(b.base_calculo) ? b.base_calculo : 'neto';
   return impuestoConfigRepo.create({

@@ -1,5 +1,15 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { ESTADOS_OP_STOCK } from '../../core/stateMachine.js';
+import { domainBus } from '../../core/eventBus.js';
+import {
+  ESTADOS_OP_STOCK,
+  ESTADOS_OC,
+  TIPOS_OPERACION_STOCK,
+  REFERENCIAS_TIPO,
+  TIPOS_PRODUCTO,
+  TIPOS_COMPROBANTE_TESORERIA,
+  CLASES_DOCUMENTO,
+  DOMINIOS_COMERCIALES,
+} from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import {
   anularOperacionStock,
@@ -32,11 +42,11 @@ export function createVentaOperacion(venta, lineas, confirmar = false, user = nu
     if (!l.producto_id || l.cantidad <= 0) return false;
     if (l.tipo_linea && l.tipo_linea !== 'producto') return false;
     const row = getPlantillaForProducto(l.producto_id);
-    return !row || row.tipo !== 'servicio';
+    return !row || row.tipo !== TIPOS_PRODUCTO.SERVICIO;
   });
   if (stockLines.length === 0) return null;
 
-  const isNC = venta.clase_documento === 'nota_credito';
+  const isNC = venta.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO;
   const prodTermId = venta.ubicacion_id
     || ubicacionRepo.query().select('id').where('codigo', 'PROD-TERM').get()?.id
     || ubicacionRepo.query().select('id').where('codigo', 'DEP-CENTRAL').get()?.id
@@ -45,13 +55,13 @@ export function createVentaOperacion(venta, lineas, confirmar = false, user = nu
 
   return createOperacionStock({
     fecha: venta.fecha,
-    tipo: isNC ? 'recepcion' : 'entrega',
+    tipo: isNC ? TIPOS_OPERACION_STOCK.RECEPCION : TIPOS_OPERACION_STOCK.ENTREGA,
     ubicacion_origen_id: isNC ? cliUbiId : prodTermId,
     ubicacion_destino_id: isNC ? prodTermId : cliUbiId,
     contacto_id: venta.contacto_id,
-    referencia_tipo: 'venta',
+    referencia_tipo: REFERENCIAS_TIPO.VENTA,
     referencia_id: venta.id,
-    estado: confirmar ? 'Confirmado' : 'Borrador',
+    estado: confirmar ? ESTADOS_OP_STOCK.CONFIRMADO : ESTADOS_OP_STOCK.BORRADOR,
     motivo: `${isNC ? 'Devolución NC' : 'Entrega'} ${venta.numero || `Venta #${venta.id}`}`,
     lineas: stockLines.map(l => ({
       producto_id: l.producto_id,
@@ -63,17 +73,26 @@ export function createVentaOperacion(venta, lineas, confirmar = false, user = nu
 }
 
 export function dispararAbastecimientoVenta(venta, lineas, user = null) {
-  if (venta.clase_documento === 'nota_credito') return [];
+  if (venta.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO) return [];
   const prodMap = new Map(listProductos().map(p => [p.id, p]));
   const comprasPorProveedor = new Map();
 
   for (const l of (lineas || [])) {
     if (!l.producto_id || l.cantidad <= 0) continue;
     const prod = prodMap.get(Number(l.producto_id));
-    if (!prod || prod.tipo === 'servicio') continue;
+    if (!prod || prod.tipo === TIPOS_PRODUCTO.SERVICIO) continue;
 
     const disponible = Math.max(0, Number(prod.stock) || 0);
     const faltante = Number(l.cantidad) - disponible;
+    if (faltante > 0 && Number(prod.se_fabrica) === 1) {
+      domainBus.emit('venta.abastecimiento_produccion', {
+        venta,
+        producto: prod,
+        faltante: Number(faltante.toFixed(2)),
+        user,
+      });
+      continue;
+    }
     if (faltante > 0 && Number(prod.se_compra) === 1 && Number(prod.se_fabrica) === 0) {
       let provId = prod.proveedor_id ? Number(prod.proveedor_id) : 0;
       if (!provId) {
@@ -123,7 +142,7 @@ export function dispararAbastecimientoVenta(venta, lineas, user = null) {
       origen_tipo: 'venta',
       origen_id: venta.id,
       fecha: venta.fecha,
-      estado: 'Borrador',
+      estado: ESTADOS_OC.BORRADOR,
       observaciones: `Abastecimiento Retail por Venta ${venta.numero || `#${venta.id}`}`,
       lineas: cmpLineas,
     }, user);
@@ -134,7 +153,7 @@ export function dispararAbastecimientoVenta(venta, lineas, user = null) {
 
 export function generarYGuardarAsientoVenta({
   id, numero, fecha, claseDocumento, diarioId, caracter, tipoComprobante,
-  contactoId, neto, ivaMonto, total, impuestos, lineas, user = null,
+  contactoId, neto, ivaMonto, total, moneda = 'ARS', tipoCambio = 1, impuestos, lineas, user = null,
 }) {
   if (!(total > 0)) return null;
   const lineasConCuenta = (lineas || []).map(l => {
@@ -156,6 +175,8 @@ export function generarYGuardarAsientoVenta({
     neto,
     iva_monto: ivaMonto,
     total,
+    moneda,
+    tipo_cambio: tipoCambio,
   }, impuestos, lineasConCuenta);
   if (asientoId) ventaRepo.update(Number(id), { asiento_id: asientoId }, user);
   return asientoId;
@@ -170,8 +191,8 @@ export function aplicarImputacionNotaCreditoVenta({ id, fecha, total, comprobant
   if (aImputar > 0) {
     crearImputacion({
       fecha,
-      dominio: 'ventas',
-      comprobante_tipo: 'nota_credito',
+      dominio: DOMINIOS_COMERCIALES.VENTAS,
+      comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.NOTA_CREDITO,
       comprobante_id: id,
       factura_id: facOrig.id,
       monto_imputado: aImputar,
@@ -181,7 +202,7 @@ export function aplicarImputacionNotaCreditoVenta({ id, fecha, total, comprobant
 
 export function anularEfectosVenta({ id, asientoId = null, user = null }) {
   const ops = operacionStockRepo.query()
-    .where('referencia_tipo', 'venta')
+    .where('referencia_tipo', REFERENCIAS_TIPO.VENTA)
     .where('referencia_id', Number(id))
     .all();
   for (const op of ops) {
@@ -196,7 +217,7 @@ export function anularEfectosVenta({ id, asientoId = null, user = null }) {
 
 export function confirmarOperacionesPendientesVenta(id, user = null) {
   const existingOps = operacionStockRepo.query()
-    .where('referencia_tipo', 'venta')
+    .where('referencia_tipo', REFERENCIAS_TIPO.VENTA)
     .where('referencia_id', Number(id))
     .all();
   for (const op of existingOps) {

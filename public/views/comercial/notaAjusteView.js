@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { CARACTERES_DOCUMENTO } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate, badgeForEstado, renderActionBtn } from '../../lib/format.js';
 import { navigate } from '../../router.js';
 import {
@@ -174,7 +175,7 @@ export async function renderNotaAjusteFormView({ id, dominio = 'ventas', clase =
     motivo_ajuste: motivos[0].value,
     revierte_stock: isNC && motivos[0].value === MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA,
     fecha: new Date().toISOString().slice(0, 10),
-    caracter: 'fiscal',
+    caracter: CARACTERES_DOCUMENTO.FISCAL,
     tipo_comprobante: isNC ? (isVentas ? 'NC-B' : 'NC-A') : (isVentas ? 'ND-B' : 'ND-A'),
     punto_venta: String(puntosVenta.find(p => p.es_default)?.numero || puntosVenta[0]?.numero || 1),
     diario_id: String(diariosDominio[0]?.id || ''),
@@ -279,8 +280,8 @@ export async function renderNotaAjusteFormView({ id, dominio = 'ventas', clase =
       .filter(c => {
         if (c.clase !== effectiveClase) return false;
         if (isEdit && c.code === state.tipo_comprobante) return true;
-        if (state.caracter === 'interno') return c.caracter === 'interno';
-        if (c.caracter !== 'fiscal') return false;
+        if (state.caracter === CARACTERES_DOCUMENTO.INTERNO) return c.caracter === CARACTERES_DOCUMENTO.INTERNO;
+        if (c.caracter !== CARACTERES_DOCUMENTO.FISCAL) return false;
         if (inheritedLetra) return c.letra === inheritedLetra;
         return true;
       })
@@ -290,7 +291,7 @@ export async function renderNotaAjusteFormView({ id, dominio = 'ventas', clase =
   const draw = () => {
     const editable = !isEdit || state.estado === estadoBorrador;
     const isDraft = state.estado === estadoBorrador;
-    const noIvaNow = state.caracter === 'interno' || /-C$/i.test(String(state.tipo_comprobante || ''));
+    const noIvaNow = state.caracter === CARACTERES_DOCUMENTO.INTERNO || /-C$/i.test(String(state.tipo_comprobante || ''));
     const steps = state.estado === estadoAnulado
       ? [{ key: estadoBorrador, label: estadoBorrador }, { key: estadoAnulado, label: estadoAnulado }]
       : [{ key: estadoBorrador, label: estadoBorrador }, { key: estadoConfirmado, label: estadoConfirmado }];
@@ -300,11 +301,11 @@ export async function renderNotaAjusteFormView({ id, dominio = 'ventas', clase =
         toast(`Seleccioná un ${isVentas ? 'cliente' : 'proveedor'} o factura asociada.`, true);
         return;
       }
-      if (!state.comprobante_origen_id && state.caracter === 'fiscal' && targetEstado !== estadoBorrador) {
+      if (!state.comprobante_origen_id && state.caracter === CARACTERES_DOCUMENTO.FISCAL && targetEstado !== estadoBorrador) {
         toast('Seleccioná el Comprobante Asociado para confirmar.', true);
         return;
       }
-      if (!isVentas && state.caracter === 'fiscal' && targetEstado !== estadoBorrador && !String(state.numero || '').trim()) {
+      if (!isVentas && state.caracter === CARACTERES_DOCUMENTO.FISCAL && targetEstado !== estadoBorrador && !String(state.numero || '').trim()) {
         toast('Ingresá el número de comprobante del proveedor.', true);
         return;
       }
@@ -444,7 +445,7 @@ export async function renderNotaAjusteFormView({ id, dominio = 'ventas', clase =
                 label: 'Comprobante Asociado',
                 widget: 'many2one',
                 relation: dominio,
-                required: state.caracter === 'fiscal',
+                required: state.caracter === CARACTERES_DOCUMENTO.FISCAL,
                 readonly: !editable,
                 placeholder: 'Buscar factura confirmada...',
                 options: () => facturasConfirmadas
@@ -504,7 +505,7 @@ export async function renderNotaAjusteFormView({ id, dominio = 'ventas', clase =
                 name: 'numero',
                 label: 'Número',
                 type: 'text',
-                readonly: !editable || (isVentas && state.caracter === 'fiscal'),
+                readonly: !editable || (isVentas && state.caracter === CARACTERES_DOCUMENTO.FISCAL),
                 placeholder: isVentas ? 'Automático' : '0001-00001234',
               },
               {

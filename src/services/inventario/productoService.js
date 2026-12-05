@@ -1,5 +1,7 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { getActiveEmpresaId } from '../../core/empresaContext.js';
 import { MODELS } from '../../db/models.js';
+import { TIPOS_IMPUESTO } from '../../core/stateMachine.js';
 
 class PlantillaRepository extends BaseRepository {
   constructor() {
@@ -25,6 +27,31 @@ const productoVarianteRepo = new BaseRepository({ model: MODELS.producto_variant
 const recetaRepo = new BaseRepository({ model: MODELS.recetas });
 const vPlantillaRepo = new BaseRepository({ table: 'v_plantillas', defaultOrder: 'nombre ASC' });
 const vProductoRepo = new BaseRepository({ table: 'v_productos', defaultOrder: 'id ASC' });
+const vProductoStockEmpRepo = new BaseRepository({ table: 'v_producto_stock_empresa', defaultOrder: 'producto_id ASC' });
+
+function overlayEmpresaStock(rows = []) {
+  const empId = getActiveEmpresaId();
+  if (!empId || !Array.isArray(rows) || rows.length === 0) return rows;
+  try {
+    const stockRows = vProductoStockEmpRepo.query().where('empresa_id', Number(empId)).all();
+    const byProd = new Map(stockRows.map(s => [Number(s.producto_id), s]));
+    return rows.map(r => {
+      const s = byProd.get(Number(r.id));
+      const fisico = s ? Number(s.stock_fisico || 0) : 0;
+      const reservado = s ? Number(s.stock_reservado || 0) : 0;
+      const disponible = s ? Number(s.stock_disponible || 0) : 0;
+      return {
+        ...r,
+        stock: fisico,
+        stock_fisico: fisico,
+        stock_reservado: reservado,
+        stock_disponible: disponible,
+      };
+    });
+  } catch {
+    return rows;
+  }
+}
 
 function normalizeImpuestoIds(raw) {
   if (!raw) return [];
@@ -37,7 +64,7 @@ function resolveAlicuotaIvaFromImpuestos(ids, fallbackIva) {
   const allImps = impuestoConfigRepo.findAll();
   const ivaImp = ids
     .map(id => allImps.find(i => Number(i.id) === Number(id)))
-    .find(i => i && i.tipo === 'iva');
+    .find(i => i && i.tipo === TIPOS_IMPUESTO.IVA);
   if (ivaImp) return Number(ivaImp.alicuota_defecto ?? 0);
   return Number(fallbackIva ?? 21);
 }
@@ -240,7 +267,7 @@ export class ProductoService {
     .orderBy('pt.nombre', 'ASC')
     .all();
 
-  return rows.filter(r => {
+  return overlayEmpresaStock(rows).filter(r => {
     if (se_fabrica !== undefined && Number(r.se_fabrica) !== Number(se_fabrica)) return false;
     if (se_compra !== undefined && Number(r.se_compra) !== Number(se_compra)) return false;
     if (se_vende !== undefined && Number(r.se_vende) !== Number(se_vende)) return false;
@@ -266,11 +293,13 @@ export class ProductoService {
     .get();
   if (!plantilla) return null;
 
-  const variantes = vProductoRepo.query()
-    .where('plantilla_id', Number(id))
-    .where('activo', 1)
-    .orderBy('id', 'ASC')
-    .all();
+  const variantes = overlayEmpresaStock(
+    vProductoRepo.query()
+      .where('plantilla_id', Number(id))
+      .where('activo', 1)
+      .orderBy('id', 'ASC')
+      .all(),
+  );
   const recetas = recetaRepo.query('r')
     .select('r.*', 'COUNT(rl.id) as lineas_count')
     .leftJoin('receta_lineas', 'rl', 'rl.receta_id', 'r.id')
@@ -304,12 +333,12 @@ export class ProductoService {
   let impCompraIds = normalizeImpuestoIds(b.impuestos_compra_ids ?? b.impuestos_compra_json);
   const allImps = impuestoConfigRepo.findAll().filter(i => i.activo !== 0);
   if (!impVentaIds.length && b.alicuota_iva !== undefined) {
-    const matchV = allImps.find(i => i.tipo === 'iva' && (i.aplica_a === 'ventas' || i.aplica_a === 'ambos') && Number(i.alicuota_defecto) === Number(b.alicuota_iva));
+    const matchV = allImps.find(i => i.tipo === TIPOS_IMPUESTO.IVA && (i.aplica_a === 'ventas' || i.aplica_a === 'ambos') && Number(i.alicuota_defecto) === Number(b.alicuota_iva));
     if (matchV) impVentaIds = [matchV.id];
   }
   if (!impCompraIds.length) {
     const targetCompIva = b.alicuota_iva_compra ?? b.alicuota_iva ?? 21;
-    const matchC = allImps.find(i => i.tipo === 'iva' && (i.aplica_a === 'compras' || i.aplica_a === 'ambos') && Number(i.alicuota_defecto) === Number(targetCompIva));
+    const matchC = allImps.find(i => i.tipo === TIPOS_IMPUESTO.IVA && (i.aplica_a === 'compras' || i.aplica_a === 'ambos') && Number(i.alicuota_defecto) === Number(targetCompIva));
     if (matchC) impCompraIds = [matchC.id];
   }
 
@@ -447,7 +476,7 @@ export class ProductoService {
       impuestos_compra_ids: normalizeImpuestoIds(r.impuestos_compra_json),
     }));
 
-  return rows.filter(r => {
+  return overlayEmpresaStock(rows).filter(r => {
     if (plantilla_id && Number(r.plantilla_id) !== Number(plantilla_id)) return false;
     if (se_compra !== undefined && Number(r.se_compra) !== Number(se_compra)) return false;
     if (se_fabrica !== undefined && Number(r.se_fabrica) !== Number(se_fabrica)) return false;
@@ -514,6 +543,9 @@ export class ProductoService {
       precio: nextPrecio,
       minimo_compra: b.minimo_compra !== undefined ? Number(b.minimo_compra) : existing.minimo_compra,
       stock_minimo: b.stock_minimo !== undefined ? Number(b.stock_minimo) : existing.stock_minimo,
+      woo_backorders: b.woo_backorders !== undefined && ['no', 'notify', 'yes'].includes(b.woo_backorders)
+        ? b.woo_backorders
+        : (existing.woo_backorders || 'no'),
       ...(b.custom_fields !== undefined ? { custom_fields: b.custom_fields } : {}),
     });
     this.registrarHistorialCostoPrecio({
@@ -531,6 +563,14 @@ export class ProductoService {
     });
     return true;
   }
+
+  setPlantillaExternalId(id, { woo_id, meli_item_id } = {}) {
+    const patch = {};
+    if (woo_id !== undefined) patch.woo_id = woo_id ? Number(woo_id) : null;
+    if (meli_item_id !== undefined) patch.meli_item_id = meli_item_id ? String(meli_item_id) : '';
+    if (Object.keys(patch).length === 0) return false;
+    return this.plantillaRepo.update(Number(id), patch);
+  }
 }
 
 export const defaultProductoService = new ProductoService();
@@ -545,3 +585,4 @@ export const listProductos = (...args) => defaultProductoService.listProductos(.
 export const registrarHistorialCostoPrecio = (...args) => defaultProductoService.registrarHistorialCostoPrecio(...args);
 export const listHistorialPrecios = (...args) => defaultProductoService.listHistorialPrecios(...args);
 export const updateProducto = (...args) => defaultProductoService.updateProducto(...args);
+export const setPlantillaExternalId = (...args) => defaultProductoService.setPlantillaExternalId(...args);

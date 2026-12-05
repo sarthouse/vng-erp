@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_IMPUESTO } from '../../lib/ssotConstants.js';
 import { esc } from '../../lib/format.js';
 import { showConfirmModal, renderSpreadsheetTable } from '../../lib/engine/index.js';
 
@@ -35,7 +36,7 @@ export async function renderImpuestosView() {
     defaultNewRow: () => ({
       nombre: '',
       codigo: '',
-      tipo: 'iva',
+      tipo: TIPOS_IMPUESTO.IVA,
       aplica_a: 'ambos',
       jurisdiccion_codigo: '',
       codigo_regimen: '',

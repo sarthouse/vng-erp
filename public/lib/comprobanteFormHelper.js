@@ -114,6 +114,14 @@ export function mountComprobanteContactoCombo(container, {
 /**
  * Monta la grilla editable de ítems de comprobante (sheetEngine) con chips de impuestos y Dto. %.
  */
+export function normalizeQtyToPurchaseRule(qty, minQty = 1, mult = 1) {
+  const m = Math.max(1, Number(mult) || 1);
+  const min = Math.max(1, Number(minQty) || 1);
+  const base = Math.max(min, Number(qty) || 0);
+  if (m <= 1) return base;
+  return Math.ceil(base / m) * m;
+}
+
 export function mountComprobanteLinesSheet(hostEl, {
   lineas,
   productos = [],
@@ -128,6 +136,7 @@ export function mountComprobanteLinesSheet(hostEl, {
   unidades = [],
   extraColumnsAfterDesc = [],
   onPickProducto,
+  onCantidadChange,
   onTotalsChange,
 }) {
   if (!hostEl) return;
@@ -212,7 +221,7 @@ export function mountComprobanteLinesSheet(hostEl, {
           label: 'Impuestos',
           type: 'chips',
           placeholder: 'Sin impuestos...',
-          editable: () => editable && !noIva,
+          editable: () => editable,
           recomputeOnRowChange: true,
           options: impCatalogOptions,
           getValue: (l) => parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json).map(String),
@@ -264,9 +273,18 @@ export function mountComprobanteLinesSheet(hostEl, {
           onTotalsChange?.();
         },
       } : {}),
-      onCellChange: ({ rowIndex, key }) => {
+      onCellChange: async ({ rowIndex, key }) => {
         const row = lineas[rowIndex];
         if (row) {
+          if (key === 'cantidad' && typeof onCantidadChange === 'function') {
+            const changed = await onCantidadChange(row, rowIndex);
+            if (changed === 'redraw') {
+              row.subtotal = Number(calcLineNet(row).toFixed(2));
+              onTotalsChange?.(rowIndex);
+              redraw();
+              return;
+            }
+          }
           if (key === 'impuestos_ids') {
             const ids = parseImpuestosIds(row.impuestos_ids);
             const ivaChip = ids.map(id => impCatalogMap.get(id)).find(imp => imp?.tipo === 'iva');
@@ -688,4 +706,134 @@ export function mountComprobantePagosCobrosSection(hostEl, {
       await onDone?.();
     } catch (err) { toast(err.message, true); }
   }));
+}
+
+export async function mountComprobanteArcaTab(hostEl, { entidadTipo, entidadId, doc = {} } = {}) {
+  if (!hostEl || !entidadId) return;
+  const logs = await api(`/api/afip/xml?entidad_tipo=${encodeURIComponent(entidadTipo)}&entidad_id=${encodeURIComponent(entidadId)}`).catch(() => []);
+  const latestOk = (logs || []).find(l => l.resultado === 'A') || (logs || [])[0] || null;
+  const entorno = doc.afip_entorno || latestOk?.entorno || '';
+  const entornoBadge = entorno === 'produccion'
+    ? '<span class="badge badge-ok">Producción</span>'
+    : (entorno === 'homologacion'
+      ? '<span class="badge badge-warn">Homologación (Testing)</span>'
+      : '<span class="badge badge-muted">Sin entorno registrado</span>');
+
+  const estadoHtml = entidadTipo === 'venta'
+    ? (doc.cae
+      ? '<span class="badge badge-ok">Autorizado (CAE)</span>'
+      : '<span class="badge badge-muted">Pendiente de emisión</span>')
+    : (doc.afip_constatado
+      ? `<span class="badge badge-ok">Constatado${doc.afip_constatado_fecha ? ` (${esc(doc.afip_constatado_fecha)})` : ''}</span>`
+      : '<span class="badge badge-muted">Sin constatar</span>');
+
+  hostEl.innerHTML = `
+    <div class="card mb-md">
+      <div class="card-header">
+        <h2>Información ARCA / AFIP</h2>
+        ${entornoBadge}
+      </div>
+      <div class="card-body">
+        <div class="form-grid">
+          <div class="field">
+            <span class="field-title">Estado ARCA</span>
+            <div>${estadoHtml}</div>
+          </div>
+          <div class="field">
+            <span class="field-title">Entorno</span>
+            <div>${entornoBadge}</div>
+          </div>
+          <div class="field">
+            <span class="field-title">CAE</span>
+            <div><code>${esc(doc.cae || '-')}</code></div>
+          </div>
+          <div class="field">
+            <span class="field-title">Vencimiento CAE</span>
+            <div>${esc(doc.cae_vto || '-')}</div>
+          </div>
+          ${doc.afip_constatado_obs ? `
+            <div class="field full">
+              <span class="field-title">Observaciones ARCA</span>
+              <div class="muted">${esc(doc.afip_constatado_obs)}</div>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    </div>
+
+    <div class="card mb-md">
+      <div class="card-header"><h2>Historial XML (Request / Response)</h2></div>
+      <div id="arca-logs-table"></div>
+    </div>
+
+    <div id="arca-xml-viewer" class="card hidden"></div>
+  `;
+
+  const logsWrap = hostEl.querySelector('#arca-logs-table');
+  const viewerEl = hostEl.querySelector('#arca-xml-viewer');
+
+  renderDataTable(logsWrap, {
+    rows: logs || [],
+    selectable: false,
+    paginate: false,
+    emptyText: 'No hay transacciones XML registradas para este comprobante.',
+    columns: [
+      { label: 'Fecha', render: l => esc(l.created_at || '-') },
+      { label: 'Servicio', render: l => `<code>${esc(l.servicio || '-')}</code>` },
+      {
+        label: 'Entorno',
+        render: l => l.entorno === 'produccion'
+          ? '<span class="badge badge-ok">Producción</span>'
+          : '<span class="badge badge-warn">Homologación</span>',
+      },
+      {
+        label: 'Resultado',
+        render: l => l.resultado === 'A'
+          ? '<span class="badge badge-ok">Aprobado (A)</span>'
+          : `<span class="badge badge-cancelado">${esc(l.resultado || 'ERROR')}</span>`,
+      },
+      { label: 'CAE', render: l => esc(l.cae || '-') },
+      { label: 'Detalle / Error', render: l => esc(l.error_msg || l.observaciones_json || '-') },
+      {
+        label: 'XML',
+        align: 'right',
+        render: l => `
+          <div class="actions">
+            <button type="button" class="btn btn-sm" data-view-xml="${l.id}">Ver XML</button>
+            <a class="btn btn-sm" href="/api/afip/xml/${l.id}/download?parte=req">Req</a>
+            <a class="btn btn-sm" href="/api/afip/xml/${l.id}/download?parte=res">Res</a>
+          </div>
+        `,
+      },
+    ],
+  });
+
+  hostEl.querySelectorAll('[data-view-xml]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      try {
+        const det = await api(`/api/afip/xml/${btn.dataset.viewXml}`);
+        if (!viewerEl) return;
+        viewerEl.classList.remove('hidden');
+        viewerEl.innerHTML = `
+          <div class="card-header">
+            <h2>XML Transacción #${esc(det.id)} (${esc(det.servicio)} · ${esc(det.entorno)})</h2>
+            <button type="button" class="btn btn-sm" id="btn-close-xml-viewer">Cerrar</button>
+          </div>
+          <div class="card-body">
+            <div class="mb-md">
+              <strong class="text-xs">Request XML</strong>
+              <pre class="text-xs">${esc(det.request_xml || '(vacío)')}</pre>
+            </div>
+            <div>
+              <strong class="text-xs">Response XML</strong>
+              <pre class="text-xs">${esc(det.response_xml || '(vacío)')}</pre>
+            </div>
+          </div>
+        `;
+        viewerEl.querySelector('#btn-close-xml-viewer')?.addEventListener('click', () => {
+          viewerEl.classList.add('hidden');
+        });
+      } catch (err) { toast(err.message, true); }
+    });
+  });
 }

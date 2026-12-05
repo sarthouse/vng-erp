@@ -1,5 +1,7 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_NOMINA, ESTADOS_TAREA, ESTADOS_AUSENCIA, TIPOS_CONCEPTO_NOMINA, TIPOS_AUSENCIA } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
+import { mountAusenciasExtraSection, mountEntradasTrabajoSection } from './nominaExtraTabs.js';
 import {
   fetchCustomFieldDefs,
   withCustomFieldColumns,
@@ -170,7 +172,7 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
         subtitle: 'Las ausencias aprobadas sin goce se descuentan automáticamente en las liquidaciones del período.',
         kpis: [
           { label: 'Total Registros', value: String(licencias.length) },
-          { label: 'Pendientes', value: String(licencias.filter(l => l.estado === 'Pendiente').length) },
+          { label: 'Pendientes', value: String(licencias.filter(l => l.estado === ESTADOS_TAREA.PENDIENTE).length) },
           { label: 'Aprobadas / Liquidadas', value: String(licencias.filter(l => l.estado === 'Aprobada' || l.estado === 'Liquidada').length) },
         ],
         bodyHtml: `
@@ -183,6 +185,7 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
             </div>
             <div id="nomina-lic-sheet"></div>
           </div>
+          <div id="nomina-ausencias-extra"></div>
         `,
         onAfterMount: () => {
           renderSpreadsheetTable(root.querySelector('#nomina-lic-sheet'), {
@@ -191,7 +194,7 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
             compact: true,
             defaultNewRow: () => ({
               empleado_id: activosList[0]?.id ? String(activosList[0].id) : '',
-              tipo: 'Vacaciones',
+              tipo: TIPOS_AUSENCIA.VACACIONES,
               fecha_desde: new Date().toISOString().slice(0, 10),
               fecha_hasta: new Date().toISOString().slice(0, 10),
               dias: 1,
@@ -253,17 +256,18 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
                 key: 'tipo',
                 label: 'Tipo',
                 type: 'select',
-                options: ['Vacaciones', 'Ausencia Injustificada', 'Ausencia Justificada', 'Licencia Médica', 'Licencia Maternidad', 'Permiso Especial', 'Otro'].map(v => ({ value: v, label: v })),
+                options: Object.values(TIPOS_AUSENCIA).map(v => ({ value: v, label: v })),
               },
               { key: 'periodo', label: 'Período', type: 'text', readOnly: true },
               { key: 'fecha_desde', label: 'Desde', type: 'date', render: r => fmtDate(r.fecha_desde) },
               { key: 'fecha_hasta', label: 'Hasta', type: 'date', render: r => fmtDate(r.fecha_hasta) },
               { key: 'dias', label: 'Días', type: 'number', align: 'right' },
               { key: 'con_goce', label: 'Con Goce', type: 'checkbox', align: 'center', getValue: r => (Number(r.con_goce) ? 1 : 0) },
-              { key: 'estado', label: 'Estado', type: 'select', options: ['Pendiente', 'Aprobada', 'Rechazada', 'Liquidada'].map(v => ({ value: v, label: v })) },
+              { key: 'estado', label: 'Estado', type: 'select', options: Object.values(ESTADOS_AUSENCIA).map(v => ({ value: v, label: v })) },
               { key: 'observaciones', label: 'Observaciones', type: 'text' },
             ],
           });
+          mountAusenciasExtraSection(root.querySelector('#nomina-ausencias-extra'), { empleados });
         },
       });
       return;
@@ -322,7 +326,7 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
             defaultNewRow: () => ({
               codigo_interno: '',
               descripcion: '',
-              tipo: 'remunerativo',
+              tipo: TIPOS_CONCEPTO_NOMINA.REMUNERATIVO,
               codigo_afip_lsd: '110000',
               formula_tipo: 'manual',
               valor_default: 0,
@@ -406,7 +410,10 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
       return;
     }
 
-    const liquidaciones = await api('/api/nomina/liquidaciones').catch(() => []);
+    const [liquidaciones, empleados] = await Promise.all([
+      api('/api/nomina/liquidaciones').catch(() => []),
+      api('/api/nomina/empleados').catch(() => []),
+    ]);
 
     mountPageView(root, {
       title: 'Liquidaciones de Sueldo',
@@ -414,8 +421,8 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
       actions: [{ label: '+ Nueva Liquidación', primary: true, href: '/rrhh/liquidaciones/nueva' }],
       kpis: [
         { label: 'Total Liquidaciones', value: String(liquidaciones.length) },
-        { label: 'Confirmadas', value: String(liquidaciones.filter(l => l.estado === 'Confirmada').length), tone: 'ok' },
-        { label: 'Borradores', value: String(liquidaciones.filter(l => l.estado === 'Borrador').length) },
+        { label: 'Confirmadas', value: String(liquidaciones.filter(l => l.estado === ESTADOS_NOMINA.CONFIRMADA).length), tone: 'ok' },
+        { label: 'Borradores', value: String(liquidaciones.filter(l => l.estado === ESTADOS_NOMINA.BORRADOR).length) },
         { label: 'Último Neto Liquidado', value: fmtMoney(liquidaciones[0]?.total_neto || 0), tone: 'accent' },
       ],
       bodyHtml: `
@@ -423,6 +430,7 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
           <div class="card-header"><h2>Historial de Liquidaciones</h2></div>
           <div id="nomina-liq-table"></div>
         </div>
+        <div id="nomina-entradas-extra"></div>
       `,
       onAfterMount: () => {
         renderDataTable(root.querySelector('#nomina-liq-table'), {
@@ -449,9 +457,9 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
               render: l => `
                 <div class="actions justify-end">
                   ${renderActionBtn({ icon: 'view', title: 'Abrir liquidación', href: `/rrhh/liquidaciones/${l.id}` })}
-                  ${l.estado === 'Borrador' ? renderActionBtn({ icon: 'confirm', title: 'Confirmar liquidación', variant: 'primary', attrs: { 'data-conf-liq': l.id } }) : ''}
-                  ${l.estado === 'Borrador' ? renderActionBtn({ icon: 'delete', title: 'Eliminar liquidación', variant: 'danger', attrs: { 'data-del-liq': l.id } }) : ''}
-                  ${l.estado === 'Confirmada' ? renderActionBtn({ icon: 'cancel', title: 'Anular liquidación', variant: 'danger', attrs: { 'data-anul-liq': l.id } }) : ''}
+                  ${l.estado === ESTADOS_NOMINA.BORRADOR ? renderActionBtn({ icon: 'confirm', title: 'Confirmar liquidación', variant: 'primary', attrs: { 'data-conf-liq': l.id } }) : ''}
+                  ${l.estado === ESTADOS_NOMINA.BORRADOR ? renderActionBtn({ icon: 'delete', title: 'Eliminar liquidación', variant: 'danger', attrs: { 'data-del-liq': l.id } }) : ''}
+                  ${l.estado === ESTADOS_NOMINA.CONFIRMADA ? renderActionBtn({ icon: 'cancel', title: 'Anular liquidación', variant: 'danger', attrs: { 'data-anul-liq': l.id } }) : ''}
                 </div>
               `,
             },
@@ -488,6 +496,7 @@ export async function renderNominaView({ section, defaultTab = 'liquidaciones' }
             } catch (err) { toast(err.message, true); }
           });
         });
+        mountEntradasTrabajoSection(root.querySelector('#nomina-entradas-extra'), { empleados });
       },
     });
   };

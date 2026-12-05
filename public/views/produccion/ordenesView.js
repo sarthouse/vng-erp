@@ -1,8 +1,9 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_ORDEN } from '../../lib/stateMachine.js';
 import { esc, exportRowsToCSV, filterVisibleDocs, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { renderMetaPanel } from '../../lib/metaPanel.js';
 import { renderKpiStrip, renderDataTable, renderGroupedList, renderKanbanBoard, renderGanttChart, renderViewSwitcher, renderSpreadsheetTable, mountDetailView } from '../../lib/engine/index.js';
-import { fetchCustomFieldDefs, renderCustomFieldsSection } from '../../lib/customFieldsHelper.js';
+import { fetchCustomFieldDefs, renderCustomFieldsSection, withCustomFieldColumns } from '../../lib/customFieldsHelper.js';
 import { navigate } from '../../router.js';
 import { showConfirmModal } from '../../lib/engine/index.js';
 
@@ -12,13 +13,16 @@ let ordenesShowHidden = false;
 
 export async function renderOrdenesView() {
   const root = document.getElementById('app-view');
-  const ordenesAll = await api('/api/ordenes');
+  const [ordenesAll, ordenCfDefs] = await Promise.all([
+    api('/api/ordenes'),
+    fetchCustomFieldDefs('ordenes_produccion'),
+  ]);
   const ordenes = filterVisibleDocs(ordenesAll, ordenesShowHidden);
 
-  const activas = ordenesAll.filter(o => o.estado !== 'Completada' && o.estado !== 'Cancelada').length;
-  const enProceso = ordenesAll.filter(o => o.estado === 'En Proceso').length;
-  const completadas = ordenesAll.filter(o => o.estado === 'Completada').length;
-  const unidades = ordenesAll.filter(o => o.estado !== 'Cancelada').reduce((s, o) => s + (Number(o.cantidad) || 0), 0);
+  const activas = ordenesAll.filter(o => o.estado !== ESTADOS_ORDEN.COMPLETADA && o.estado !== ESTADOS_ORDEN.CANCELADA).length;
+  const enProceso = ordenesAll.filter(o => o.estado === ESTADOS_ORDEN.EN_PROCESO).length;
+  const completadas = ordenesAll.filter(o => o.estado === ESTADOS_ORDEN.COMPLETADA).length;
+  const unidades = ordenesAll.filter(o => o.estado !== ESTADOS_ORDEN.CANCELADA).reduce((s, o) => s + (Number(o.cantidad) || 0), 0);
 
   root.innerHTML = `
     <div class="page-header">
@@ -54,19 +58,21 @@ export async function renderOrdenesView() {
   ]);
 
   const columns = [
-    { label: 'Orden', render: op => `<a href="/ordenes/${op.id}" data-link class="link-primary"><strong>${esc(op.codigo)}</strong></a>` },
-    { label: 'Estado', render: op => renderDocEstadoBadges(op) },
-    { label: 'Producto', render: op => `<strong>${esc(op.plantilla_nombre)}</strong>` },
-    { label: 'Receta', render: op => esc(op.receta_nombre || 'Activa') },
-    { label: 'Progreso Etapas', render: op => `<span class="badge badge-muted">${op.etapas_completadas} / ${op.etapas_total}</span>` },
-    { label: 'Inicio', render: op => esc(op.fecha_inicio) },
-    { label: 'Objetivo', render: op => esc(op.fecha_objetivo || '-') },
-    { label: 'Cantidad', align: 'right', sum: (grp) => String(grp.reduce((s, o) => s + (Number(o.cantidad) || 0), 0)), render: op => `<strong>${op.cantidad}</strong>` },
+    ...withCustomFieldColumns('ordenes_produccion', [
+      { label: 'Orden', render: op => `<a href="/ordenes/${op.id}" data-link class="link-primary"><strong>${esc(op.codigo)}</strong></a>` },
+      { label: 'Estado', render: op => renderDocEstadoBadges(op) },
+      { label: 'Producto', render: op => `<strong>${esc(op.plantilla_nombre)}</strong>` },
+      { label: 'Receta', render: op => esc(op.receta_nombre || 'Activa') },
+      { label: 'Progreso Etapas', render: op => `<span class="badge badge-muted">${op.etapas_completadas} / ${op.etapas_total}</span>` },
+      { label: 'Inicio', render: op => esc(op.fecha_inicio) },
+      { label: 'Objetivo', render: op => esc(op.fecha_objetivo || '-') },
+      { label: 'Cantidad', align: 'right', sum: (grp) => String(grp.reduce((s, o) => s + (Number(o.cantidad) || 0), 0)), render: op => `<strong>${op.cantidad}</strong>` },
+    ], ordenCfDefs),
     {
       label: 'Acciones',
       render: op => {
-        const puedeBorrar = ['Borrador', 'Planificada', 'Cancelada'].includes(op.estado) && Number(op.etapas_completadas || 0) === 0;
-        const puedeCancelar = !['Completada', 'Cancelada'].includes(op.estado);
+        const puedeBorrar = [ESTADOS_ORDEN.BORRADOR, ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.CANCELADA].includes(op.estado) && Number(op.etapas_completadas || 0) === 0;
+        const puedeCancelar = ![ESTADOS_ORDEN.COMPLETADA, ESTADOS_ORDEN.CANCELADA].includes(op.estado);
         return `
           <div class="actions">
             ${renderActionBtn({ icon: 'view', title: 'Abrir orden', variant: 'primary', href: `/ordenes/${op.id}` })}
@@ -137,7 +143,7 @@ export async function renderOrdenesView() {
 
     if (ordenesViewMode === 'gantt') {
       const ganttRows = ganttSoloPendientes
-        ? ordenes.filter(o => o.estado !== 'Completada' && o.estado !== 'Cancelada')
+        ? ordenes.filter(o => o.estado !== ESTADOS_ORDEN.COMPLETADA && o.estado !== ESTADOS_ORDEN.CANCELADA)
         : ordenes;
       const toolbarHtml = `
         <div class="sx-7f7d64">
@@ -158,7 +164,7 @@ export async function renderOrdenesView() {
         labelRender: (op) => `
           <div class="sx-33c883">
             <a href="/ordenes/${op.id}" data-link class="link-primary"><strong>${esc(op.codigo)}</strong></a>
-            <span class="badge ${op.estado === 'Completada' ? 'badge-ok' : op.estado === 'En Proceso' ? 'badge-warn' : 'badge-confirmado'} sx-bcf88e">${esc(op.estado)}</span>
+            <span class="badge ${op.estado === ESTADOS_ORDEN.COMPLETADA ? 'badge-ok' : op.estado === ESTADOS_ORDEN.EN_PROCESO ? 'badge-warn' : 'badge-confirmado'} sx-bcf88e">${esc(op.estado)}</span>
           </div>
           <div class="sx-440624">${esc(op.plantilla_nombre)} · <strong>${op.cantidad} u.</strong></div>
           <div class="muted text-2xs">${esc(op.fecha_inicio)} → ${esc(op.fecha_objetivo || '-')} · Etapas: ${op.etapas_completadas}/${op.etapas_total}</div>
@@ -196,7 +202,7 @@ export async function renderOrdenesView() {
             Etapas: ${op.etapas_completadas}/${op.etapas_total} · Obj: ${esc(op.fecha_objetivo || '-')}
           </div>
           <div class="actions">
-            <a href="/ordenes/${op.id}" data-link class="btn btn-sm">Abrir</a>
+            <a href="/ordenes/${op.id}" data-link class="btn">Abrir</a>
           </div>
         `,
       });
@@ -209,11 +215,11 @@ export async function renderOrdenesView() {
             id: 'cancelar',
             label: 'Cancelar seleccionadas',
             confirm: (sel) => {
-              const n = sel.filter(o => !['Completada', 'Cancelada'].includes(o.estado)).length;
+              const n = sel.filter(o => ![ESTADOS_ORDEN.COMPLETADA, ESTADOS_ORDEN.CANCELADA].includes(o.estado)).length;
               return n ? `¿Cancelar ${n} orden(es) seleccionada(s)?` : null;
             },
             onClick: async (sel) => {
-              const targets = sel.filter(o => !['Completada', 'Cancelada'].includes(o.estado));
+              const targets = sel.filter(o => ![ESTADOS_ORDEN.COMPLETADA, ESTADOS_ORDEN.CANCELADA].includes(o.estado));
               if (!targets.length) { toast('No hay órdenes cancelables en la selección', true); return; }
               let ok = 0; let errs = 0;
               for (const o of targets) {
@@ -236,11 +242,11 @@ export async function renderOrdenesView() {
             label: 'Eliminar Planificadas',
             variant: 'danger',
             confirm: (sel) => {
-              const n = sel.filter(o => o.estado === 'Planificada').length;
+              const n = sel.filter(o => o.estado === ESTADOS_ORDEN.PLANIFICADA).length;
               return n ? `¿Eliminar ${n} orden(es) Planificada(s)?` : null;
             },
             onClick: async (sel) => {
-              const targets = sel.filter(o => o.estado === 'Planificada');
+              const targets = sel.filter(o => o.estado === ESTADOS_ORDEN.PLANIFICADA);
               if (!targets.length) { toast('Solo se pueden eliminar órdenes Planificadas', true); return; }
               let ok = 0; let errs = 0;
               for (const o of targets) {
@@ -303,7 +309,7 @@ export async function renderOrdenNuevaView() {
                   <option value="">-- Seleccionar producto --</option>
                   ${plantillas.map(p => `<option value="${p.id}" ${String(p.id) === String(selectedPlantillaId) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
                 </select>
-                ${selectedPlantillaId ? `<a href="/plantillas/${selectedPlantillaId}" data-link class="btn btn-sm" title="Ir al detalle del producto">&#8599;</a>` : ''}
+                ${selectedPlantillaId ? `<a href="/plantillas/${selectedPlantillaId}" data-link class="btn" title="Ir al detalle del producto">&#8599;</a>` : ''}
               </div>
             </div>
             <div class="ve-doc-field">

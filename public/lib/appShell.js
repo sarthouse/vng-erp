@@ -1,4 +1,5 @@
 import { esc } from './format.js';
+import { openShortcutsHelpModal } from './shortcuts.js';
 import { toast } from './api.js';
 
 export const NAV_GROUPS = [
@@ -36,6 +37,10 @@ export const NAV_GROUPS = [
         key: 'comercial-ventas',
         perm: 'comercial.ver',
         children: [
+          { href: '/crm/pipeline', label: 'Pipeline CRM', perm: 'comercial.ver' },
+          { href: '/crm/analiticas', label: 'Analíticas CRM', perm: 'comercial.ver' },
+          { href: '/crm/comisiones', label: 'Comisiones', perm: 'comercial.ver' },
+          { href: '/pos', label: 'Punto de Venta (POS)', perm: 'comercial.ver' },
           { href: '/ventas', label: 'Facturas', perm: 'comercial.ver' },
           { href: '/ventas/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
           { href: '/ventas/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
@@ -117,13 +122,9 @@ export function renderTopbarEmpresaSelector(user, onSwitched = null) {
     wrap.innerHTML = '';
     return;
   }
-  const empresas = Array.isArray(user.empresas) ? user.empresas : [];
-  if (empresas.length <= 1) {
-    const label = user.empresa_nombre || 'Empresa Principal';
-    const cuit = user.empresa_cuit ? ` · ${user.empresa_cuit}` : '';
-    wrap.innerHTML = `<a class="topbar-db-badge" href="/configuracion" data-link title="Administrar Empresa / CUIT">${esc(label)}${esc(cuit)}</a>`;
-    return;
-  }
+  const empresas = Array.isArray(user.empresas) && user.empresas.length
+    ? user.empresas
+    : [{ id: user.empresa_id || 1, nombre_fantasia: user.empresa_nombre || 'Empresa Principal', cuit: user.empresa_cuit || '' }];
   const opts = empresas.map(e => {
     const nombre = e.nombre_fantasia || e.razon_social || `Empresa #${e.id}`;
     const label = e.cuit ? `${nombre} (${e.cuit})` : nombre;
@@ -188,10 +189,12 @@ export function mountAppShell(targetEl = document.body) {
           <div>
             <h1>Vanguard Production</h1>
             <p class="subtitle">Gestión de Producción · v0.1.0</p>
-            <a class="topbar-db-badge sx-cb4589" id="topbar-db-badge" href="/databases" data-link title="Cambiar base de datos">Base: -</a>
           </div>
         </div>
-        <div class="topbar-actions" id="topbar-empresa-wrap"></div>
+        <div class="topbar-actions">
+          <a class="topbar-db-badge sx-cb4589" id="topbar-db-badge" href="/bases-datos" data-link title="Cambiar base de datos">Base: -</a>
+          <div id="topbar-empresa-wrap"></div>
+        </div>
       </div>
     </header>
 
@@ -251,7 +254,7 @@ function initCommandPalette() {
 
   const getRoutes = () => {
     const links = Array.from(document.querySelectorAll('#main-nav a.tab[data-link]'));
-    return links
+    const routeItems = links
       .filter(a => a.style.display !== 'none')
       .map(a => {
         const groupEl = a.closest('details.nav-group')?.querySelector('.nav-group-title');
@@ -262,6 +265,13 @@ function initCommandPalette() {
           el: a,
         };
       });
+    routeItems.push({
+      label: 'Ver atajos de teclado (?)',
+      href: 'shortcut:help',
+      group: 'Ayuda',
+      onSelect: () => openShortcutsHelpModal(),
+    });
+    return routeItems;
   };
 
   const renderList = () => {
@@ -289,7 +299,8 @@ function initCommandPalette() {
         const item = currentItems[Number(btn.dataset.cmdIdx)];
         if (item) {
           closePalette();
-          item.el.click();
+          if (typeof item.onSelect === 'function') item.onSelect();
+          else item.el.click();
         }
       });
     });
@@ -329,7 +340,11 @@ function initCommandPalette() {
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const item = currentItems[activeIdx];
-      if (item) { closePalette(); item.el.click(); }
+      if (item) {
+        closePalette();
+        if (typeof item.onSelect === 'function') item.onSelect();
+        else item.el.click();
+      }
     } else if (e.key === 'Escape') {
       closePalette();
     }

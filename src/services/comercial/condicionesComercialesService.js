@@ -1,5 +1,6 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import { TIPOS_CUENTA_TESORERIA } from '../../core/stateMachine.js';
 
 export const terminoPagoRepo = new BaseRepository({ model: MODELS.terminos_pago, defaultOrder: 'dias ASC, nombre ASC' });
 export const metodoPagoRepo = new BaseRepository({ model: MODELS.metodos_pago, defaultOrder: 'nombre ASC' });
@@ -85,7 +86,7 @@ export function createMetodoPago(b = {}) {
   const nombre = String(b.nombre || '').trim();
   if (!nombre) throw new Error('El nombre del método de pago es obligatorio');
   const validTipos = new Set(['efectivo', 'banco', 'cheque', 'digital', 'otro']);
-  const tipo = validTipos.has(b.tipo) ? b.tipo : 'banco';
+  const tipo = validTipos.has(b.tipo) ? b.tipo : TIPOS_CUENTA_TESORERIA.BANCO;
   return metodoPagoRepo.create({
     nombre,
     tipo,
@@ -454,6 +455,7 @@ export function createProductoProveedor(b = {}) {
     precio: Math.max(0, Number(b.precio) || 0),
     moneda: String(b.moneda || 'ARS').trim().toUpperCase(),
     cantidad_minima: Math.max(0, Number(b.cantidad_minima) || 1),
+    multiplo_compra: Math.max(1, Number(b.multiplo_compra) || 1),
     lead_time_dias: Math.max(0, Math.round(Number(b.lead_time_dias) || 0)),
     prioridad: Math.max(1, Math.round(Number(b.prioridad) || 1)),
     activo: b.activo === false || b.activo === 0 ? 0 : 1,
@@ -485,6 +487,7 @@ export function updateProductoProveedor(id, b = {}) {
     precio: b.precio !== undefined ? Math.max(0, Number(b.precio) || 0) : existing.precio,
     moneda: b.moneda !== undefined ? String(b.moneda || 'ARS').trim().toUpperCase() : existing.moneda,
     cantidad_minima: b.cantidad_minima !== undefined ? Math.max(0, Number(b.cantidad_minima) || 1) : existing.cantidad_minima,
+    multiplo_compra: b.multiplo_compra !== undefined ? Math.max(1, Number(b.multiplo_compra) || 1) : (existing.multiplo_compra || 1),
     lead_time_dias: b.lead_time_dias !== undefined ? Math.max(0, Math.round(Number(b.lead_time_dias) || 0)) : existing.lead_time_dias,
     prioridad: b.prioridad !== undefined ? Math.max(1, Math.round(Number(b.prioridad) || 1)) : existing.prioridad,
     activo: b.activo !== undefined ? (b.activo === false || b.activo === 0 ? 0 : 1) : existing.activo,
@@ -506,35 +509,40 @@ export function resolverPrecioCompra({ contacto_id = null, producto_id = null, c
   const qty = Math.max(0, Number(cantidad) || 1);
 
   let regla = null;
+  let reglaMinima = null;
   if (contacto_id && prod?.id) {
-    const candidatas = productoProveedorRepo.query()
+    const todas = productoProveedorRepo.query()
       .where('contacto_id', Number(contacto_id))
       .where('activo', 1)
-      .where('cantidad_minima', '<=', qty)
-      .orderBy('cantidad_minima', 'DESC')
+      .orderBy('cantidad_minima', 'ASC')
       .orderBy('prioridad', 'ASC')
       .orderBy('id', 'DESC')
       .all();
 
-    regla = candidatas.find(r => {
+    const matchVariant = r => parseProductoIdsJson(r.producto_ids_json, r.producto_id).includes(Number(prod.id));
+    const matchPlantilla = r => {
       const ids = parseProductoIdsJson(r.producto_ids_json, r.producto_id);
-      return ids.includes(Number(prod.id));
-    }) || null;
+      return prod.plantilla_id && Number(r.plantilla_id) === Number(prod.plantilla_id) && ids.length === 0;
+    };
 
-    if (!regla && prod.plantilla_id) {
-      regla = candidatas.find(r => {
-        const ids = parseProductoIdsJson(r.producto_ids_json, r.producto_id);
-        return Number(r.plantilla_id) === Number(prod.plantilla_id) && ids.length === 0;
-      }) || null;
-    }
+    const aplicables = todas
+      .filter(r => Number(r.cantidad_minima || 0) <= qty)
+      .sort((a, b) => Number(b.cantidad_minima || 0) - Number(a.cantidad_minima || 0));
+
+    regla = aplicables.find(matchVariant) || aplicables.find(matchPlantilla) || null;
+    reglaMinima = regla || todas.find(matchVariant) || todas.find(matchPlantilla) || null;
   }
 
+  const reglaMeta = regla || reglaMinima;
   return {
     precio_base: Number(base.toFixed(2)),
     precio_unitario: regla ? Number(Number(regla.precio || 0).toFixed(2)) : Number(base.toFixed(2)),
-    moneda: regla?.moneda || 'ARS',
-    lead_time_dias: regla ? Number(regla.lead_time_dias || 0) : 0,
-    codigo_proveedor: regla?.codigo_proveedor || '',
+    precio_minimo_regla: reglaMinima ? Number(Number(reglaMinima.precio || 0).toFixed(2)) : null,
+    cantidad_minima: reglaMeta ? Math.max(1, Number(reglaMeta.cantidad_minima || 1)) : 1,
+    multiplo_compra: reglaMeta ? Math.max(1, Number(reglaMeta.multiplo_compra || 1)) : 1,
+    moneda: reglaMeta?.moneda || 'ARS',
+    lead_time_dias: reglaMeta ? Number(reglaMeta.lead_time_dias || 0) : 0,
+    codigo_proveedor: reglaMeta?.codigo_proveedor || '',
     origen: regla ? (regla.producto_id ? 'tarifa_variante' : 'tarifa_plantilla') : 'costo_catalogo',
   };
 }

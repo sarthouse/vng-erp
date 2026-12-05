@@ -1,5 +1,5 @@
 import { domainBus } from '../core/eventBus.js';
-import { CLASES_DOCUMENTO, MOTIVOS_AJUSTE } from '../core/stateMachine.js';
+import { CLASES_DOCUMENTO, MOTIVOS_AJUSTE, TIPOS_OPERACION_STOCK, REFERENCIAS_TIPO, BASES_CALCULO_COMISION } from '../core/stateMachine.js';
 import { BaseRepository } from '../core/BaseRepository.js';
 import { MODELS } from '../db/models.js';
 import { defaultAsientoService } from './finanzas/asientoService.js';
@@ -19,8 +19,11 @@ import {
 } from './comercial/compraEfectosHelper.js';
 import { generarAsientoNomina } from './rrhh/nominaService.js';
 import { getCurrentDbName, runWithDatabase } from '../db.js';
+import { getActiveEmpresaId, runWithEmpresa } from '../core/empresaContext.js';
 import { syncStockProductosPostCommit } from './comercial/wooService.js';
 import { syncStockMeliPostCommit } from './comercial/meliService.js';
+import { defaultCrmPipelineService } from './crm/crmPipelineService.js';
+import { defaultComisionService } from './comercial/comisionService.js';
 
 const productoEvtRepo = new BaseRepository({ model: MODELS.productos });
 const ventaEvtRepo = new BaseRepository({ model: MODELS.ventas });
@@ -49,6 +52,7 @@ export function registerDomainSubscribers() {
       fecha: venta.fecha,
       contacto_id: venta.contacto_id,
       clase_documento: venta.clase_documento,
+      ubicacion_id: venta.ubicacion_id,
     }, lineas, isNC, user);
     dispararAbastecimientoVenta({
       id: venta.id,
@@ -57,6 +61,15 @@ export function registerDomainSubscribers() {
       clase_documento: venta.clase_documento,
     }, lineas, user);
   }, { id: 'venta.confirmada:stock_y_abastecimiento', priority: 20 });
+
+  domainBus.on('venta.confirmada', ({ venta, user }) => {
+    if (!venta?.id) return;
+    const planes = defaultComisionService.listPlanes({ soloActivos: true })
+      .filter((p) => p.base_calculo === BASES_CALCULO_COMISION.VENTA_CONFIRMADA);
+    for (const plan of planes) {
+      defaultComisionService.calcularComisionParaVenta(venta.id, { plan_id: plan.id }, user);
+    }
+  }, { id: 'venta.confirmada:comision', priority: 40 });
 
   domainBus.on('venta.confirmada', ({ venta, lineas, impuestos, diarioId, user }) => {
     if (!venta.asiento_id && Number(venta.total) > 0) {
@@ -72,6 +85,8 @@ export function registerDomainSubscribers() {
         neto: venta.neto,
         ivaMonto: venta.iva_monto,
         total: venta.total,
+        moneda: venta.moneda,
+        tipoCambio: venta.tipo_cambio,
         impuestos,
         lineas,
         user,
@@ -87,6 +102,7 @@ export function registerDomainSubscribers() {
         fecha: venta.fecha,
         contacto_id: venta.contacto_id,
         clase_documento: venta.clase_documento,
+        ubicacion_id: venta.ubicacion_id,
       }, lineas, true, user);
     } else if (confirmarPendientes) {
       confirmarOperacionesPendientesVenta(venta.id, user);
@@ -107,6 +123,8 @@ export function registerDomainSubscribers() {
         neto: venta.neto,
         ivaMonto: venta.iva_monto,
         total: venta.total,
+        moneda: venta.moneda,
+        tipoCambio: venta.tipo_cambio,
         impuestos,
         lineas,
         user,
@@ -152,7 +170,7 @@ export function registerDomainSubscribers() {
 
   // ── CMV de Entregas de Venta ────────────────────────────────────────────────
   domainBus.on('entrega_venta.confirmada', ({ operacion, lineas, user }) => {
-    if (!operacion?.id || operacion.tipo !== 'entrega' || operacion.referencia_tipo !== 'venta') return;
+    if (!operacion?.id || operacion.tipo !== TIPOS_OPERACION_STOCK.ENTREGA || operacion.referencia_tipo !== REFERENCIAS_TIPO.VENTA) return;
     let costoTotal = 0;
     for (const l of (lineas || [])) {
       const pid = Number(l.producto_id || 0);
@@ -202,14 +220,26 @@ export function registerDomainSubscribers() {
     } catch { /* si ya fue revertido, continuar */ }
   }, { id: 'nomina.anulada:reversion', priority: 10 });
 
+  // ── CRM: Aviso automático de reposición a lista de espera ───────────────────
+  domainBus.on('operacion_stock.confirmada', ({ operacion, lineas, user }) => {
+    if (![TIPOS_OPERACION_STOCK.RECEPCION, TIPOS_OPERACION_STOCK.PRODUCCION, TIPOS_OPERACION_STOCK.AJUSTE].includes(operacion?.tipo)) {
+      return;
+    }
+    const productIds = [...new Set((lineas || []).filter(l => Number(l.cantidad || 0) > 0).map(l => Number(l.producto_id)).filter(Boolean))];
+    if (productIds.length > 0) {
+      defaultCrmPipelineService.notificarReposicionStock(productIds, user);
+    }
+  }, { id: 'operacion_stock.confirmada:crm_waitlist', priority: 30 });
+
   // ── WooCommerce: Sync de stock post-commit (no bloqueante) ──────────────────
   domainBus.on('operacion_stock.confirmada', ({ lineas }) => {
     const productIds = [...new Set((lineas || []).map(l => Number(l.producto_id)).filter(Boolean))];
     if (productIds.length === 0) return;
     const dbName = getCurrentDbName();
+    const empresaId = getActiveEmpresaId() || 1;
     setImmediate(() => {
-      runWithDatabase(dbName, () => syncStockProductosPostCommit(productIds)).catch(() => {});
-      runWithDatabase(dbName, () => syncStockMeliPostCommit(productIds)).catch(() => {});
+      runWithDatabase(dbName, () => runWithEmpresa(empresaId, () => syncStockProductosPostCommit(productIds))).catch(() => {});
+      runWithDatabase(dbName, () => runWithEmpresa(empresaId, () => syncStockMeliPostCommit(productIds))).catch(() => {});
     });
   }, { id: 'operacion_stock.confirmada:woo_stock_sync', priority: 90 });
 }

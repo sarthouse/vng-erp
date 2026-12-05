@@ -52,7 +52,7 @@ export function renderMatrixTable(container, {
                   <td><span class="badge ${String(it.origen).includes('Real') || it.origen === 'Comprometido' ? 'badge-ok' : 'badge-muted'}">${esc(it.origen || '-')}</span></td>
                   <td><strong>${esc(it.contraparte || '-')}</strong></td>
                   <td>${esc(it.concepto || '-')}</td>
-                  <td class="num"><strong style="color:${Number(it.monto) >= 0 ? '#15803d' : 'var(--color-accent)'};">${formatValue(it.monto)}</strong></td>
+                  <td class="num"><strong class="${Number(it.monto) >= 0 ? 'text-success' : 'text-accent'}">${formatValue(it.monto)}</strong></td>
                 </tr>
               `).join('')}
             </tbody>

@@ -1,5 +1,14 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { ESTADOS_PAGO, ESTADOS_COBRO } from '../../core/stateMachine.js';
+import {
+  ESTADOS_PAGO,
+  ESTADOS_COBRO,
+  ESTADOS_VENTA,
+  ESTADOS_ASIENTO,
+  ESTADOS_PEDIDO,
+  TIPOS_COMPROBANTE_TESORERIA,
+  CLASES_DOCUMENTO,
+  DOMINIOS_COMERCIALES,
+} from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { defaultAsientoService } from './asientoService.js';
 
@@ -59,15 +68,15 @@ export class ImputacionService {
     const imputedPagoIds = new Set(
       impRepo.query()
         .select('comprobante_id')
-        .where('dominio', 'compras')
-        .where('comprobante_tipo', 'pago')
+        .where('dominio', DOMINIOS_COMERCIALES.COMPRAS)
+        .where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.PAGO)
         .all()
         .map(r => Number(r.comprobante_id))
     );
     legacySum = pagoRepo.query()
       .select('id', 'monto', 'total_bruto')
       .where('compra_id', fId)
-      .where('estado', 'Confirmado')
+      .where('estado', ESTADOS_COBRO.CONFIRMADO)
       .all()
       .filter(p => !imputedPagoIds.has(Number(p.id)))
       .reduce((s, p) => s + Number(p.total_bruto || p.monto || 0), 0);
@@ -75,15 +84,15 @@ export class ImputacionService {
     const imputedCobroIds = new Set(
       impRepo.query()
         .select('comprobante_id')
-        .where('dominio', 'ventas')
-        .where('comprobante_tipo', 'cobro')
+        .where('dominio', DOMINIOS_COMERCIALES.VENTAS)
+        .where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.COBRO)
         .all()
         .map(r => Number(r.comprobante_id))
     );
     legacySum = cobroRepo.query()
       .select('id', 'monto')
       .where('venta_id', fId)
-      .where('estado', 'Confirmado')
+      .where('estado', ESTADOS_COBRO.CONFIRMADO)
       .all()
       .filter(cb => !imputedCobroIds.has(Number(cb.id)))
       .reduce((s, cb) => s + Number(cb.monto || 0), 0);
@@ -106,8 +115,8 @@ export class ImputacionService {
     tipoCambio = Number(p.tipo_cambio || 1);
     contactoId = p.contacto_id;
     const impSum = impRepo.query()
-      .where('dominio', 'compras')
-      .where('comprobante_tipo', 'pago')
+      .where('dominio', DOMINIOS_COMERCIALES.COMPRAS)
+      .where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.PAGO)
       .where('comprobante_id', cId)
       .sum('monto_imputado');
     const imputado = impSum > 0 ? impSum : (p.compra_id ? totalDoc : 0);
@@ -129,8 +138,8 @@ export class ImputacionService {
     tipoCambio = Number(cb.tipo_cambio || 1);
     contactoId = cb.contacto_id;
     const impSum = impRepo.query()
-      .where('dominio', 'ventas')
-      .where('comprobante_tipo', 'cobro')
+      .where('dominio', DOMINIOS_COMERCIALES.VENTAS)
+      .where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.COBRO)
       .where('comprobante_id', cId)
       .sum('monto_imputado');
     const imputado = impSum > 0 ? impSum : (cb.venta_id ? totalDoc : 0);
@@ -147,13 +156,13 @@ export class ImputacionService {
   // nota_credito
   const docRepo = dominio === 'compras' ? compraRepo : ventaRepo;
   const nc = docRepo.query().select('id', 'contacto_id', 'total', 'moneda', 'tipo_cambio', 'clase_documento', 'estado').where('id', cId).get();
-  if (!nc || nc.clase_documento !== 'nota_credito' || ['Borrador', 'Presupuesto', 'Anulada', 'Cancelado'].includes(nc.estado)) {
+  if (!nc || nc.clase_documento !== CLASES_DOCUMENTO.NOTA_CREDITO || [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.ANULADA, ESTADOS_PEDIDO.CANCELADO].includes(nc.estado)) {
     return { total: 0, imputado: 0, disponible: 0 };
   }
   totalDoc = Number(nc.total || 0);
   const impSum = impRepo.query()
     .where('dominio', dominio)
-    .where('comprobante_tipo', 'nota_credito')
+    .where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.NOTA_CREDITO)
     .where('comprobante_id', cId)
     .sum('monto_imputado');
   return {
@@ -176,7 +185,7 @@ export class ImputacionService {
   const docRepo = dominio === 'compras' ? compraRepo : ventaRepo;
   const factura = docRepo.findById(Number(factura_id));
   if (!factura) throw new Error('Factura no encontrada');
-  if (factura.clase_documento === 'nota_credito') throw new Error('No se puede imputar sobre una Nota de Crédito');
+  if (factura.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO) throw new Error('No se puede imputar sobre una Nota de Crédito');
 
   const compInfo = getComprobanteDisponible(dominio, comprobante_tipo, comprobante_id);
   if (monto > compInfo.disponible + 0.01) {
@@ -259,8 +268,8 @@ export class ImputacionService {
   const facturas = docRepo.query()
     .select('id', 'fecha', 'numero', 'tipo_comprobante', 'clase_documento', 'moneda', 'tipo_cambio', 'total', 'estado')
     .where('contacto_id', cId)
-    .where('clase_documento', '!=', 'nota_credito')
-    .whereNotIn('estado', ['Borrador', 'Presupuesto', 'Anulada', 'Cancelado'])
+    .where('clase_documento', '!=', CLASES_DOCUMENTO.NOTA_CREDITO)
+    .whereNotIn('estado', [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.ANULADA, ESTADOS_PEDIDO.CANCELADO])
     .orderBy('fecha', 'ASC')
     .orderBy('id', 'ASC')
     .all()
@@ -275,39 +284,39 @@ export class ImputacionService {
     const cobros = cobroRepo.query()
       .select('id', 'fecha', 'numero', 'metodo', 'monto', 'moneda', 'tipo_cambio')
       .where('contacto_id', cId)
-      .where('estado', 'Confirmado')
+      .where('estado', ESTADOS_COBRO.CONFIRMADO)
       .orderBy('fecha', 'ASC')
       .orderBy('id', 'ASC')
       .all();
     for (const c of cobros) {
       const disp = getComprobanteDisponible('ventas', 'cobro', c.id);
-      comprobantes.push({ ...c, comprobante_tipo: 'cobro', total: disp.total, imputado: disp.imputado, disponible: disp.disponible });
+      comprobantes.push({ ...c, comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.COBRO, total: disp.total, imputado: disp.imputado, disponible: disp.disponible });
     }
   } else {
     const pagos = pagoRepo.query()
       .select('id', 'fecha', 'numero', 'metodo', 'monto', 'total_retenciones', 'total_bruto', 'moneda', 'tipo_cambio')
       .where('contacto_id', cId)
-      .where('estado', 'Confirmado')
+      .where('estado', ESTADOS_COBRO.CONFIRMADO)
       .orderBy('fecha', 'ASC')
       .orderBy('id', 'ASC')
       .all();
     for (const p of pagos) {
       const disp = getComprobanteDisponible('compras', 'pago', p.id);
-      comprobantes.push({ ...p, comprobante_tipo: 'pago', total: disp.total, imputado: disp.imputado, disponible: disp.disponible });
+      comprobantes.push({ ...p, comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.PAGO, total: disp.total, imputado: disp.imputado, disponible: disp.disponible });
     }
   }
 
   const ncs = docRepo.query()
     .select('id', 'fecha', 'numero', 'tipo_comprobante', 'total', 'moneda', 'tipo_cambio')
     .where('contacto_id', cId)
-    .where('clase_documento', 'nota_credito')
-    .whereNotIn('estado', ['Borrador', 'Presupuesto', 'Anulada', 'Cancelado'])
+    .where('clase_documento', CLASES_DOCUMENTO.NOTA_CREDITO)
+    .whereNotIn('estado', [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.ANULADA, ESTADOS_PEDIDO.CANCELADO])
     .orderBy('fecha', 'ASC')
     .orderBy('id', 'ASC')
     .all();
   for (const nc of ncs) {
     const disp = getComprobanteDisponible(dominio, 'nota_credito', nc.id);
-    comprobantes.push({ ...nc, comprobante_tipo: 'nota_credito', total: disp.total, imputado: disp.imputado, disponible: disp.disponible });
+    comprobantes.push({ ...nc, comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.NOTA_CREDITO, total: disp.total, imputado: disp.imputado, disponible: disp.disponible });
   }
 
   const imputaciones = impRepo.query('i')
@@ -339,15 +348,15 @@ export class ImputacionService {
         .select('COALESCE(SUM(al.debe - al.haber), 0) AS neto')
         .innerJoin('asientos', 'a', 'a.id', 'al.asiento_id')
         .where('al.plan_cuenta_id', cta.id)
-        .whereIn('a.estado', ['Confirmado', 'confirmado'])
+        .where('a.estado', ESTADOS_ASIENTO.CONFIRMADO)
         .get();
       saldoContable = Number((isVentas ? (row?.neto || 0) : -(row?.neto || 0)).toFixed(2));
     }
 
     const facturas = docRepo.query()
       .select('id', 'fecha', 'fecha_vencimiento', 'total')
-      .where('clase_documento', '!=', 'nota_credito')
-      .whereNotIn('estado', ['Borrador', 'Presupuesto', 'Anulada', 'Cancelado'])
+      .where('clase_documento', '!=', CLASES_DOCUMENTO.NOTA_CREDITO)
+      .whereNotIn('estado', [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.ANULADA, ESTADOS_PEDIDO.CANCELADO])
       .all();
 
     const aging = { corriente: 0, d1_30: 0, d31_60: 0, d61_90: 0, mas_90: 0 };
@@ -363,16 +372,16 @@ export class ImputacionService {
     // Restar anticipos / cobros / pagos / NC sin imputar
     let totalSinImputar = 0;
     if (isVentas) {
-      const cobros = cobroRepo.query().select('id').where('estado', 'Confirmado').all();
+      const cobros = cobroRepo.query().select('id').where('estado', ESTADOS_COBRO.CONFIRMADO).all();
       for (const c of cobros) totalSinImputar += getComprobanteDisponible('ventas', 'cobro', c.id).disponible;
     } else {
-      const pagos = pagoRepo.query().select('id').where('estado', 'Confirmado').all();
+      const pagos = pagoRepo.query().select('id').where('estado', ESTADOS_PAGO.CONFIRMADO).all();
       for (const p of pagos) totalSinImputar += getComprobanteDisponible('compras', 'pago', p.id).disponible;
     }
     const ncs = docRepo.query()
       .select('id')
-      .where('clase_documento', 'nota_credito')
-      .whereNotIn('estado', ['Borrador', 'Presupuesto', 'Anulada', 'Cancelado'])
+      .where('clase_documento', CLASES_DOCUMENTO.NOTA_CREDITO)
+      .whereNotIn('estado', [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.ANULADA, ESTADOS_PEDIDO.CANCELADO])
       .all();
     for (const nc of ncs) totalSinImputar += getComprobanteDisponible(dominio, 'nota_credito', nc.id).disponible;
 

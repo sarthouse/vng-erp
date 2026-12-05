@@ -226,9 +226,11 @@ function bindHeaderColumnPicker(triggerBtn, menuEl, { hiddenCols, onToggle, onRe
 
   const positionMenu = () => {
     const rect = triggerBtn.getBoundingClientRect();
-    menuEl.style.top = `${Math.min(window.innerHeight - 20, rect.bottom + 4)}px`;
     menuEl.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
     menuEl.style.left = 'auto';
+    const menuH = menuEl.offsetHeight || 0;
+    const maxTop = Math.max(8, window.innerHeight - menuH - 12);
+    menuEl.style.top = `${Math.min(maxTop, rect.bottom + 4)}px`;
   };
 
   triggerBtn.addEventListener('click', (e) => {
@@ -272,7 +274,8 @@ function bindHeaderColumnPicker(triggerBtn, menuEl, { hiddenCols, onToggle, onRe
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') activeColMenuCleanup?.();
     }, { signal });
-    window.addEventListener('scroll', () => {
+    window.addEventListener('scroll', (e) => {
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('[data-ve-col-menu]')) return;
       activeColMenuCleanup?.();
     }, { capture: true, signal });
   }
@@ -283,6 +286,53 @@ export function destroyColMenuListeners() {
     colMenuAbortCtrl.abort();
     colMenuAbortCtrl = null;
   }
+}
+
+export function mountColumnResizers(container, { colWidths = {}, onSave = null } = {}) {
+  if (!container) return;
+  container.querySelectorAll('th[data-col-id]').forEach(th => {
+    const w = Number(colWidths[th.dataset.colId]);
+    if (w >= 60) {
+      th.style.width = `${w}px`;
+      th.style.minWidth = `${w}px`;
+    }
+  });
+
+  container.querySelectorAll('[data-ve-resize]').forEach(resizer => {
+    resizer.addEventListener('click', (e) => e.stopPropagation());
+    resizer.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const th = resizer.closest('th');
+      const colId = resizer.dataset.veResize;
+      if (!th || !colId) return;
+      const startX = e.clientX;
+      const startW = th.getBoundingClientRect().width;
+      resizer.classList.add('is-resizing');
+      document.body.classList.add('ve-col-resizing');
+
+      const onMove = (ev) => {
+        const nextW = Math.max(60, Math.round(startW + (ev.clientX - startX)));
+        th.style.width = `${nextW}px`;
+        th.style.minWidth = `${nextW}px`;
+      };
+
+      const onUp = (ev) => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        resizer.classList.remove('is-resizing');
+        document.body.classList.remove('ve-col-resizing');
+        const finalW = Math.max(60, Math.round(startW + (ev.clientX - startX)));
+        th.style.width = `${finalW}px`;
+        th.style.minWidth = `${finalW}px`;
+        colWidths[colId] = finalW;
+        if (typeof onSave === 'function') onSave(colWidths);
+      };
+
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+  });
 }
 
 /**
@@ -332,9 +382,12 @@ export function renderDataTable(container, {
     try { localStorage.setItem(prefKey, JSON.stringify(prefs)); } catch {}
   };
   const prefs = loadPrefs();
-  const hiddenCols = new Set(Array.isArray(prefs.hiddenCols) ? prefs.hiddenCols : []);
-  const colWidths = (prefs.colWidths && typeof prefs.colWidths === 'object') ? { ...prefs.colWidths } : {};
   const getColId = (c, idx) => String(c.key || c.label || `col_${idx}`);
+  const getDefaultHiddenIds = () => columns
+    .map((c, idx) => (c.defaultHidden ? getColId(c, idx) : null))
+    .filter(Boolean);
+  const hiddenCols = new Set(Array.isArray(prefs.hiddenCols) ? prefs.hiddenCols : getDefaultHiddenIds());
+  const colWidths = (prefs.colWidths && typeof prefs.colWidths === 'object') ? { ...prefs.colWidths } : {};
 
   let sortColIdx = container.__veSortColIdx ?? -1;
   let sortDir = container.__veSortDir ?? 1;
@@ -672,6 +725,7 @@ export function renderDataTable(container, {
           },
           onReset: () => {
             hiddenCols.clear();
+            getDefaultHiddenIds().forEach(id => hiddenCols.add(id));
             Object.keys(colWidths).forEach(k => delete colWidths[k]);
             try { localStorage.removeItem(prefKey); } catch {}
             drawTable();
@@ -681,48 +735,9 @@ export function renderDataTable(container, {
     }
 
     if (resizable) {
-      container.querySelectorAll('th[data-col-id]').forEach(th => {
-        const w = Number(colWidths[th.dataset.colId]);
-        if (w >= 60) {
-          th.style.width = `${w}px`;
-          th.style.minWidth = `${w}px`;
-        }
-      });
-
-      container.querySelectorAll('[data-ve-resize]').forEach(resizer => {
-        resizer.addEventListener('click', (e) => e.stopPropagation());
-        resizer.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const th = resizer.closest('th');
-          const colId = resizer.dataset.veResize;
-          if (!th || !colId) return;
-          const startX = e.clientX;
-          const startW = th.getBoundingClientRect().width;
-          resizer.classList.add('is-resizing');
-          document.body.classList.add('ve-col-resizing');
-
-          const onMove = (ev) => {
-            const nextW = Math.max(60, Math.round(startW + (ev.clientX - startX)));
-            th.style.width = `${nextW}px`;
-            th.style.minWidth = `${nextW}px`;
-          };
-
-          const onUp = (ev) => {
-            document.removeEventListener('mousemove', onMove);
-            document.removeEventListener('mouseup', onUp);
-            resizer.classList.remove('is-resizing');
-            document.body.classList.remove('ve-col-resizing');
-            const finalW = Math.max(60, Math.round(startW + (ev.clientX - startX)));
-            th.style.width = `${finalW}px`;
-            th.style.minWidth = `${finalW}px`;
-            colWidths[colId] = finalW;
-            savePrefs({ ...loadPrefs(), hiddenCols: [...hiddenCols], colWidths });
-          };
-
-          document.addEventListener('mousemove', onMove);
-          document.addEventListener('mouseup', onUp);
-        });
+      mountColumnResizers(container, {
+        colWidths,
+        onSave: () => savePrefs({ ...loadPrefs(), hiddenCols: [...hiddenCols], colWidths }),
       });
     }
   };

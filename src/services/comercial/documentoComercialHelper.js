@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { TIPOS_IMPUESTO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 const impCfgRepo = new BaseRepository({ model: MODELS.impuestos_config });
@@ -15,9 +16,36 @@ function parseImpuestosIds(raw) {
   return [...new Set(arr.map(Number).filter(n => Number.isInteger(n) && n > 0))];
 }
 
-function getImpuestosCatalogMap() {
-  const rows = impCfgRepo.query().select('id', 'nombre', 'tipo', 'alicuota_defecto').all();
+function getImpuestosCatalogMap(repo = impCfgRepo) {
+  const rows = typeof repo?.query === 'function'
+    ? repo.query().select('id', 'nombre', 'tipo', 'aplica_a', 'alicuota_defecto', 'activo').all()
+    : (typeof repo?.findAll === 'function' ? repo.findAll() : []);
   return new Map(rows.map(r => [Number(r.id), r]));
+}
+
+export function validateLineasImpuestos(lineas = [], { dominio = 'compras', impuestoRepo = impCfgRepo } = {}) {
+  if (!Array.isArray(lineas) || !lineas.length) return null;
+  const requestedIds = new Set();
+  for (const l of lineas) {
+    for (const id of parseImpuestosIds(l?.impuestos_ids ?? l?.impuestos_json)) {
+      requestedIds.add(id);
+    }
+  }
+  if (!requestedIds.size) return null;
+  const impMap = getImpuestosCatalogMap(impuestoRepo);
+  for (const id of requestedIds) {
+    const imp = impMap.get(id);
+    if (!imp) throw new Error(`Impuesto #${id} no encontrado en configuración`);
+    if (Number(imp.activo ?? 1) === 0) throw new Error(`El impuesto "${imp.nombre}" está inactivo`);
+    const aplicaA = String(imp.aplica_a || 'ambos').toLowerCase();
+    if (dominio === 'compras' && aplicaA === 'ventas') {
+      throw new Error(`El impuesto "${imp.nombre}" solo aplica a ventas`);
+    }
+    if (dominio === 'ventas' && aplicaA === 'compras') {
+      throw new Error(`El impuesto "${imp.nombre}" solo aplica a compras`);
+    }
+  }
+  return impMap;
 }
 
 /**
@@ -48,7 +76,7 @@ export function sanitizeDocumentoLineas(lineas, {
     if (!noIva && impIds.length > 0) {
       alicuota_iva = impIds
         .map(id => impMap.get(id))
-        .filter(imp => imp && imp.tipo === 'iva')
+        .filter(imp => imp && imp.tipo === TIPOS_IMPUESTO.IVA)
         .reduce((s, imp) => s + Number(imp.alicuota_defecto || 0), 0);
     }
     const iva_monto = Number((subtotal * alicuota_iva / 100).toFixed(2));
@@ -75,7 +103,7 @@ export function sanitizeDocumentoImpuestos(impuestos, neto) {
   if (!Array.isArray(impuestos)) return [];
   return impuestos.map(imp => {
     const nombre = (imp.nombre || '').trim();
-    const tipo = ['percepcion', 'retencion', 'otro'].includes(imp.tipo) ? imp.tipo : 'percepcion';
+    const tipo = [TIPOS_IMPUESTO.PERCEPCION, TIPOS_IMPUESTO.RETENCION, TIPOS_IMPUESTO.OTRO].includes(imp.tipo) ? imp.tipo : TIPOS_IMPUESTO.PERCEPCION;
     const base = imp.base !== undefined && imp.base !== '' ? Number(imp.base) : neto;
     const alicuota = Math.max(0, Number(imp.alicuota) || 0);
     const monto = imp.monto !== undefined && imp.monto !== ''
@@ -112,7 +140,7 @@ export function computeDocumentoTotales(lineas, rawImpuestos, {
     for (const id of ids) {
       if (explicitImpIds.has(id)) continue;
       const imp = impMap.get(id);
-      if (!imp || imp.tipo === 'iva') continue;
+      if (!imp || imp.tipo === TIPOS_IMPUESTO.IVA) continue;
       const ali = Math.max(0, Number(imp.alicuota_defecto || 0));
       const base = Number(l.subtotal || 0);
       const monto = Number((base * ali / 100).toFixed(2));
@@ -132,7 +160,7 @@ export function computeDocumentoTotales(lineas, rawImpuestos, {
   }
   const allImpuestos = [...impuestos, ...extraFromLineas.values()];
   const otrosImpuestosMonto = Number(
-    allImpuestos.reduce((s, i) => s + (i.tipo === 'retencion' ? -Number(i.monto) : Number(i.monto)), 0).toFixed(2),
+    allImpuestos.reduce((s, i) => s + (i.tipo === TIPOS_IMPUESTO.RETENCION ? -Number(i.monto) : Number(i.monto)), 0).toFixed(2),
   );
   const total = Number((neto + ivaMonto + otrosImpuestosMonto).toFixed(2));
   return { neto, ivaMonto, alicuotaIva, impuestos: allImpuestos, otrosImpuestosMonto, total };

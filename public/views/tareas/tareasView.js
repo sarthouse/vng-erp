@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_TAREA } from '../../lib/stateMachine.js';
 import { esc, fmtMonthYearAr, mountRichEditor, renderActionBtn } from '../../lib/format.js';
 import {
   createModal,
@@ -31,7 +32,7 @@ let calMonth = new Date().toISOString().slice(0, 7);
 
 function isOverdue(t) {
   const hoy = new Date().toISOString().slice(0, 10);
-  return Boolean(t.fecha_vencimiento && t.fecha_vencimiento < hoy && t.estado !== 'Completada' && t.estado !== 'Cancelada');
+  return Boolean(t.fecha_vencimiento && t.fecha_vencimiento < hoy && t.estado !== ESTADOS_TAREA.COMPLETADA && t.estado !== ESTADOS_TAREA.CANCELADA);
 }
 
 export async function renderTareasView() {
@@ -241,10 +242,10 @@ export async function renderTareasView() {
       <div class="card">
         <div class="card-header">
           <div class="actions">
-            <button type="button" id="cal-prev" class="btn btn-sm">← Anterior</button>
+            <button type="button" id="cal-prev" class="btn">← Anterior</button>
             <strong class="sx-496256">${esc(monthLabel)}</strong>
-            <button type="button" id="cal-next" class="btn btn-sm">Siguiente →</button>
-            <button type="button" id="cal-today" class="btn btn-sm">Hoy</button>
+            <button type="button" id="cal-next" class="btn">Siguiente →</button>
+            <button type="button" id="cal-today" class="btn">Hoy</button>
           </div>
         </div>
         <div class="cal-grid">

@@ -1,5 +1,14 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import {
+  ESTADOS_COBRO,
+  ESTADOS_PAGO,
+  ESTADOS_ASIENTO,
+  ESTADOS_CIERRE_EJERCICIO,
+  DOMINIOS_COMERCIALES,
+  REFERENCIAS_TIPO,
+  TIPOS_PLAN_CUENTA,
+} from '../../core/stateMachine.js';
 import { getLibroIva, getLibroAuxiliar } from '../afip/libroIvaService.js';
 import { defaultAsientoService } from './asientoService.js';
 
@@ -15,8 +24,8 @@ const asientoLineaRepo = new BaseRepository({ model: MODELS.asiento_lineas });
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export function getPosicionMensualIva({ desde = '', hasta = '', saldo_tecnico_anterior = 0, saldo_libre_anterior = 0 } = {}) {
-  const vtas = getLibroIva({ tipo: 'ventas', desde, hasta, incluir_no_fiscales: false });
-  const cmps = getLibroIva({ tipo: 'compras', desde, hasta, incluir_no_fiscales: false });
+  const vtas = getLibroIva({ tipo: DOMINIOS_COMERCIALES.VENTAS, desde, hasta, incluir_no_fiscales: false });
+  const cmps = getLibroIva({ tipo: DOMINIOS_COMERCIALES.COMPRAS, desde, hasta, incluir_no_fiscales: false });
   const auxPerc = getLibroAuxiliar({ categoria: 'percepciones', desde, hasta });
 
   const vt = vtas.totales || {};
@@ -25,7 +34,7 @@ export function getPosicionMensualIva({ desde = '', hasta = '', saldo_tecnico_an
   const debitoFiscal = Number(((vt.iva_21 || 0) + (vt.iva_10_5 || 0) + (vt.iva_27 || 0) + (vt.iva_otros || 0)).toFixed(2));
   const creditoFiscal = Number(((ct.iva_21 || 0) + (ct.iva_10_5 || 0) + (ct.iva_27 || 0) + (ct.iva_otros || 0)).toFixed(2));
   const percIvaSufridas = Number((auxPerc.rows || [])
-    .filter(r => r.origen === 'compra' && String(r.impuesto_nombre || '').toLowerCase().includes('iva'))
+    .filter(r => r.origen === REFERENCIAS_TIPO.COMPRA && String(r.impuesto_nombre || '').toLowerCase().includes('iva'))
     .reduce((s, r) => s + Number(r.monto_neto ?? r.monto ?? 0), 0)
     .toFixed(2));
 
@@ -190,14 +199,14 @@ export function listMovimientosSistemaCuenta(cuenta_id) {
   const cobros = cobroRepo.query('c')
     .select("'cobro' AS entidad_tipo", 'c.id AS entidad_id', 'c.fecha', 'c.numero', 'c.concepto', 'c.monto AS monto')
     .where('c.cuenta_id', ctaId)
-    .where('c.estado', 'Confirmado')
+    .where('c.estado', ESTADOS_COBRO.CONFIRMADO)
     .all()
     .filter(r => !conciliados.has(`cobro:${r.entidad_id}`));
 
   const pagos = pagoRepo.query('p')
     .select("'pago' AS entidad_tipo", 'p.id AS entidad_id', 'p.fecha', 'p.numero', 'p.concepto', '-p.monto AS monto')
     .where('p.cuenta_id', ctaId)
-    .where('p.estado', 'Confirmado')
+    .where('p.estado', ESTADOS_PAGO.CONFIRMADO)
     .all()
     .filter(r => !conciliados.has(`pago:${r.entidad_id}`));
 
@@ -308,6 +317,28 @@ export function getCotizacionVigente(moneda = 'ARS', fecha = '') {
   return row ? Number(row.cotizacion) : 1;
 }
 
+export function resolveTipoCambio(moneda = 'ARS', fecha = '', explicitTipoCambio = null) {
+  const mon = String(moneda || 'ARS').toUpperCase().trim();
+  if (mon === 'ARS' || mon === 'PES' || !mon) return 1;
+  const explicit = Number(explicitTipoCambio);
+  if (Number.isFinite(explicit) && explicit > 0 && !(explicit === 1 && explicitTipoCambio === undefined)) {
+    return explicit;
+  }
+  const fch = fecha || new Date().toISOString().slice(0, 10);
+  const row = cotizRepo.query()
+    .select('cotizacion')
+    .where('moneda', mon)
+    .where('fecha', '<=', fch)
+    .orderBy('fecha', 'DESC')
+    .orderBy('id', 'DESC')
+    .limit(1)
+    .get();
+  if (row && Number(row.cotizacion) > 0) return Number(row.cotizacion);
+  const err = new Error(`No hay cotización vigente para ${mon} al ${fch}. Cargá la cotización o ingresá el tipo de cambio.`);
+  err.status = 400;
+  throw err;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // 4. CIERRE DE EJERCICIO Y REFUNDICIÓN DE RESULTADOS
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -316,7 +347,7 @@ export function assertFechaAbierta(fecha) {
   if (!fecha) return;
   const closed = cierreRepo.query()
     .select('id', 'descripcion', 'fecha_desde', 'fecha_hasta')
-    .where('estado', 'cerrado')
+    .where('estado', ESTADOS_CIERRE_EJERCICIO.CERRADO)
     .where('fecha_desde', '<=', fecha)
     .where('fecha_hasta', '>=', fecha)
     .limit(1)
@@ -348,11 +379,11 @@ export function previewCierreEjercicio({ fecha_desde, fecha_hasta }) {
     )
     .innerJoin('asientos', 'a', 'a.id', 'al.asiento_id')
     .innerJoin('plan_cuentas', 'pc', 'pc.id', 'al.plan_cuenta_id')
-    .whereIn('a.estado', ['Confirmado', 'confirmado'])
+    .where('a.estado', ESTADOS_ASIENTO.CONFIRMADO)
     .where('a.tipo_origen', '!=', 'cierre_ejercicio')
     .where('a.fecha', '>=', fecha_desde)
     .where('a.fecha', '<=', fecha_hasta)
-    .whereIn('pc.tipo', ['ingreso', 'egreso'])
+    .whereIn('pc.tipo', [TIPOS_PLAN_CUENTA.INGRESO, TIPOS_PLAN_CUENTA.EGRESO])
     .groupBy('pc.id', 'pc.codigo', 'pc.nombre', 'pc.tipo')
     .orderBy('pc.codigo', 'ASC')
     .all();
@@ -363,7 +394,7 @@ export function previewCierreEjercicio({ fecha_desde, fecha_hasta }) {
   for (const c of cuentasRes) {
     const saldoAcreedor = Number((c.total_haber - c.total_debe).toFixed(2));
     if (Math.abs(saldoAcreedor) < 0.01) continue;
-    if (c.tipo === 'ingreso') totalIngresos += saldoAcreedor;
+    if (c.tipo === TIPOS_PLAN_CUENTA.INGRESO) totalIngresos += saldoAcreedor;
     else totalEgresos += -saldoAcreedor;
     detalle.push({ ...c, saldo: saldoAcreedor });
   }
@@ -436,7 +467,7 @@ export function ejecutarCierreEjercicio({ fecha_desde, fecha_hasta, descripcion 
     descripcion: descripcion || `Ejercicio ${fecha_desde.slice(0, 4)}`,
     asiento_id: asientoId,
     resultado_neto: prev.resultado_neto,
-    estado: 'cerrado',
+    estado: ESTADOS_CIERRE_EJERCICIO.CERRADO,
   });
 
   return { id: cierreId, asiento_id: asientoId, ...prev };
@@ -463,7 +494,7 @@ export class ContabilidadAvanzadaService {
     if (cierre.asiento_id) {
       this.asientoRepo.delete(cierre.asiento_id);
     }
-    this.cierreRepo.update(cierre.id, { estado: 'reabierto', asiento_id: null });
+    this.cierreRepo.update(cierre.id, { estado: ESTADOS_CIERRE_EJERCICIO.REABIERTO, asiento_id: null });
     return true;
   }
 

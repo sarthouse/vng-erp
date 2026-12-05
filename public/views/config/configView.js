@@ -1,7 +1,9 @@
 import { api, toast, refreshKPIs } from '../../lib/api.js';
+import { TIPOS_IMPUESTO, CARACTERES_DOCUMENTO } from '../../lib/ssotConstants.js';
 import { esc, PROVINCIAS_AR } from '../../lib/format.js';
 import { mountFileDropzone } from '../../lib/avatarUploader.js';
 import { mountViewSchema, renderSpreadsheetTable, showConfirmModal, showFormModal } from '../../lib/engine/index.js';
+import { mountImpresorasTab, mountEtiquetasTab, mountSpoolTab } from './impresionConfigTabs.js';
 
 let activeConfigTab = 'empresa';
 
@@ -93,7 +95,7 @@ export async function renderConfigView() {
   }
 
   const ivaOptionsFor = (aplica, curVal) => {
-    const opts = (impuestos || []).filter(i => i.activo !== 0 && i.tipo === 'iva' && (i.aplica_a === aplica || i.aplica_a === 'ambos'));
+    const opts = (impuestos || []).filter(i => i.activo !== 0 && i.tipo === TIPOS_IMPUESTO.IVA && (i.aplica_a === aplica || i.aplica_a === CARACTERES_DOCUMENTO.AMBOS));
     const list = opts.map(i => ({ value: String(Number(i.alicuota_defecto)), label: `${i.nombre} (${Number(i.alicuota_defecto)}%)` }));
     if (!list.some(o => Number(o.value) === Number(curVal))) {
       list.push({ value: String(curVal), label: `IVA ${curVal}%` });
@@ -375,6 +377,21 @@ export async function renderConfigView() {
                 },
               });
             },
+          },
+          {
+            id: 'impresoras',
+            label: 'Impresoras',
+            onMount: (panelEl) => mountImpresorasTab(panelEl),
+          },
+          {
+            id: 'etiquetas',
+            label: 'Etiquetas',
+            onMount: (panelEl) => mountEtiquetasTab(panelEl),
+          },
+          {
+            id: 'spool',
+            label: 'Monitor Spool',
+            onMount: (panelEl) => mountSpoolTab(panelEl),
           },
         ],
       },

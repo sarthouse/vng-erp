@@ -1,16 +1,25 @@
 import { db } from '../../db.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_VENTA, CLASES_DOCUMENTO, MOTIVOS_AJUSTE } from '../../core/stateMachine.js';
+import {
+  createStateMachine,
+  ESTADOS_VENTA,
+  CLASES_DOCUMENTO,
+  MOTIVOS_AJUSTE,
+  REFERENCIAS_TIPO,
+  CARACTERES_DOCUMENTO,
+  DOMINIOS_COMERCIALES,
+} from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { resolveNumeroDocumento } from '../config/configService.js';
 import { operacionStockRepo } from '../inventario/operacionStockService.js';
 import { defaultAsientoService } from '../finanzas/asientoService.js';
 import { getFacturaImputado } from '../finanzas/imputacionService.js';
-import { validateComprobanteFiscal, resolveNotaTipoFromOrigen, extractLetraComprobante } from '../afip/fiscalRules.js';
+import { validateComprobanteFiscal, resolveNotaTipoFromOrigen, extractLetraComprobante, normalizeMoneda } from '../afip/fiscalRules.js';
+import { resolveTipoCambio } from '../finanzas/contabilidadAvanzadaService.js';
 import { incrementarUsoCupon } from './comercialReglasService.js';
 import { calcularFechaVencimiento, getContactoCondiciones, resolverPrecioLista } from './condicionesComercialesService.js';
-import { sanitizeDocumentoLineas, computeDocumentoTotales } from './documentoComercialHelper.js';
+import { sanitizeDocumentoLineas, computeDocumentoTotales, validateLineasImpuestos } from './documentoComercialHelper.js';
 import { registerDomainSubscribers } from '../domainEvents.js';
 import {
   aplicarImputacionNotaCreditoVenta,
@@ -18,11 +27,11 @@ import {
 } from './ventaEfectosHelper.js';
 
 export const VENTA_SM = createStateMachine({
-  Presupuesto: ['Borrador', 'Confirmada', 'Entregada', 'Anulada'],
-  Borrador: ['Presupuesto', 'Confirmada', 'Entregada', 'Anulada'],
-  Confirmada: ['Entregada', 'Anulada'],
-  Entregada: ['Anulada'],
-  Anulada: [],
+  [ESTADOS_VENTA.PRESUPUESTO]: [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA, ESTADOS_VENTA.ANULADA],
+  [ESTADOS_VENTA.BORRADOR]: [ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA, ESTADOS_VENTA.ANULADA],
+  [ESTADOS_VENTA.CONFIRMADA]: [ESTADOS_VENTA.ENTREGADA, ESTADOS_VENTA.ANULADA],
+  [ESTADOS_VENTA.ENTREGADA]: [ESTADOS_VENTA.ANULADA],
+  [ESTADOS_VENTA.ANULADA]: [],
 }, { label: 'Venta' });
 
 export const ventaRepo = new BaseRepository({
@@ -164,14 +173,14 @@ export class VentaService {
   const contactoId = Number(b.contacto_id || b.cliente_id || 0);
   if (!contactoId) throw new Error('Debe seleccionar un cliente');
 
-  const estado = b.estado || 'Confirmada';
-  const caracter = b.caracter === 'interno' ? 'interno' : 'fiscal';
-  const claseDocumento = ['factura', 'nota_credito', 'nota_debito'].includes(b.clase_documento)
+  const estado = b.estado || ESTADOS_VENTA.CONFIRMADA;
+  const caracter = b.caracter === CARACTERES_DOCUMENTO.INTERNO ? CARACTERES_DOCUMENTO.INTERNO : CARACTERES_DOCUMENTO.FISCAL;
+  const claseDocumento = Object.values(CLASES_DOCUMENTO).includes(b.clase_documento)
     ? b.clase_documento
-    : 'factura';
-  const defaultTipo = claseDocumento === 'nota_credito' ? 'NC-B' : claseDocumento === 'nota_debito' ? 'ND-B' : 'FA-B';
-  const defaultInterno = claseDocumento === 'nota_credito' ? 'NCX' : claseDocumento === 'nota_debito' ? 'NDX' : 'FX';
-  let tipoComprobante = caracter === 'interno'
+    : CLASES_DOCUMENTO.FACTURA;
+  const defaultTipo = claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO ? 'NC-B' : claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'ND-B' : 'FA-B';
+  const defaultInterno = claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO ? 'NCX' : claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'NDX' : 'FX';
+  let tipoComprobante = caracter === CARACTERES_DOCUMENTO.INTERNO
     ? ((b.tipo_comprobante && b.tipo_comprobante !== 'INT' ? b.tipo_comprobante : defaultInterno).trim())
     : ((b.tipo_comprobante || defaultTipo).trim() || defaultTipo);
   const motivoAjuste = (b.motivo_ajuste || (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO ? MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA : claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO ? MOTIVOS_AJUSTE.DIFERENCIA_PRECIO : '')).trim();
@@ -239,14 +248,15 @@ export class VentaService {
       estado,
     });
   }
+  validateLineasImpuestos(b.lineas, { dominio: DOMINIOS_COMERCIALES.VENTAS });
 
   const diarioId = b.diario_id
     ? Number(b.diario_id)
     : (defaultAsientoService.resolveDiario({ tipo: 'ventas', caracter })?.id || null);
 
   const diarioRow = diarioId ? diarioRepo.findById(diarioId) : null;
-  if (diarioRow && estado !== 'Presupuesto' && estado !== 'Borrador') {
-    const diarioEsFiscal = Number(diarioRow.es_fiscal) === 1 || diarioRow.caracter === 'fiscal';
+  if (diarioRow && estado !== ESTADOS_VENTA.PRESUPUESTO && estado !== ESTADOS_VENTA.BORRADOR) {
+    const diarioEsFiscal = Number(diarioRow.es_fiscal) === 1 || diarioRow.caracter === CARACTERES_DOCUMENTO.FISCAL;
     if (!diarioEsFiscal && caracter === 'fiscal') {
       throw new Error(`El diario "${diarioRow.nombre}" no es fiscal: solo permite comprobantes internos X (FX, NCX, NDX).`);
     }
@@ -327,8 +337,8 @@ export class VentaService {
       iva_monto: ivaMonto,
       otros_impuestos_monto: otrosImpuestosMonto,
       total,
-      moneda: (b.moneda || 'ARS').toUpperCase(),
-      tipo_cambio: Number(b.tipo_cambio) > 0 ? Number(b.tipo_cambio) : 1,
+      moneda: normalizeMoneda(b.moneda),
+      tipo_cambio: resolveTipoCambio(normalizeMoneda(b.moneda), fecha, b.tipo_cambio),
       cupon_codigo: (b.cupon_codigo || '').trim().toUpperCase(),
       external_source: (b.external_source || '').trim(),
       external_id: (b.external_id || '').trim(),
@@ -365,13 +375,13 @@ export class VentaService {
       });
     }
 
-    if (estado === 'Confirmada' || estado === 'Entregada') {
+    if (estado === ESTADOS_VENTA.CONFIRMADA || estado === ESTADOS_VENTA.ENTREGADA) {
       if (b.cupon_codigo) incrementarUsoCupon(b.cupon_codigo);
       syncUltimoPrecioProductos(lineas);
       if (claseDocumento === 'nota_credito' && b.comprobante_origen_id) {
         aplicarImputacionNotaCreditoVenta({ id, fecha, total, comprobanteOrigenId: b.comprobante_origen_id });
       }
-      const eventName = estado === 'Entregada' ? 'venta.entregada' : 'venta.confirmada';
+      const eventName = estado === ESTADOS_VENTA.ENTREGADA ? 'venta.entregada' : 'venta.confirmada';
       registerDomainSubscribers();
       domainBus.emit(eventName, {
         venta: {
@@ -384,9 +394,12 @@ export class VentaService {
           caracter,
           tipo_comprobante: tipoComprobante,
           contacto_id: contactoId,
+          ubicacion_id: b.ubicacion_id ? Number(b.ubicacion_id) : null,
           neto,
           iva_monto: ivaMonto,
           total,
+          moneda: normalizeMoneda(b.moneda),
+          tipo_cambio: resolveTipoCambio(normalizeMoneda(b.moneda), fecha, b.tipo_cambio),
           asiento_id: null,
         },
         lineas,
@@ -419,8 +432,10 @@ export class VentaService {
   }
   const claseDocumento = ['factura', 'nota_credito', 'nota_debito'].includes(b.clase_documento)
     ? b.clase_documento
-    : (prev.clase_documento || 'factura');
-  const caracter = b.caracter !== undefined ? (b.caracter === 'interno' ? 'interno' : 'fiscal') : (prev.caracter || 'fiscal');
+    : (prev.clase_documento || CLASES_DOCUMENTO.FACTURA);
+  const caracter = b.caracter !== undefined
+    ? (b.caracter === CARACTERES_DOCUMENTO.INTERNO ? CARACTERES_DOCUMENTO.INTERNO : CARACTERES_DOCUMENTO.FISCAL)
+    : (prev.caracter || CARACTERES_DOCUMENTO.FISCAL);
   const defaultIntComp = claseDocumento === 'nota_credito' ? 'NCX' : claseDocumento === 'nota_debito' ? 'NDX' : 'FX';
   const tipoComprobante = caracter === 'interno'
     ? (b.tipo_comprobante || prev.tipo_comprobante || defaultIntComp)
@@ -501,7 +516,7 @@ export class VentaService {
         });
       }
     }
-    if (estado === 'Confirmada' || estado === 'Entregada') {
+    if (estado === ESTADOS_VENTA.CONFIRMADA || estado === ESTADOS_VENTA.ENTREGADA) {
       if (b.cupon_codigo) incrementarUsoCupon(b.cupon_codigo);
       syncUltimoPrecioProductos(lineas);
       const nextNum = b.numero !== undefined ? b.numero.trim() : prev.numero;
@@ -513,7 +528,7 @@ export class VentaService {
         aplicarImputacionNotaCreditoVenta({ id, fecha: nextFecha, total, comprobanteOrigenId: nextOrigenId });
       }
       const existingOps = operacionStockRepo.query()
-        .where('referencia_tipo', 'venta')
+        .where('referencia_tipo', REFERENCIAS_TIPO.VENTA)
         .where('referencia_id', Number(id))
         .all();
       const nextContactoId = (b.contacto_id || b.cliente_id) ? Number(b.contacto_id || b.cliente_id) : prev.contacto_id;
@@ -535,9 +550,9 @@ export class VentaService {
         asiento_id: prev.asiento_id,
       };
 
-      if (estado === 'Confirmada' && existingOps.length === 0) {
+      if (estado === ESTADOS_VENTA.CONFIRMADA && existingOps.length === 0) {
         domainBus.emit('venta.confirmada', { venta: ventaPayload, lineas, impuestos, diarioId: nextDiarioId, user });
-      } else if (estado === 'Entregada') {
+      } else if (estado === ESTADOS_VENTA.ENTREGADA) {
         domainBus.emit('venta.entregada', {
           venta: ventaPayload,
           lineas,
@@ -556,7 +571,7 @@ export class VentaService {
   deleteVenta(id, user = null) {
     const ex = this.getVentaById(id);
     if (!ex) return;
-    if (!['Presupuesto', 'Borrador'].includes(ex.venta.estado)) {
+    if (![ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.BORRADOR].includes(ex.venta.estado)) {
       throw new Error('No se puede eliminar una venta confirmada, entregada o anulada; emití una Nota de Crédito para revertirla.');
     }
     this.ventaRepo.transaction(() => {
@@ -582,10 +597,10 @@ export class VentaService {
     const ex = this.getVentaById(ventaId);
   if (!ex) throw new Error('Venta original no encontrada');
   const orig = ex.venta;
-  if (!['Confirmada', 'Entregada'].includes(orig.estado)) {
+  if (![ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(orig.estado)) {
     throw new Error('Solo se puede emitir Nota de Crédito desde una venta Confirmada o Entregada.');
   }
-  if (orig.clase_documento === 'nota_credito') {
+  if (orig.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO) {
     throw new Error('No se puede emitir una Nota de Crédito sobre otra Nota de Crédito.');
   }
 
@@ -635,7 +650,7 @@ export class VentaService {
     diario_id: b.diario_id ?? orig.diario_id,
     caracter: b.caracter || orig.caracter || 'fiscal',
     tipo_comprobante: b.tipo_comprobante || VentaService.mapTipoComprobanteNc(orig.tipo_comprobante),
-    clase_documento: 'nota_credito',
+    clase_documento: CLASES_DOCUMENTO.NOTA_CREDITO,
     comprobante_origen_id: orig.id,
     punto_venta: b.punto_venta ?? orig.punto_venta,
     fecha: b.fecha || new Date().toISOString().slice(0, 10),
@@ -643,7 +658,7 @@ export class VentaService {
     tipo_cambio: Number(orig.tipo_cambio || 1),
     jurisdiccion_codigo: orig.jurisdiccion_codigo || '',
     ubicacion_id: orig.ubicacion_id || null,
-    estado: b.estado || 'Confirmada',
+    estado: b.estado || ESTADOS_VENTA.CONFIRMADA,
     observaciones: b.observaciones || `NC por devolución sobre ${orig.numero || `Venta #${orig.id}`}`,
     lineas: ncLineas,
     impuestos: Array.isArray(b.impuestos) ? b.impuestos : (ex.impuestos || []).map(i => ({

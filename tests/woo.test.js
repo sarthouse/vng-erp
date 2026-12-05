@@ -304,3 +304,503 @@ test('WooCommerce calcula stock desde stock_quants y precios desde listas_precio
     }
   });
 });
+
+
+test('WooCommerce omite clientes no compradores (Fluent Affiliate) en importarClientes y procesa Guest Checkout con provincia canónica y subcontacto de entrega', async () => {
+  await withIsolatedDb(async () => {
+    wooSvc.saveWooConfig({
+      store_url: 'https://tienda.ejemplo.com',
+      consumer_key: 'ck_test1234',
+      consumer_secret: 'cs_test5678',
+      meta_key_dni: '_billing_dni',
+      activo: 1,
+      auto_confirmar_venta: 1,
+    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => makeMockResponse([
+      {
+        id: 101,
+        email: 'afiliado@ejemplo.com',
+        first_name: 'Afiliado',
+        last_name: 'Uno',
+        is_paying_customer: false,
+        billing: { address_1: '', phone: '' },
+        meta_data: [],
+      },
+      {
+        id: 102,
+        email: 'comprador@ejemplo.com',
+        first_name: 'Comprador',
+        last_name: 'Real',
+        is_paying_customer: true,
+        billing: {
+          first_name: 'Comprador',
+          last_name: 'Real',
+          email: 'comprador@ejemplo.com',
+          address_1: 'San Martín 450',
+          city: 'Córdoba',
+          state: 'X',
+          postcode: '5000',
+          country: 'AR',
+          phone: '3515551234',
+        },
+        meta_data: [{ key: '_billing_dni', value: '33444555' }],
+      },
+    ]);
+
+    try {
+      const resImp = await wooSvc.importarClientes({ page: 1, per_page: 50 });
+      assert.equal(resImp.count, 1);
+      assert.equal(resImp.skipped, 1);
+
+      const allAfterImp = contactoRepo.findAll();
+      assert.equal(allAfterImp.length, 1);
+      assert.equal(allAfterImp[0].email, 'comprador@ejemplo.com');
+      assert.equal(allAfterImp[0].provincia, 'Córdoba');
+      assert.equal(allAfterImp[0].jurisdiccion_codigo, '904');
+      assert.equal(allAfterImp[0].categoria, 'WooCommerce');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // Pedido cancelled NO debe crear contacto ni venta
+    const resCancel = wooSvc.procesarPedidoWoo({
+      id: 9001,
+      number: '9001',
+      status: 'cancelled',
+      customer_id: 0,
+      total: '50000.00',
+      billing: {
+        first_name: 'Cancelado',
+        last_name: 'Test',
+        email: 'cancelado@ejemplo.com',
+        address_1: 'Calle Falsa 123',
+        state: 'B',
+      },
+      line_items: [{ name: 'Bota', quantity: 1, subtotal: '50000.00', total: '50000.00' }],
+    });
+    assert.equal(resCancel.created, false);
+    assert.equal(resCancel.venta_id, null);
+    assert.equal(contactoRepo.query().where('email', 'cancelado@ejemplo.com').get(), null);
+
+    // Pedido Guest Checkout completed con shipping != billing crea cliente + subcontacto entrega + venta
+    const resGuest = wooSvc.procesarPedidoWoo({
+      id: 9002,
+      number: '9002',
+      status: 'completed',
+      customer_id: 0,
+      currency: 'ARS',
+      total: '120000.00',
+      billing: {
+        first_name: 'Sofía',
+        last_name: 'Gómez',
+        email: 'sofia@ejemplo.com',
+        address_1: 'Av. Colón 1000',
+        city: 'Córdoba',
+        state: 'X',
+        postcode: '5000',
+        country: 'AR',
+        phone: '3514001122',
+      },
+      shipping: {
+        first_name: 'Sofía',
+        last_name: 'Gómez',
+        address_1: 'Bv. Chacabuco 500',
+        city: 'Córdoba',
+        state: 'X',
+        postcode: '5000',
+        country: 'AR',
+      },
+      meta_data: [{ key: '_billing_dni', value: '35111222' }],
+      line_items: [{ name: 'Bota Demo', quantity: 1, subtotal: '120000.00', total: '120000.00' }],
+    });
+
+    assert.equal(resGuest.created, true);
+    assert.ok(resGuest.venta_id);
+
+    const sofia = contactoRepo.query().where('email', 'sofia@ejemplo.com').get();
+    assert.ok(sofia);
+    assert.equal(sofia.provincia, 'Córdoba');
+    assert.equal(sofia.jurisdiccion_codigo, '904');
+    assert.equal(sofia.telefono, '3514001122');
+    assert.equal(sofia.categoria, 'WooCommerce');
+
+    const subEntrega = contactoRepo.query().where('parent_id', sofia.id).where('tipo_contacto', 'entrega').get();
+    assert.ok(subEntrega);
+    assert.equal(subEntrega.direccion, 'Bv. Chacabuco 500');
+  });
+});
+
+
+test('WooCommerce Fase 1: corte histórico, modo mock ACID, desglose IVA fiscal y WOO_PEDIDO_SM', async () => {
+  const { WOO_PEDIDO_SM, ESTADOS_WOO_PEDIDO } = await import('../src/core/stateMachine.js');
+  assert.equal(WOO_PEDIDO_SM.canTransition(ESTADOS_WOO_PEDIDO.PROCESSING, ESTADOS_WOO_PEDIDO.COMPLETED), true);
+  assert.equal(WOO_PEDIDO_SM.canTransition(ESTADOS_WOO_PEDIDO.REFUNDED, ESTADOS_WOO_PEDIDO.PROCESSING), false);
+
+  await withIsolatedDb(() => {
+    const diarioRepo = new BaseRepository({ model: MODELS.diarios });
+    const diarioVenta = diarioRepo.query().where('tipo', 'ventas').get()
+      || { id: diarioRepo.create({ nombre: 'Ventas Fiscal', codigo: 'VF1', tipo: 'ventas', activo: 1 }) };
+
+    wooSvc.saveWooConfig({
+      store_url: 'https://tienda.ejemplo.com',
+      consumer_key: 'ck_test1234',
+      consumer_secret: 'cs_test5678',
+      diario_venta_id: diarioVenta.id,
+      fecha_corte_historico: '2026-12-01T00:00:00',
+      activo: 1,
+      auto_confirmar_venta: 1,
+      auto_registrar_cobro: 0,
+    });
+
+    const pltId = prodSvc.createPlantilla({ nombre: 'Bota Cuero', codigo: 'BOT-1', tipo: 'almacenable' });
+    const prod = productoRepo.query().where('plantilla_id', pltId).get();
+    productoRepo.update(prod.id, { sku: 'BOT-1', precio: 121000, woo_id: 501 });
+
+    // 1) Pedido anterior al corte histórico: guarda espejo pero NO crea venta ni reserva stock
+    const resHist = wooSvc.procesarPedidoWoo({
+      id: 7001,
+      number: '7001',
+      status: 'completed',
+      date_created: '2026-11-15T10:00:00',
+      total: '121000.00',
+      prices_include_tax: true,
+      total_tax: '0.00',
+      billing: { first_name: 'Hist', last_name: 'Cliente', email: 'hist@ejemplo.com' },
+      line_items: [{ product_id: 501, sku: 'BOT-1', name: 'Bota Cuero', quantity: 1, subtotal: '121000.00' }],
+    });
+    assert.equal(resHist.es_historico, true);
+    assert.equal(resHist.venta_id, null);
+    const pHist = wooSvc.wooPedidoRepo.findById(resHist.pedido_id);
+    assert.equal(pHist.es_historico, 1);
+    assert.equal(pHist.sync_estado, 'historico');
+
+    // 2) Pedido posterior al corte en modo fiscal con prices_include_tax=true y total_tax=0: netea IVA para que total === order.total
+    const resVig = wooSvc.procesarPedidoWoo({
+      id: 7002,
+      number: '7002',
+      status: 'processing',
+      date_created: '2026-12-02T12:00:00',
+      total: '121000.00',
+      prices_include_tax: true,
+      total_tax: '0.00',
+      customer_note: 'Entregar por la tarde',
+      billing: { first_name: 'Ana', last_name: 'Fiscal', email: 'ana@ejemplo.com', state: 'C' },
+      line_items: [{ product_id: 501, sku: 'BOT-1', name: 'Bota Cuero', quantity: 1, subtotal: '121000.00' }],
+    });
+    assert.equal(resVig.created, true);
+    assert.ok(resVig.venta_id);
+    const venta = ventaRepo.findById(resVig.venta_id);
+    assert.equal(Number(venta.neto), 100000);
+    assert.equal(Number(venta.iva_monto), 21000);
+    assert.equal(Number(venta.total), 121000);
+    assert.ok(venta.observaciones.includes('Entregar por la tarde'));
+
+    const pVig = wooSvc.wooPedidoRepo.findById(resVig.pedido_id);
+    assert.equal(pVig.has_backorder, 1);
+
+    // 3) Importación Mock/Testing y limpieza ACID
+    const resMock = wooSvc.importarPedidosMock([
+      {
+        id: 7003,
+        number: '7003',
+        status: 'completed',
+        date_created: '2026-12-03T15:00:00',
+        total: '50000.00',
+        billing: { first_name: 'Mock', last_name: 'User', email: 'mock@ejemplo.com' },
+        line_items: [{ name: 'Mock Item', quantity: 1, subtotal: '50000.00' }],
+      },
+    ]);
+    assert.equal(resMock.count, 1);
+    const pMock = wooSvc.wooPedidoRepo.query().where('woo_id', 7003).get();
+    assert.equal(pMock.es_mock, 1);
+    assert.equal(pMock.sync_estado, 'mock');
+    assert.equal(pMock.venta_id, null);
+
+    const cleared = wooSvc.limpiarPedidosMock();
+    assert.equal(cleared.deleted, 1);
+    assert.equal(wooSvc.wooPedidoRepo.query().where('woo_id', 7003).get(), null);
+  });
+});
+
+
+test('WooCommerce Fase 2: stock_futuro en v_productos, woo_backorders, abastecimiento producción y retry de errores', async () => {
+  const { domainBus } = await import('../src/core/eventBus.js');
+  const { dispararAbastecimientoVenta } = await import('../src/services/comercial/ventaEfectosHelper.js');
+
+  await withIsolatedDb(async () => {
+    const dep = ubicacionRepo.query().where('codigo', 'DEP-CENTRAL').get()
+      || ubicacionRepo.query().where('tipo', 'interna').get();
+    const cliUbi = ubicacionRepo.query().where('codigo', 'VIRT-CLI').get();
+    assert.ok(dep?.id);
+
+    const pltId = prodSvc.createPlantilla({ nombre: 'Bota Fabricable', codigo: 'FAB-1', tipo: 'almacenable', se_fabrica: 1, se_compra: 0 });
+    const prod = productoRepo.query().where('plantilla_id', pltId).get();
+    productoRepo.update(prod.id, { sku: 'FAB-1', woo_id: 601, woo_backorders: 'notify' });
+
+    const prodUdm = new BaseRepository({ model: { table: 'v_plantillas', fields: {} } }).query().where('id', pltId).get()?.udm || 'unidades';
+
+    // 1) Stock físico = 10, recepción borrador = +6, entrega borrador = -4 => stock_futuro = 12
+    opStockSvc.createOperacionStock({
+      fecha: '2026-12-01',
+      tipo: 'recepcion',
+      ubicacion_destino_id: dep.id,
+      estado: 'Confirmado',
+      lineas: [{ producto_id: prod.id, cantidad: 10, udm: prodUdm }],
+    });
+    opStockSvc.createOperacionStock({
+      fecha: '2026-12-02',
+      tipo: 'recepcion',
+      ubicacion_destino_id: dep.id,
+      estado: 'Borrador',
+      lineas: [{ producto_id: prod.id, cantidad: 6, udm: prodUdm }],
+    });
+    opStockSvc.createOperacionStock({
+      fecha: '2026-12-02',
+      tipo: 'entrega',
+      ubicacion_origen_id: dep.id,
+      ubicacion_destino_id: cliUbi?.id || dep.id,
+      estado: 'Borrador',
+      lineas: [{ producto_id: prod.id, cantidad: 4, udm: prodUdm }],
+    });
+
+    const vProdRepo = new BaseRepository({ model: { table: 'v_productos', fields: {} } });
+    const row = vProdRepo.query().where('id', prod.id).get();
+    assert.equal(Number(row.stock_fisico), 10);
+    assert.equal(Number(row.stock_entrante), 6);
+    assert.equal(Number(row.stock_saliente), 4);
+    assert.equal(Number(row.stock_futuro), 12);
+
+    // 2) syncStockWoo envía backorders: 'notify'
+    wooSvc.saveWooConfig({
+      store_url: 'https://tienda.ejemplo.com',
+      consumer_key: 'ck_test1234',
+      consumer_secret: 'cs_test5678',
+      ubicacion_stock_id: dep.id,
+      activo: 1,
+    });
+    wooSvc.wooProductoRepo.create({
+      woo_id: 601,
+      woo_parent_id: 0,
+      tipo: 'simple',
+      plantilla_id: pltId,
+      producto_id: prod.id,
+      sku: 'FAB-1',
+      name: 'Bota Fabricable',
+    });
+
+    const sent = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      sent.push(JSON.parse(opts.body));
+      return makeMockResponse({ id: 601 });
+    };
+    try {
+      await wooSvc.syncStockWoo([prod.id]);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].backorders, 'notify');
+      assert.equal(sent[0].stock_quantity, 6); // 10 físico - 4 reservado por entrega borrador
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 3) Abastecimiento inteligente: se_fabrica = 1 emite evento de producción y NO crea OC de compra
+    const prodEvents = [];
+    const off = domainBus.on('venta.abastecimiento_produccion', (ev) => prodEvents.push(ev));
+    try {
+      const ocIds = dispararAbastecimientoVenta(
+        { id: 99, numero: 'V-99', fecha: '2026-12-04', clase_documento: 'factura' },
+        [{ producto_id: prod.id, cantidad: 15, udm: 'unidades' }],
+      );
+      assert.equal(ocIds.length, 0);
+      assert.equal(prodEvents.length, 1);
+      assert.equal(prodEvents[0].faltante, 5);
+    } finally {
+      if (typeof off === 'function') off();
+    }
+
+    // 4) reprocesarPedidosErrorWoo recupera pedidos en estado error
+    const errOrder = {
+      id: 8001,
+      number: '8001',
+      status: 'completed',
+      date_created: '2026-12-04T10:00:00',
+      total: '50000.00',
+      billing: { first_name: 'Retry', last_name: 'Ok', email: 'retry@ejemplo.com' },
+      line_items: [{ name: 'Bota', quantity: 1, subtotal: '50000.00' }],
+    };
+    wooSvc.wooPedidoRepo.create({
+      woo_id: 8001,
+      order_number: '8001',
+      status: 'completed',
+      sync_estado: 'error',
+      sync_error: 'Timeout temporal',
+      raw_json: JSON.stringify(errOrder),
+    });
+    const retryRes = wooSvc.reprocesarPedidosErrorWoo();
+    assert.equal(retryRes.retried, 1);
+    assert.equal(retryRes.fixed, 1);
+    const recovered = wooSvc.wooPedidoRepo.query().where('woo_id', 8001).get();
+    assert.equal(recovered.sync_estado, 'procesado');
+    assert.ok(recovered.venta_id);
+  });
+});
+
+
+test('WooCommerce Fase 3: analítica, detalle pedido + WOO_PEDIDO_SM, importarProductoDesdeWoo y exportar variable', async () => {
+  await withIsolatedDb(async () => {
+    wooSvc.saveWooConfig({
+      store_url: 'https://tienda.ejemplo.com',
+      consumer_key: 'ck_test1234',
+      consumer_secret: 'cs_test5678',
+      activo: 1,
+      auto_confirmar_venta: 1,
+      auto_registrar_cobro: 0,
+    });
+
+    // 1) Importar producto simple y variable desde espejo Woo -> ERP
+    const simpleMirrorId = wooSvc.wooProductoRepo.create({
+      woo_id: 910,
+      woo_parent_id: 0,
+      tipo: 'simple',
+      sku: 'IMP-SIMPLE-1',
+      name: 'Cinturón Cuero',
+      regular_price: 25000,
+      backorders: 'notify',
+      raw_json: JSON.stringify({ id: 910, name: 'Cinturón Cuero', sku: 'IMP-SIMPLE-1', regular_price: '25000', backorders: 'notify' }),
+    });
+    const varParentMirrorId = wooSvc.wooProductoRepo.create({
+      woo_id: 920,
+      woo_parent_id: 0,
+      tipo: 'variable',
+      sku: 'IMP-VAR-920',
+      name: 'Bota Texana',
+      regular_price: 150000,
+      raw_json: JSON.stringify({
+        id: 920,
+        name: 'Bota Texana',
+        sku: 'IMP-VAR-920',
+        regular_price: '150000',
+        attributes: [{ name: 'Talle', variation: true, options: ['38', '39'] }],
+      }),
+    });
+    wooSvc.wooProductoRepo.create({
+      woo_id: 921,
+      woo_parent_id: 920,
+      tipo: 'variation',
+      sku: 'IMP-VAR-38',
+      name: 'Bota Texana - 38',
+      regular_price: 150000,
+      raw_json: JSON.stringify({ id: 921, sku: 'IMP-VAR-38', regular_price: '150000', attributes: [{ name: 'Talle', option: '38' }] }),
+    });
+    wooSvc.wooProductoRepo.create({
+      woo_id: 922,
+      woo_parent_id: 920,
+      tipo: 'variation',
+      sku: 'IMP-VAR-39',
+      name: 'Bota Texana - 39',
+      regular_price: 155000,
+      raw_json: JSON.stringify({ id: 922, sku: 'IMP-VAR-39', regular_price: '155000', attributes: [{ name: 'Talle', option: '39' }] }),
+    });
+
+    const bulkImp = wooSvc.importarProductosDesdeWooMasivo();
+    assert.equal(bulkImp.imported, 2);
+    const simpleMirror = wooSvc.wooProductoRepo.findById(simpleMirrorId);
+    assert.ok(simpleMirror.producto_id);
+    const simpleProd = productoRepo.findById(simpleMirror.producto_id);
+    assert.equal(simpleProd.woo_backorders, 'notify');
+
+    const varParentMirror = wooSvc.wooProductoRepo.findById(varParentMirrorId);
+    assert.ok(varParentMirror.plantilla_id);
+    const childVars = productoRepo.query().where('plantilla_id', varParentMirror.plantilla_id).all();
+    assert.equal(childVars.length, 2);
+
+    // 2) Exportar plantilla variable ERP -> Woo
+    const expPltId = prodSvc.createPlantilla({
+      nombre: 'Borcego Urbano',
+      codigo: 'BOR-URB',
+      tipo: 'almacenable',
+      atributos: [{ atributo: 'Talle', valores: ['40', '41'] }],
+    });
+    const origFetch = globalThis.fetch;
+    let nextId = 3000;
+    const calls = [];
+    globalThis.fetch = async (url, opts) => {
+      calls.push({ url: String(url), method: opts?.method, body: opts?.body ? JSON.parse(opts.body) : null });
+      return makeMockResponse({ id: nextId++, sku: opts?.body ? JSON.parse(opts.body).sku : '' });
+    };
+    try {
+      const expRes = await wooSvc.exportarProductoAWoo(expPltId);
+      assert.equal(expRes.tipo, 'variable');
+      assert.equal(expRes.variations, 2);
+      assert.equal(calls.length, 3); // 1 parent + 2 variations
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 3) Detalle de pedido, WOO_PEDIDO_SM y analítica
+    const resPed = wooSvc.procesarPedidoWoo({
+      id: 9501,
+      number: '9501',
+      status: 'processing',
+      date_created: '2026-12-04T11:00:00',
+      total: '150000.00',
+      shipping_total: '5000.00',
+      discount_total: '10000.00',
+      customer_note: 'Llamar al llegar',
+      billing: { first_name: 'Lucas', last_name: 'Díaz', email: 'lucas@ejemplo.com', state: 'X' },
+      shipping_lines: [{ method_id: 'flat_rate', method_title: 'Andreani', total: '5000.00' }],
+      coupon_lines: [{ code: 'CYBER10', discount: '10000.00' }],
+      meta_data: [{ key: '_billing_dni', value: '30111222' }],
+      line_items: [{ product_id: 920, variation_id: 921, sku: 'IMP-VAR-38', name: 'Bota Texana - 38', quantity: 1, subtotal: '155000.00', total: '155000.00' }],
+    });
+
+    const det = wooSvc.getWooPedidoDetalle(resPed.pedido_id);
+    assert.equal(det.has_backorder, 1);
+    assert.equal(det.line_items[0].local_sku, 'IMP-VAR-38');
+    assert.equal(det.meta_data[0].key, '_billing_dni');
+    assert.ok(det.allowed_transitions.includes('completed'));
+
+    await assert.rejects(
+      () => wooSvc.updateWooPedidoEstado(resPed.pedido_id, 'pending'),
+      /Transición inválida/,
+    );
+    const updatedDet = await wooSvc.updateWooPedidoEstado(resPed.pedido_id, 'completed');
+    assert.equal(updatedDet.status, 'completed');
+
+    const ana = wooSvc.getWooAnalytics();
+    assert.equal(ana.kpis.total_pedidos, 1);
+    assert.equal(ana.kpis.facturacion_total, 150000);
+    assert.equal(ana.por_envio[0].metodo, 'Andreani');
+    assert.equal(ana.por_provincia[0].provincia, 'Córdoba');
+    assert.equal(ana.top_cupones[0].codigo, 'CYBER10');
+    assert.equal(ana.alertas.backorder_count, 1);
+  });
+});
+
+
+test('WooCommerce Fase 3b: vincularProductoWoo, getWooProductoDetalle y updateProducto woo_backorders', async () => {
+  await withIsolatedDb(() => {
+    const pltId = prodSvc.createPlantilla({ nombre: 'Bota Manual', codigo: 'BOT-MAN', tipo: 'almacenable' });
+    const prod = productoRepo.query().where('plantilla_id', pltId).get();
+    prodSvc.updateProducto(prod.id, { woo_backorders: 'yes' });
+    const updatedProd = productoRepo.findById(prod.id);
+    assert.equal(updatedProd.woo_backorders, 'yes');
+
+    const mirrorId = wooSvc.wooProductoRepo.create({
+      woo_id: 999,
+      woo_parent_id: 0,
+      tipo: 'simple',
+      sku: 'SKU-DIF',
+      name: 'Bota Manual Woo',
+      regular_price: 90000,
+    });
+
+    const linked = wooSvc.vincularProductoWoo(mirrorId, prod.id);
+    assert.equal(linked.producto_id, prod.id);
+    assert.equal(linked.local_backorders, 'yes');
+    assert.equal(productoRepo.findById(prod.id).woo_id, 999);
+    assert.equal(new BaseRepository({ model: MODELS.producto_plantillas }).findById(pltId).woo_id, 999);
+  });
+});

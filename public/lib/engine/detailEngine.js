@@ -30,6 +30,25 @@ export function mountDetailView(container, {
   if (!container) return;
 
   const resolvedTabs = [...(tabs || [])];
+  if (meta && resolvedTabs.length > 0 && (meta.entidadTipo || meta.tipo) && (meta.entidadId || meta.id) && !resolvedTabs.some(t => t.id === 'tareas_ctx')) {
+    resolvedTabs.push({
+      id: 'tareas_ctx',
+      label: 'Tareas',
+      html: '<div id="ve-ctx-tasks-host"></div>',
+      onMount: (panelEl) => {
+        const host = panelEl?.querySelector('#ve-ctx-tasks-host') || panelEl;
+        if (!host) return;
+        import('./contextTasksTab.js').then(({ renderContextTasksPanel }) => {
+          renderContextTasksPanel(host, {
+            entidadTipo: meta.entidadTipo || meta.tipo,
+            entidadId: meta.entidadId || meta.id,
+            titulo: meta.titulo || title,
+          });
+        });
+      },
+    });
+  }
+
   if (meta && resolvedTabs.length > 0 && !resolvedTabs.some(t => t.id === 'auditoria')) {
     resolvedTabs.push({
       id: 'auditoria',
@@ -160,7 +179,7 @@ export function mountDetailView(container, {
           ${mainHtml}
           ${tabsHtml}
         </div>
-        ${hasSidebarContent ? `<aside class="ve-detail-sidebar" ${sidebarPosition === 'bottom' ? 'style="margin-top:16px;"' : ''}>${sidebarHtml}</aside>` : ''}
+        ${hasSidebarContent ? `<aside class="ve-detail-sidebar ${sidebarPosition === 'bottom' ? 'mt-4' : ''}">${sidebarHtml}</aside>` : ''}
       </div>
     </div>
   `;
@@ -178,6 +197,25 @@ export function mountDetailView(container, {
   });
 
   if (resolvedTabs.length) {
+    const runTabMount = async (tabObj, panelEl) => {
+      const hook = tabObj?.onMount || tabObj?.render;
+      if (!hook || !panelEl) return;
+      try {
+        await hook(panelEl);
+      } catch (err) {
+        panelEl.innerHTML = `
+          <div class="empty-state">
+            <p class="fw-600 text-danger mb-2">No se pudo cargar esta pestaña</p>
+            <p class="text-muted text-sm mb-3">${esc(err?.message || 'Error inesperado al cargar el contenido.')}</p>
+            <button type="button" class="btn btn-secondary ve-tab-retry">Reintentar</button>
+          </div>
+        `;
+        panelEl.querySelector('.ve-tab-retry')?.addEventListener('click', () => {
+          runTabMount(tabObj, panelEl);
+        });
+      }
+    };
+
     const tabBtns = container.querySelectorAll('.ve-detail-tab');
     const tabPanels = container.querySelectorAll('.ve-detail-tab-panel');
     tabBtns.forEach(btn => {
@@ -188,13 +226,12 @@ export function mountDetailView(container, {
         tabPanels.forEach(p => p.classList.toggle('active', p.dataset.tabPanel === id));
         const tabObj = resolvedTabs.find(t => t.id === id);
         const panelEl = container.querySelector(`[data-tab-panel="${id}"]`);
-        (tabObj?.onMount || tabObj?.render)?.(panelEl);
+        runTabMount(tabObj, panelEl);
       });
     });
     const firstTab = resolvedTabs.find(t => t.id === activeTabId);
-    const firstHook = firstTab?.onMount || firstTab?.render;
-    if (firstHook) {
-      firstHook(container.querySelector(`[data-tab-panel="${activeTabId}"]`));
+    if (firstTab?.onMount || firstTab?.render) {
+      runTabMount(firstTab, container.querySelector(`[data-tab-panel="${activeTabId}"]`));
     }
   }
 

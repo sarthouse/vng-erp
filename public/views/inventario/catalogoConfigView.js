@@ -184,7 +184,7 @@ export async function renderVariantesView() {
         <p class="muted">Atributos y valores agrupados horizontalmente para clasificar productos y componentes.</p>
       </div>
       <div class="actions">
-        <button type="button" id="btn-seed-talles" class="btn btn-sm">Generar Talles 35–45</button>
+        <button type="button" id="btn-seed-talles" class="btn">Generar Talles 35–45</button>
       </div>
     </div>
 
@@ -223,14 +223,16 @@ export async function renderVariantesView() {
         render: (r) => r.__isNewAttr
           ? '<input type="text" id="new-var-val" class="input-sm" placeholder="Primer valor (ej. Negro)..." />'
           : `
-            <div class="actions">
+            <div class="attr-badges">
               ${r.vals.map(v => `
-                <span class="ve-pill-tag">
+                <span class="badge-pill">
                   <span>${esc(v.valor)}</span>
-                  <button type="button" class="ve-pill-remove" data-del-var="${v.id}" data-var-label="${esc(`${r.attr}: ${v.valor}`)}" title="Eliminar valor" aria-label="Eliminar ${esc(v.valor)}">×</button>
+                  <button type="button" class="attr-badge-remove" data-del-var="${v.id}" data-var-label="${esc(`${r.attr}: ${v.valor}`)}" title="Eliminar valor" aria-label="Eliminar ${esc(v.valor)}">×</button>
                 </span>
               `).join('')}
-              <input type="text" class="input-sm" data-add-val-attr="${esc(r.attr)}" placeholder="+ Agregar valor..." />
+              <span class="inline-add-val">
+                <input type="text" class="input-sm" data-add-val-attr="${esc(r.attr)}" placeholder="+ Agregar valor..." />
+              </span>
             </div>
           `,
       },
@@ -240,7 +242,7 @@ export async function renderVariantesView() {
         align: 'right',
         nowrap: true,
         render: (r) => r.__isNewAttr
-          ? '<button type="button" id="btn-add-new-attr" class="btn btn-primary btn-sm">+ Agregar</button>'
+          ? '<button type="button" id="btn-add-new-attr" class="btn btn-primary">+ Agregar</button>'
           : renderActionBtn({ icon: 'trash', title: `Eliminar atributo ${r.attr}`, attrs: { 'data-del-attr': r.attr } }),
       },
     ],
@@ -358,7 +360,7 @@ export async function renderUnidadesView() {
         <p class="muted">Agrupadas por categoría; la unidad base tiene factor ×1 y las demás muestran su factor de conversión.</p>
       </div>
       <div class="actions">
-        <button type="button" id="btn-add-unit-top" class="btn btn-primary btn-sm">+ Nueva Unidad</button>
+        <button type="button" id="btn-add-unit-top" class="btn btn-primary">+ Nueva Unidad</button>
       </div>
     </div>
 
@@ -389,13 +391,17 @@ export async function renderUnidadesView() {
         key: 'unidades',
         label: 'Unidades',
         render: (r) => `
-          <div class="actions">
+          <div class="attr-badges">
             ${r.list.length === 0 ? '<span class="muted">Sin unidades</span>' : r.list.map(u => {
-              const fLabel = Number(u.factor) === 1 ? 'Base ×1' : `×${u.factor}`;
+              const isBase = Number(u.factor) === 1;
+              const fLabel = isBase ? 'Base ×1' : `×${u.factor}`;
               return `
-                <span class="ve-pill-tag">
-                  <button type="button" class="btn-link" data-edit-unit="${u.id}" title="Editar unidad">${esc(u.nombre)} · ${esc(fLabel)}</button>
-                  <button type="button" class="ve-pill-remove" data-del-unit="${u.id}" data-unit-name="${esc(u.nombre)}" title="Eliminar unidad" aria-label="Eliminar ${esc(u.nombre)}">×</button>
+                <span class="badge-pill uom${isBase ? ' base' : ''}">
+                  <button type="button" class="uom-edit-btn" data-edit-unit="${u.id}" title="Editar unidad">
+                    <span>${esc(u.nombre)}</span>
+                    <span class="uom-ratio">${esc(fLabel)}</span>
+                  </button>
+                  <button type="button" class="attr-badge-remove" data-del-unit="${u.id}" data-unit-name="${esc(u.nombre)}" title="Eliminar unidad" aria-label="Eliminar ${esc(u.nombre)}">×</button>
                 </span>
               `;
             }).join('')}
@@ -407,7 +413,7 @@ export async function renderUnidadesView() {
         label: 'Acciones',
         align: 'right',
         nowrap: true,
-        render: (r) => `<button type="button" class="btn btn-sm" data-add-unit-grupo="${esc(r.grupo)}">+ Agregar</button>`,
+        render: (r) => `<button type="button" class="btn" data-add-unit-grupo="${esc(r.grupo)}">+ Agregar</button>`,
       },
     ],
   });
@@ -435,7 +441,7 @@ export async function renderUnidadesView() {
 export async function renderUbicacionesView() {
   const root = document.getElementById('app-view');
   const [ubicaciones, quants] = await Promise.all([
-    api('/api/ubicaciones').catch(() => []),
+    api('/api/ubicaciones'),
     api('/api/stock-quants').catch(() => []),
   ]);
   const stockByUbicId = new Map();

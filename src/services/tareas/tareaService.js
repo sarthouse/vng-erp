@@ -5,7 +5,13 @@ import { MODELS } from '../../db/models.js';
 export const tareaRepo = new BaseRepository({ model: MODELS.tareas });
 const usuarioRepo = new BaseRepository({ table: 'usuarios' });
 
-const ESTADOS_VALIDOS = new Set(['Pendiente', 'En Proceso', 'En Revisión', 'Completada', 'Cancelada']);
+const ESTADOS_VALIDOS = new Set([
+  ESTADOS_TAREA.PENDIENTE,
+  ESTADOS_TAREA.EN_PROCESO,
+  ESTADOS_TAREA.EN_REVISION,
+  ESTADOS_TAREA.COMPLETADA,
+  ESTADOS_TAREA.CANCELADA,
+]);
 const PRIORIDADES_VALIDAS = new Set(['Baja', 'Media', 'Alta', 'Urgente']);
 
 function addDaysIso(iso, days) {
@@ -21,7 +27,7 @@ export function listResponsables() {
     .all();
 }
 
-export function listTareas({ estado, responsable_id, vencimiento, q } = {}) {
+export function listTareas({ estado, responsable_id, vencimiento, q, referencia_tipo, referencia_id } = {}) {
   const qb = tareaRepo.query('t')
     .select(
       't.*',
@@ -40,6 +46,12 @@ export function listTareas({ estado, responsable_id, vencimiento, q } = {}) {
     qb.whereNull('t.responsable_id');
   } else if (responsable_id) {
     qb.where('t.responsable_id', Number(responsable_id));
+  }
+  if (referencia_tipo) {
+    qb.where('t.referencia_tipo', String(referencia_tipo).trim());
+  }
+  if (referencia_id) {
+    qb.where('t.referencia_id', Number(referencia_id));
   }
 
   let rows = qb.all();
@@ -85,7 +97,7 @@ export function getTareaById(id) {
 export function createTarea(b, user = null) {
   const titulo = String(b.titulo || '').trim();
   if (!titulo) throw new Error('El título de la tarea es obligatorio');
-  const estado = ESTADOS_VALIDOS.has(b.estado) ? b.estado : 'Pendiente';
+  const estado = ESTADOS_VALIDOS.has(b.estado) ? b.estado : ESTADOS_TAREA.PENDIENTE;
   const prioridad = PRIORIDADES_VALIDAS.has(b.prioridad) ? b.prioridad : 'Media';
   const hoy = new Date().toISOString().slice(0, 10);
   const payload = {
@@ -100,7 +112,7 @@ export function createTarea(b, user = null) {
     referencia_tipo: String(b.referencia_tipo || '').trim(),
     referencia_id: b.referencia_id ? Number(b.referencia_id) : null,
     orden: Number(b.orden) || 0,
-    completada_en: estado === 'Completada' ? hoy : null,
+    completada_en: estado === ESTADOS_TAREA.COMPLETADA ? hoy : null,
   };
   tareaRepo.validate(payload);
   return tareaRepo.create(payload, user);
@@ -123,7 +135,7 @@ export function updateTarea(id, b, user = null) {
     referencia_tipo: b.referencia_tipo !== undefined ? String(b.referencia_tipo || '').trim() : ex.referencia_tipo,
     referencia_id: b.referencia_id !== undefined ? (b.referencia_id ? Number(b.referencia_id) : null) : ex.referencia_id,
     orden: b.orden !== undefined ? (Number(b.orden) || 0) : ex.orden,
-    completada_en: nextEstado === 'Completada' ? (ex.completada_en || hoy) : null,
+    completada_en: nextEstado === ESTADOS_TAREA.COMPLETADA ? (ex.completada_en || hoy) : null,
   };
   tareaRepo.validate(payload, { partial: true });
   tareaRepo.update(Number(id), payload, user);

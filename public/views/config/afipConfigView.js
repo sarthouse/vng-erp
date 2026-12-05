@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ENTORNOS_AFIP } from '../../lib/ssotConstants.js';
 import { esc } from '../../lib/format.js';
 import { mountFileDropzone } from '../../lib/avatarUploader.js';
 import { mountViewSchema, renderSpreadsheetTable, showConfirmModal } from '../../lib/engine/index.js';
@@ -289,8 +290,8 @@ export async function renderAfipConfigView() {
                       <label class="ve-doc-field-label" for="afip-entorno-sel">Entorno ARCA</label>
                       <div class="ve-doc-field-ctrl">
                         <select id="afip-entorno-sel">
-                          <option value="homologacion" ${state.entorno === 'homologacion' ? 'selected' : ''}>Homologación (Pruebas)</option>
-                          <option value="produccion" ${state.entorno === 'produccion' ? 'selected' : ''}>Producción</option>
+                          <option value="homologacion" ${state.entorno === ENTORNOS_AFIP.HOMOLOGACION ? 'selected' : ''}>Homologación (Pruebas)</option>
+                          <option value="produccion" ${state.entorno === ENTORNOS_AFIP.PRODUCCION ? 'selected' : ''}>Producción</option>
                         </select>
                       </div>
                     </div>

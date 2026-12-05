@@ -1,5 +1,14 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import {
+  CARACTERES_DOCUMENTO,
+  CLASES_DOCUMENTO,
+  TIPOS_IMPUESTO,
+  ESTADOS_VENTA,
+  ESTADOS_COMPRA,
+  ESTADOS_PAGO,
+  ESTADOS_PEDIDO,
+} from '../../core/stateMachine.js';
 
 const jurisdiccionRepo = new BaseRepository({ model: MODELS.jurisdicciones });
 const padronRepo = new BaseRepository({ model: MODELS.padron_alicuotas });
@@ -115,7 +124,7 @@ export function upsertPadronAlicuota(b) {
   const cuitDigits = String(b.cuit || '').replace(/\D/g, '');
   if (!cuitDigits) throw new Error('El CUIT es obligatorio');
   const jur = String(b.jurisdiccion_codigo || '902').trim();
-  const tipo = ['percepcion', 'retencion'].includes(b.tipo) ? b.tipo : 'percepcion';
+  const tipo = [TIPOS_IMPUESTO.PERCEPCION, TIPOS_IMPUESTO.RETENCION].includes(b.tipo) ? b.tipo : TIPOS_IMPUESTO.PERCEPCION;
   const alicuota = Math.max(0, Number(b.alicuota) || 0);
   const existing = padronRepo.findWhere({ jurisdiccion_codigo: jur, tipo })
     .find(r => String(r.cuit || '').replace(/\D/g, '') === cuitDigits);
@@ -181,12 +190,12 @@ export function sugerirPercepciones({ contacto_id, jurisdiccion_codigo, neto = 0
 
   const impuestos = impuestoConfigRepo.query()
     .where('activo', 1)
-    .where('tipo', 'percepcion')
+    .where('tipo', TIPOS_IMPUESTO.PERCEPCION)
     .whereIn('aplica_a', ['ambos', aplica_a])
     .all();
 
   const padronPerc = cuitDigits
-    ? padronRepo.findWhere({ tipo: 'percepcion' }).filter(r => String(r.cuit || '').replace(/\D/g, '') === cuitDigits)
+    ? padronRepo.findWhere({ tipo: TIPOS_IMPUESTO.PERCEPCION }).filter(r => String(r.cuit || '').replace(/\D/g, '') === cuitDigits)
     : [];
 
   const sugerencias = [];
@@ -295,11 +304,11 @@ export function getLibroIva({ tipo = 'ventas', desde = '', hasta = '', incluir_n
       'c.jurisdiccion_codigo AS contacto_jur'
     )
     .leftJoin('contactos', 'c', 'c.id', 'd.contacto_id')
-    .whereNotIn('d.estado', ['Borrador', 'Presupuesto', 'Anulada', 'Cancelado'])
+    .whereNotIn('d.estado', [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.ANULADA, ESTADOS_PEDIDO.CANCELADO])
     .orderBy('d.fecha', 'ASC')
     .orderBy('d.id', 'ASC');
   if (!incluir_no_fiscales) {
-    qbDocs.where('d.caracter', 'fiscal');
+    qbDocs.where('d.caracter', CARACTERES_DOCUMENTO.FISCAL);
   }
   if (desde) qbDocs.where('d.fecha', '>=', desde);
   if (hasta) qbDocs.where('d.fecha', '<=', hasta);
@@ -331,7 +340,7 @@ export function getLibroIva({ tipo = 'ventas', desde = '', hasta = '', incluir_n
   };
 
   for (const doc of docs) {
-    const sign = doc.clase_documento === 'nota_credito' ? -1 : 1;
+    const sign = doc.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? -1 : 1;
     const lineas = stmtLines.all(doc.id);
     const imps = stmtImps.all(doc.id);
 
@@ -366,9 +375,9 @@ export function getLibroIva({ tipo = 'ventas', desde = '', hasta = '', incluir_n
     for (const im of imps) {
       const m = Number(im.monto || 0);
       const nom = normText(im.nombre);
-      if (im.tipo === 'percepcion' && nom.includes('iva')) percIva += m;
-      else if (im.tipo === 'percepcion') percIibb += m;
-      else if (im.tipo !== 'iva') otrosImp += m;
+      if (im.tipo === TIPOS_IMPUESTO.PERCEPCION && nom.includes('iva')) percIva += m;
+      else if (im.tipo === TIPOS_IMPUESTO.PERCEPCION) percIibb += m;
+      else if (im.tipo !== TIPOS_IMPUESTO.IVA) otrosImp += m;
     }
     if (imps.length === 0 && Number(doc.otros_impuestos_monto || 0) > 0) {
       otrosImp = Number(doc.otros_impuestos_monto);
@@ -585,8 +594,8 @@ export function getLibroAuxiliar({ categoria = 'percepciones', jurisdiccion_codi
       .innerJoin('ventas', 'v', 'v.id', 'vi.venta_id')
       .leftJoin('contactos', 'c', 'c.id', 'v.contacto_id')
       .leftJoin('impuestos_config', 'ic', 'ic.id', 'vi.impuesto_id')
-      .whereNotIn('v.estado', ['Borrador', 'Presupuesto', 'Anulada'])
-      .where('vi.tipo', 'percepcion');
+      .whereNotIn('v.estado', [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.ANULADA])
+      .where('vi.tipo', TIPOS_IMPUESTO.PERCEPCION);
     if (desde) qbV.where('v.fecha', '>=', desde);
     if (hasta) qbV.where('v.fecha', '<=', hasta);
     const vRows = qbV.all();
@@ -604,8 +613,8 @@ export function getLibroAuxiliar({ categoria = 'percepciones', jurisdiccion_codi
       .innerJoin('compras', 'co', 'co.id', 'ci.compra_id')
       .leftJoin('contactos', 'c', 'c.id', 'co.contacto_id')
       .leftJoin('impuestos_config', 'ic', 'ic.id', 'ci.impuesto_id')
-      .whereNotIn('co.estado', ['Borrador', 'Anulada', 'Cancelado'])
-      .where('ci.tipo', 'percepcion');
+      .whereNotIn('co.estado', [ESTADOS_COMPRA.BORRADOR, ESTADOS_COMPRA.ANULADA, ESTADOS_PEDIDO.CANCELADO])
+      .where('ci.tipo', TIPOS_IMPUESTO.PERCEPCION);
     if (desde) qbC.where('co.fecha', '>=', desde);
     if (hasta) qbC.where('co.fecha', '<=', hasta);
     const cRows = qbC.all();
@@ -628,7 +637,7 @@ export function getLibroAuxiliar({ categoria = 'percepciones', jurisdiccion_codi
       .innerJoin('pagos', 'p', 'p.id', 'pr.pago_id')
       .leftJoin('contactos', 'c', 'c.id', 'p.contacto_id')
       .leftJoin('impuestos_config', 'ic', 'ic.id', 'pr.impuesto_id')
-      .where('p.estado', 'Confirmado');
+      .where('p.estado', ESTADOS_PAGO.CONFIRMADO);
     if (desde) qbP.where('p.fecha', '>=', desde);
     if (hasta) qbP.where('p.fecha', '<=', hasta);
     const pRows = qbP.all();
@@ -646,8 +655,8 @@ export function getLibroAuxiliar({ categoria = 'percepciones', jurisdiccion_codi
       .innerJoin('compras', 'co', 'co.id', 'ci.compra_id')
       .leftJoin('contactos', 'c', 'c.id', 'co.contacto_id')
       .leftJoin('impuestos_config', 'ic', 'ic.id', 'ci.impuesto_id')
-      .whereNotIn('co.estado', ['Borrador', 'Anulada', 'Cancelado'])
-      .where('ci.tipo', 'retencion');
+      .whereNotIn('co.estado', [ESTADOS_COMPRA.BORRADOR, ESTADOS_COMPRA.ANULADA, ESTADOS_PEDIDO.CANCELADO])
+      .where('ci.tipo', TIPOS_IMPUESTO.RETENCION);
     if (desde) qbCr.where('co.fecha', '>=', desde);
     if (hasta) qbCr.where('co.fecha', '<=', hasta);
     const crRows = qbCr.all();
@@ -662,7 +671,7 @@ export function getLibroAuxiliar({ categoria = 'percepciones', jurisdiccion_codi
   const porImpuesto = {};
   let totalMonto = 0;
   for (const r of filtered) {
-    const sign = r.clase_documento === 'nota_credito' ? -1 : 1;
+    const sign = r.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? -1 : 1;
     r.monto_neto = Number((Number(r.monto || 0) * sign).toFixed(2));
     totalMonto += r.monto_neto;
     const key = `${r.impuesto_nombre} (${r.direccion})`;
@@ -732,7 +741,7 @@ export function exportSifereTxt({ desde = '', hasta = '', categoria = 'percepcio
     const cuitFmt = `${d.slice(0, 2)}-${d.slice(2, 10)}-${d.slice(10, 11)}`;
     const fecha = fmtDateDmy(r.fecha);
     const { ptoVta, cbteNroShort } = splitPtoVtaYNumero(r.comprobante, '');
-    const tipo = r.clase_documento === 'nota_credito' ? 'C' : (r.origen === 'pago' ? 'R' : 'F');
+    const tipo = r.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? 'C' : (r.origen === 'pago' ? 'R' : 'F');
     const letraMatch = String(r.tipo_comprobante || '').match(/-(A|B|C|M)$/);
     const letra = letraMatch ? letraMatch[1] : ' ';
     const montoFmt = Math.abs(Number(r.monto || 0)).toFixed(2).replace('.', ',').padStart(11, '0');
@@ -764,7 +773,7 @@ export function getReporteJurisdicciones({ desde = '', hasta = '', tipo = 'venta
       'd.jurisdiccion_codigo', 'c.provincia AS contacto_provincia', 'c.jurisdiccion_codigo AS contacto_jur'
     )
     .leftJoin('contactos', 'c', 'c.id', 'd.contacto_id')
-    .whereNotIn('d.estado', ['Borrador', 'Presupuesto', 'Anulada', 'Cancelado']);
+    .whereNotIn('d.estado', [ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.ANULADA, ESTADOS_PEDIDO.CANCELADO]);
   if (desde) qb.where('d.fecha', '>=', desde);
   if (hasta) qb.where('d.fecha', '<=', hasta);
   const docs = qb.all();
@@ -774,7 +783,7 @@ export function getReporteJurisdicciones({ desde = '', hasta = '', tipo = 'venta
   let granTotal = 0;
 
   for (const d of docs) {
-    const sign = d.clase_documento === 'nota_credito' ? -1 : 1;
+    const sign = d.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? -1 : 1;
     const cod = resolveJurisdiccionCodigo(d.contacto_provincia, d.jurisdiccion_codigo || d.contacto_jur) || '000';
     const nombre = jurNames.get(cod) || 'Sin jurisdicción asignada';
     if (!grouped.has(cod)) {

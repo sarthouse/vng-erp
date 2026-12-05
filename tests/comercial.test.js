@@ -28,6 +28,7 @@ import {
   resolverPrecioCompra,
 } from '../src/services/comercial/condicionesComercialesService.js';
 import { createCobro } from '../src/services/finanzas/tesoreriaService.js';
+import { generateRemitoPdf } from '../src/services/print/remitoPdfService.js';
 
 
 // === CMV y Notas de Crédito ===
@@ -335,6 +336,27 @@ test('Términos de pago (compra/venta), Métodos de pago, Tarifas por variante y
       assert.equal(resolverPrecioCompra({ contacto_id: cliId, producto_id: prod.id, cantidad: 3 }).precio_unitario, 350);
       assert.equal(resolverPrecioCompra({ contacto_id: cliId, producto_id: prod.id, cantidad: 12 }).precio_unitario, 310);
 
+      // Tarifa con cantidad_minima > 1 y multiplo_compra > 1 (ej. comprar de 10 en 10)
+      const provPackId = createContacto({ nombre: 'Proveedor Pack 10 SA', es_proveedor: 1, condicion_iva: 'Responsable Inscripto' });
+      createProductoProveedor({
+        plantilla_id: ptId,
+        producto_id: prod.id,
+        contacto_id: provPackId,
+        codigo_proveedor: 'PACK-10',
+        precio: 290,
+        cantidad_minima: 10,
+        multiplo_compra: 10,
+        lead_time_dias: 3,
+      });
+      const resPack1 = resolverPrecioCompra({ contacto_id: provPackId, producto_id: prod.id, cantidad: 1 });
+      assert.equal(resPack1.cantidad_minima, 10);
+      assert.equal(resPack1.multiplo_compra, 10);
+      assert.equal(resPack1.precio_minimo_regla, 290);
+      const resPack10 = resolverPrecioCompra({ contacto_id: provPackId, producto_id: prod.id, cantidad: 10 });
+      assert.equal(resPack10.precio_unitario, 290);
+      assert.equal(resPack10.cantidad_minima, 10);
+      assert.equal(resPack10.multiplo_compra, 10);
+
       // Venta sin fecha_vencimiento ni precio_unitario: hereda condiciones del contacto e imputa cuenta_venta_id
       const ventaId = createVenta({
         fecha: '2026-11-01',
@@ -437,6 +459,47 @@ test('Términos de pago (compra/venta), Métodos de pago, Tarifas por variante y
       assert.ok(Array.isArray(flujoStock.product_rows));
       assert.equal(flujoStock.product_rows.length, 1);
       assert.equal(flujoStock.chart_series.length, 7);
+
+      // Métodos de envío vinculados a Proveedor Logístico + Operaciones de entrega + Remito PDF
+      const provLogId = createContacto({
+        nombre: 'Correo Argentino SA',
+        es_proveedor: 1,
+        categoria: 'Logística / Envíos',
+        condicion_iva: 'Responsable Inscripto',
+      });
+      const envId = envioRepo.create({
+        nombre: 'Correo Argentino Clásico',
+        tipo_tarifa: 'fijo',
+        precio: 3500,
+        proveedor_id: provLogId,
+        activo: 1,
+      });
+      const opEntId = opStockSvc.createOperacionStock({
+        tipo: 'entrega',
+        estado: 'Borrador',
+        contacto_id: cliId,
+        metodo_envio_id: envId,
+        codigo_seguimiento: 'CP123456789AR',
+        lineas: [{ producto_id: prod.id, descripcion: 'Entrega Test', cantidad: 1, udm: 'unidades' }],
+      });
+      const opDet = opStockSvc.getOperacionStockById(opEntId);
+      assert.equal(Number(opDet.operacion.transportista_resuelto_id), Number(provLogId));
+      assert.equal(opDet.operacion.transportista_nombre, 'Correo Argentino SA');
+      assert.equal(opDet.operacion.metodo_envio_nombre, 'Correo Argentino Clásico');
+      assert.equal(opDet.operacion.codigo_seguimiento, 'CP123456789AR');
+
+      const pdfBuf = generateRemitoPdf({
+        numero: opDet.operacion.numero,
+        fecha: opDet.operacion.fecha,
+        contraparteNombre: opDet.operacion.contacto_nombre,
+        envio: opDet.operacion.envio,
+        metodo_envio_nombre: opDet.operacion.metodo_envio_nombre,
+        transportista_nombre: opDet.operacion.transportista_nombre,
+        codigo_seguimiento: opDet.operacion.codigo_seguimiento,
+        lineas: opDet.lineas.map(l => ({ nombre: l.item_nombre, cantidad: l.cantidad, udm: l.udm })),
+      });
+      assert.ok(Buffer.isBuffer(pdfBuf) && pdfBuf.length > 500);
+      assert.ok(pdfBuf.toString('latin1').includes('Correo Argentino'));
     });
   } finally {
     closeConnection(TEST_DB_COND);

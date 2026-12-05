@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_COMPRA, CLASES_DOCUMENTO, CARACTERES_DOCUMENTO, TIPOS_PLAN_CUENTA, TIPOS_IMPUESTO } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, badgeForEstado, renderPuntoVentaOptions, bindPuntoVentaSeq, bindNumeroPadding, bindCuentaMetodoSync, exportRowsToCSV, isDocHidden, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { printRemito, printOrdenPago } from '../../lib/print/index.js';
 import { quickCreateProveedor } from '../../lib/autocomplete.js';
@@ -10,11 +11,13 @@ import {
   syncComprobanteTotals,
   mountComprobanteContactoCombo,
   mountComprobanteLinesSheet,
+  normalizeQtyToPurchaseRule,
   mountGlobalImpuestosSection,
   calcDueFromTerm,
   bindTerminoPagoVencimiento,
   renderComprobanteTrazabilidadCard,
   mountComprobantePagosCobrosSection,
+  mountComprobanteArcaTab,
 } from '../../lib/comprobanteFormHelper.js';
 import { navigate } from '../../router.js';
 import { COMPROBANTES_AR, resolveLetraFiscalClient } from '../../lib/comprobantesAr.js';
@@ -96,9 +99,9 @@ export async function renderComprasView() {
     renderComprasView();
   });
 
-  const cmpConf = compras.filter(c => c.estado !== 'Borrador' && c.estado !== 'Anulada');
-  const cmpBorr = compras.filter(c => c.estado === 'Borrador').length;
-  const cmpTotal = cmpConf.reduce((s, c) => s + (c.clase_documento === 'nota_credito' ? -Number(c.total || 0) : Number(c.total || 0)), 0);
+  const cmpConf = compras.filter(c => c.estado !== ESTADOS_COMPRA.BORRADOR && c.estado !== ESTADOS_COMPRA.ANULADA);
+  const cmpBorr = compras.filter(c => c.estado === ESTADOS_COMPRA.BORRADOR).length;
+  const cmpTotal = cmpConf.reduce((s, c) => s + (c.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? -Number(c.total || 0) : Number(c.total || 0)), 0);
   const cmpPagado = compras.reduce((s, c) => s + Number(c.pagado || 0), 0);
   const cmpSaldo = compras.reduce((s, c) => s + Number(c.saldo_pendiente || 0), 0);
   renderKpiStrip(root.querySelector('#cmp-kpis'), [
@@ -118,11 +121,11 @@ export async function renderComprasView() {
           id: 'anular',
           label: 'Anular Confirmadas',
           confirm: (sel) => {
-            const n = sel.filter(c => c.estado === 'Confirmado').length;
+            const n = sel.filter(c => c.estado === ESTADOS_COMPRA.CONFIRMADO).length;
             return n ? `¿Anular ${n} compra(s) confirmada(s) y revertir su asiento/stock?` : null;
           },
           onClick: async (sel) => {
-            const targets = sel.filter(c => c.estado === 'Confirmado');
+            const targets = sel.filter(c => c.estado === ESTADOS_COMPRA.CONFIRMADO);
             if (!targets.length) { toast('No hay compras confirmadas en la selección', true); return; }
             let ok = 0; let errs = 0;
             for (const c of targets) {
@@ -145,11 +148,11 @@ export async function renderComprasView() {
           label: 'Eliminar Borradores',
           variant: 'danger',
           confirm: (sel) => {
-            const n = sel.filter(c => c.estado === 'Borrador').length;
+            const n = sel.filter(c => c.estado === ESTADOS_COMPRA.BORRADOR).length;
             return n ? `¿Eliminar ${n} compra(s) en Borrador?` : null;
           },
           onClick: async (sel) => {
-            const targets = sel.filter(c => c.estado === 'Borrador');
+            const targets = sel.filter(c => c.estado === ESTADOS_COMPRA.BORRADOR);
             if (!targets.length) { toast('Solo se pueden eliminar compras en Borrador', true); return; }
             let ok = 0; let errs = 0;
             for (const c of targets) {
@@ -165,12 +168,12 @@ export async function renderComprasView() {
         { label: 'Fecha', render: c => esc(c.fecha) },
         {
           label: 'Número',
-          render: c => `<a href="/compras/${c.id}" data-link class="link-primary"><strong>${esc(c.numero || '#' + c.id)}</strong></a>${c.clase_documento === 'nota_credito' ? ' <span class="badge badge-parcial">NC</span>' : c.clase_documento === 'nota_debito' ? ' <span class="badge badge-muted">ND</span>' : ''}`,
+          render: c => `<a href="/compras/${c.id}" data-link class="link-primary"><strong>${esc(c.numero || '#' + c.id)}</strong></a>${c.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? ' <span class="badge badge-parcial">NC</span>' : c.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO ? ' <span class="badge badge-muted">ND</span>' : ''}`,
         },
         { label: 'Estado', render: c => renderDocEstadoBadges(c) },
         {
           label: 'AFIP',
-          render: c => c.caracter === 'interno'
+          render: c => c.caracter === CARACTERES_DOCUMENTO.INTERNO
             ? '<span class="badge badge-muted">Interno</span>'
             : (c.afip_constatado ? `<span class="badge badge-ok" title="Constatado en AFIP ${esc(c.afip_constatado_fecha || '')}">AFIP OK</span>` : '<span class="badge badge-muted">-</span>'),
         },
@@ -182,13 +185,13 @@ export async function renderComprasView() {
           label: 'Acciones',
           render: c => `
             <div class="actions">
-              ${c.estado === 'Borrador' ? renderActionBtn({ icon: 'confirm', title: 'Confirmar compra', variant: 'primary', attrs: { 'data-conf-cmp': c.id, 'data-caracter': c.caracter || 'fiscal' } }) : ''}
-              ${c.estado === 'Confirmado' ? renderActionBtn({ icon: 'cancel', title: 'Anular compra', attrs: { 'data-anul-cmp': c.id } }) : ''}
-              ${c.caracter === 'fiscal' && c.cae && !c.afip_constatado ? renderActionBtn({ icon: 'check', title: 'Constatar en AFIP', attrs: { 'data-constatar-cmp': c.id } }) : ''}
+              ${c.estado === ESTADOS_COMPRA.BORRADOR ? renderActionBtn({ icon: 'confirm', title: 'Confirmar compra', variant: 'primary', attrs: { 'data-conf-cmp': c.id, 'data-caracter': c.caracter || 'fiscal' } }) : ''}
+              ${c.estado === ESTADOS_COMPRA.CONFIRMADO ? renderActionBtn({ icon: 'cancel', title: 'Anular compra', attrs: { 'data-anul-cmp': c.id } }) : ''}
+              ${c.caracter === CARACTERES_DOCUMENTO.FISCAL && c.cae && !c.afip_constatado ? renderActionBtn({ icon: 'check', title: 'Constatar en AFIP', attrs: { 'data-constatar-cmp': c.id } }) : ''}
               ${c.afip_constatado ? renderActionBtn({ icon: 'link', title: 'Ver XML AFIP', attrs: { 'data-xml-cmp': c.id } }) : ''}
               ${renderActionBtn({ icon: 'view', title: 'Abrir compra', href: `/compras/${c.id}` })}
               ${renderActionBtn({ icon: 'print', title: 'Imprimir remito', attrs: { 'data-print-cmp': c.id } })}
-              ${c.estado === 'Borrador' ? renderActionBtn({ icon: 'delete', title: 'Eliminar compra', variant: 'danger', attrs: { 'data-del-cmp': c.id } }) : ''}
+              ${c.estado === ESTADOS_COMPRA.BORRADOR ? renderActionBtn({ icon: 'delete', title: 'Eliminar compra', variant: 'danger', attrs: { 'data-del-cmp': c.id } }) : ''}
             </div>
           `,
         },
@@ -217,7 +220,7 @@ export async function renderComprasView() {
       }
     }));
     root.querySelectorAll('[data-conf-cmp]').forEach(btn => btn.addEventListener('click', async () => {
-      const esFiscal = btn.dataset.caracter !== 'interno';
+      const esFiscal = btn.dataset.caracter !== CARACTERES_DOCUMENTO.INTERNO;
       const nro = esFiscal ? (await showPromptModal('Ingresá el número de factura del proveedor:')) : '';
       if (esFiscal && (!nro || !nro.trim())) return;
       try {
@@ -313,12 +316,12 @@ export async function renderCompraFormView({ id } = {}) {
   const opsCompra = (operacionesStock || []).filter(o => o.referencia_tipo === 'compra' && Number(o.referencia_id) === Number(id));
 
   const ubicacionesActivas = (ubicaciones || []).filter(u => u.activa !== 0 && u.activo !== 0);
-  const cuentasEgreso = planCuentas.filter(pc => pc.activo !== 0 && pc.imputable !== 0 && pc.tipo === 'egreso');
+  const cuentasEgreso = planCuentas.filter(pc => pc.activo !== 0 && pc.imputable !== 0 && pc.tipo === TIPOS_PLAN_CUENTA.EGRESO);
   const prodMap = new Map(productos.map(p => [String(p.id), p]));
   const defaultIva = Number(empresa?.alicuota_iva_compras_defecto ?? empresa?.alicuota_iva_defecto ?? 21);
 
   const c = existing?.compra || null;
-  const isBorrador = !isEdit || c?.estado === 'Borrador';
+  const isBorrador = !isEdit || c?.estado === ESTADOS_COMPRA.BORRADOR;
   const editable = isBorrador;
 
   let proveedorId = String(c?.contacto_id || c?.proveedor_id || params.get('proveedor_id') || '');
@@ -411,7 +414,7 @@ export async function renderCompraFormView({ id } = {}) {
                 <div class="ve-doc-field-ctrl">
                   <select name="comprobante_origen_id" id="cmp-origen-doc" ${editable ? '' : 'disabled'}>
                     <option value="">-- Opcional --</option>
-                    ${comprasList.filter(x => x.clase_documento === 'factura').map(x => `<option value="${x.id}" ${String(x.id) === comprobanteOrigenId ? 'selected' : ''}>${esc(x.numero || '#' + x.id)} (${esc(x.proveedor_nombre)})</option>`).join('')}
+                    ${comprasList.filter(x => x.clase_documento === CLASES_DOCUMENTO.FACTURA).map(x => `<option value="${x.id}" ${String(x.id) === comprobanteOrigenId ? 'selected' : ''}>${esc(x.numero || '#' + x.id)} (${esc(x.proveedor_nombre)})</option>`).join('')}
                   </select>
                 </div>
               </div>
@@ -422,7 +425,7 @@ export async function renderCompraFormView({ id } = {}) {
               const targetClase = isEdit ? claseDocumento : 'factura';
               const catalogBase = (Array.isArray(tiposComprobanteDb) && tiposComprobanteDb.length > 0) ? tiposComprobanteDb : COMPROBANTES_AR;
               const allowedCompraComps = catalogBase.filter(c => {
-                if (c.caracter !== 'fiscal' || c.clase !== targetClase) return false;
+                if (c.caracter !== CARACTERES_DOCUMENTO.FISCAL || c.clase !== targetClase) return false;
                 if (!letraPermitida) return true;
                 if (isEdit && c.code === tipoComprobante) return true;
                 if (letraPermitida === 'A') return c.letra === 'A' || c.letra === 'M';
@@ -517,14 +520,22 @@ export async function renderCompraFormView({ id } = {}) {
       </form>
     `;
 
-    const tabs = (isEdit && c) ? [{
-      id: 'trazabilidad',
-      label: 'Trazabilidad y Pagos',
-      html: `
-        <div id="cmp-pagos-card" class="card sx-02752b"></div>
-        ${renderComprobanteTrazabilidadCard({ doc: c, ops: opsCompra, pendingStates: ['Borrador'] })}
-      `,
-    }] : [];
+    const tabs = (isEdit && c) ? [
+      {
+        id: 'trazabilidad',
+        label: 'Trazabilidad y Pagos',
+        html: `
+          <div id="cmp-pagos-card" class="card sx-02752b"></div>
+          ${renderComprobanteTrazabilidadCard({ doc: c, ops: opsCompra, pendingStates: ['Borrador'] })}
+        `,
+      },
+      ...((c.caracter === CARACTERES_DOCUMENTO.FISCAL || c.cae || c.afip_constatado) ? [{
+        id: 'arca',
+        label: 'ARCA',
+        badge: c.afip_constatado ? 'OK' : (c.cae ? 'CAE' : ''),
+        html: '<div id="cmp-arca-tab"></div>',
+      }] : []),
+    ] : [];
 
     const actions = [
       ...(editable ? [{
@@ -532,11 +543,11 @@ export async function renderCompraFormView({ id } = {}) {
         primary: true,
         onClick: () => root.querySelector('#form-compra')?.requestSubmit(),
       }] : []),
-      ...(isEdit && c?.estado === 'Borrador' ? [{
+      ...(isEdit && c?.estado === ESTADOS_COMPRA.BORRADOR ? [{
         label: 'Confirmar Compra',
         className: 'btn btn-secondary',
         onClick: async (ev) => {
-          const esFiscal = c.caracter !== 'interno';
+          const esFiscal = c.caracter !== CARACTERES_DOCUMENTO.INTERNO;
           const nro = esFiscal && !c.numero ? (await showPromptModal('Ingresá el número de factura del proveedor:')) : (c.numero || '');
           if (esFiscal && !c.numero && (!nro || !nro.trim())) return;
           await withButtonLock(ev?.currentTarget, 'Confirmando...', async () => {
@@ -548,11 +559,11 @@ export async function renderCompraFormView({ id } = {}) {
           });
         },
       }] : []),
-      ...(isEdit && claseDocumento === 'factura' && c?.estado === 'Confirmado' ? [
+      ...(isEdit && claseDocumento === 'factura' && c?.estado === ESTADOS_COMPRA.CONFIRMADO ? [
         { label: 'Emitir Nota de Crédito', href: `/compras/notas-credito/nueva?origen_id=${id}` },
         { label: 'Emitir Nota de Débito', href: `/compras/notas-debito/nueva?origen_id=${id}` },
       ] : []),
-      ...(isEdit && c?.estado === 'Confirmado' ? [{
+      ...(isEdit && c?.estado === ESTADOS_COMPRA.CONFIRMADO ? [{
         label: 'Anular Compra',
         className: 'btn btn-danger',
         onClick: async (ev) => {
@@ -566,7 +577,7 @@ export async function renderCompraFormView({ id } = {}) {
           });
         },
       }] : []),
-      ...(isEdit && c?.caracter === 'fiscal' && c.cae && !c.afip_constatado ? [{
+      ...(isEdit && c?.caracter === CARACTERES_DOCUMENTO.FISCAL && c.cae && !c.afip_constatado ? [{
         label: 'Constatar AFIP',
         onClick: async (ev) => {
           await withButtonLock(ev?.currentTarget, 'Constatando...', async () => {
@@ -605,7 +616,7 @@ export async function renderCompraFormView({ id } = {}) {
       title: isEdit ? `Compra ${c?.numero || '#' + id}` : 'Nueva Compra',
       subtitle: isEdit && c ? `${esc(c.proveedor_nombre || '')}${c.afip_constatado ? ' · <span class="badge badge-ok">AFIP Constatado</span>' : ''}` : 'Registro de comprobante de compra a proveedor.',
       badge: isEdit && c
-        ? { text: c.estado, className: c.estado === 'Confirmado' ? 'badge-ok' : c.estado === 'Anulada' ? 'badge-danger' : 'badge-muted' }
+        ? { text: c.estado, className: c.estado === ESTADOS_COMPRA.CONFIRMADO ? 'badge-ok' : c.estado === ESTADOS_COMPRA.ANULADA ? 'badge-danger' : 'badge-muted' }
         : { text: 'Nuevo', className: 'badge-muted' },
       statusbar: {
         actions,
@@ -630,6 +641,9 @@ export async function renderCompraFormView({ id } = {}) {
           noIva: caracter === 'interno' || /-C$/i.test(String(tipoComprobante || '')),
         });
         syncTotals();
+        if (isEdit && c) {
+          mountComprobanteArcaTab(root.querySelector('#cmp-arca-tab'), { entidadTipo: 'compra', entidadId: c.id, doc: c });
+        }
 
         const syncHeaderMeta = () => {
           numero = root.querySelector('#cmp-num')?.value ?? numero;
@@ -768,6 +782,33 @@ export async function renderCompraFormView({ id } = {}) {
               { key: 'plan_cuenta_id', label: 'Cuenta Gasto', type: 'select', editable: () => editable, options: cuentaOpts, parse: v => (v ? Number(v) : '') },
             ],
             onTotalsChange: syncTotals,
+            onCantidadChange: async (l) => {
+              const minQ = Math.max(1, Number(l._min_compra || 1));
+              const mult = Math.max(1, Number(l._multiplo_compra || 1));
+              let adjusted = false;
+              if (minQ > 1 || mult > 1) {
+                const normQty = normalizeQtyToPurchaseRule(l.cantidad, minQ, mult);
+                if (normQty !== Number(l.cantidad)) {
+                  l.cantidad = normQty;
+                  adjusted = true;
+                  toast(mult > 1
+                    ? `Cantidad ajustada a múltiplo de ${mult} (mínimo ${minQ})`
+                    : `Cantidad ajustada al mínimo del proveedor (${minQ})`);
+                }
+              }
+              if (proveedorId && l.producto_id) {
+                try {
+                  const p = prodMap.get(String(l.producto_id));
+                  const baseC = Number(p?.costo || p?.precio || l.precio_unitario || 0);
+                  const pr = await api(`/api/producto-proveedores/resolver?contacto_id=${proveedorId}&producto_id=${l.producto_id}&cantidad=${l.cantidad || 1}&precio_base=${baseC}`);
+                  if (pr && pr.origen !== 'costo_catalogo' && typeof pr.precio_unitario === 'number') {
+                    l.precio_unitario = pr.precio_unitario;
+                    adjusted = true;
+                  }
+                } catch {}
+              }
+              return adjusted ? 'redraw' : false;
+            },
             onPickProducto: async (l, p) => {
               l.producto_id = String(p.id);
               l.descripcion = p.nombre;
@@ -775,8 +816,18 @@ export async function renderCompraFormView({ id } = {}) {
               let resolvedCosto = Number(p.costo || p.precio || 0);
               try {
                 if (proveedorId) {
-                  const pr = await api(`/api/producto-proveedores/resolver?contacto_id=${proveedorId}&producto_id=${p.id}&cantidad=${l.cantidad || 1}`);
+                  let pr = await api(`/api/producto-proveedores/resolver?contacto_id=${proveedorId}&producto_id=${p.id}&cantidad=${l.cantidad || 1}&precio_base=${resolvedCosto}`);
+                  const minQ = Math.max(1, Number(pr?.cantidad_minima || 1));
+                  const mult = Math.max(1, Number(pr?.multiplo_compra || 1));
+                  l._min_compra = minQ;
+                  l._multiplo_compra = mult;
+                  const targetQty = normalizeQtyToPurchaseRule(l.cantidad || 1, minQ, mult);
+                  if (targetQty > Number(l.cantidad || 1)) {
+                    l.cantidad = targetQty;
+                    pr = await api(`/api/producto-proveedores/resolver?contacto_id=${proveedorId}&producto_id=${p.id}&cantidad=${l.cantidad}&precio_base=${resolvedCosto}`);
+                  }
                   if (pr && pr.origen !== 'costo_catalogo' && typeof pr.precio_unitario === 'number') resolvedCosto = pr.precio_unitario;
+                  else if (pr?.precio_minimo_regla !== null && pr?.precio_minimo_regla !== undefined) resolvedCosto = Number(pr.precio_minimo_regla);
                 }
               } catch {}
               l.precio_unitario = resolvedCosto;
@@ -790,7 +841,7 @@ export async function renderCompraFormView({ id } = {}) {
                 const t = calcDocumentTotals(lineas, impuestos, caracter, tipoComprobante);
                 let addedTax = false;
                 for (const taxId of p.impuestos_compra_ids) {
-                  const cfg = impuestosConfig.find(x => Number(x.id) === Number(taxId) && x.tipo !== 'iva');
+                  const cfg = impuestosConfig.find(x => Number(x.id) === Number(taxId) && x.tipo !== TIPOS_IMPUESTO.IVA);
                   if (cfg && !impuestos.some(x => Number(x.impuesto_id) === Number(cfg.id))) {
                     const base = cfg.base_calculo === 'total' ? Number((t.neto + t.ivaTotal).toFixed(2)) : cfg.base_calculo === 'fijo' ? 0 : t.neto;
                     const alic = Number(cfg.alicuota_defecto || 0);
@@ -876,7 +927,7 @@ export async function renderCompraFormView({ id } = {}) {
                   toast('Borrador de compra actualizado');
                   await renderCompraFormView({ id });
                 } else {
-                  const res = await api('/api/compras', { method: 'POST', body: JSON.stringify({ ...payload, estado: fd.get('estado') || 'Borrador' }) });
+                  const res = await api('/api/compras', { method: 'POST', body: JSON.stringify({ ...payload, estado: fd.get('estado') || ESTADOS_COMPRA.BORRADOR }) });
                   toast('Compra registrada');
                   navigate(res?.id ? `/compras/${res.id}` : '/compras');
                 }

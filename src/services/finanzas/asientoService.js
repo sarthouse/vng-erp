@@ -1,5 +1,14 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { ESTADOS_ASIENTO } from '../../core/stateMachine.js';
+import {
+  ESTADOS_ASIENTO,
+  NATURALEZAS_CUENTA,
+  TIPOS_PLAN_CUENTA,
+  TIPOS_DIARIO,
+  CARACTERES_DOCUMENTO,
+  TIPOS_IMPUESTO,
+  CLASES_DOCUMENTO,
+  ESTADOS_CIERRE_EJERCICIO,
+} from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { getEmpresaConfig, getNextNumeroDocumento } from '../config/configService.js';
 
@@ -59,7 +68,7 @@ export class AsientoService {
     tipo_origen = 'manual',
     origen_id = null,
     concepto = '',
-    estado = 'Confirmado',
+    estado = ESTADOS_ASIENTO.CONFIRMADO,
     lineas = [],
   }) {
     if (fecha && tipo_origen !== 'cierre_ejercicio') {
@@ -67,7 +76,7 @@ export class AsientoService {
       try {
         closed = cierreRepo.query()
           .select('id', 'descripcion', 'fecha_desde', 'fecha_hasta')
-          .where('estado', 'cerrado')
+          .where('estado', ESTADOS_CIERRE_EJERCICIO.CERRADO)
           .where('fecha_desde', '<=', fecha)
           .where('fecha_hasta', '>=', fecha)
           .get();
@@ -107,6 +116,9 @@ export class AsientoService {
         cuenta_contable: cuentaNombre,
         debe,
         haber,
+        moneda_origen: l.moneda_origen ? String(l.moneda_origen).toUpperCase() : 'ARS',
+        monto_origen: l.monto_origen !== undefined && l.monto_origen !== null ? round2(l.monto_origen) : null,
+        tipo_cambio: Number(l.tipo_cambio || 1) > 0 ? Number(l.tipo_cambio) : 1,
       });
     }
 
@@ -118,7 +130,7 @@ export class AsientoService {
     }
 
     const f = fecha || new Date().toISOString().slice(0, 10);
-    const num = (numero || '').trim() || (estado === 'Confirmado' ? this.nextNumeroFn('asiento') : '');
+    const num = (numero || '').trim() || (estado === ESTADOS_ASIENTO.CONFIRMADO ? this.nextNumeroFn('asiento') : '');
 
     return this.asientos.transaction(() => {
       const asientoId = this.asientos.create({
@@ -161,12 +173,12 @@ export class AsientoService {
         tipo_origen: 'reversion',
         origen_id: orig.asiento.id,
         concepto: motivo || `Reversión de ${orig.asiento.numero || `Asiento #${orig.asiento.id}`}`,
-        estado: 'Confirmado',
+        estado: ESTADOS_ASIENTO.CONFIRMADO,
         lineas: revLineas,
       });
 
       this.asientos.update(orig.asiento.id, {
-        estado: 'Revertido',
+        estado: ESTADOS_ASIENTO.REVERTIDO,
         asiento_reversion_id: contraId,
       });
 
@@ -209,7 +221,7 @@ export class AsientoService {
       )
       .innerJoin('asientos', 'a', 'a.id', 'al.asiento_id')
       .leftJoin('plan_cuentas', 'pc', 'pc.id', 'al.plan_cuenta_id')
-      .where('a.estado', 'Confirmado');
+      .where('a.estado', ESTADOS_ASIENTO.CONFIRMADO);
 
     if (desde) q.where('a.fecha', '>=', desde);
     if (hasta) q.where('a.fecha', '<=', hasta);
@@ -249,7 +261,7 @@ export class AsientoService {
       )
       .innerJoin('asientos', 'a', 'a.id', 'al.asiento_id')
       .leftJoin('diarios', 'd', 'd.id', 'a.diario_id')
-      .where('a.estado', 'Confirmado')
+      .where('a.estado', ESTADOS_ASIENTO.CONFIRMADO)
       .where('al.plan_cuenta_id', Number(plan_cuenta_id));
 
     if (desde) q.where('a.fecha', '>=', desde);
@@ -259,7 +271,7 @@ export class AsientoService {
     let saldo = 0;
     let totalDebe = 0;
     let totalHaber = 0;
-    const isAcreedora = cuenta.naturaleza === 'acreedora';
+    const isAcreedora = cuenta.naturaleza === NATURALEZAS_CUENTA.ACREEDORA;
     const movimientos = rows.map(r => {
       const debe = round2(r.debe);
       const haber = round2(r.haber);
@@ -281,10 +293,10 @@ export class AsientoService {
   getEstadoResultados({ desde, hasta } = {}) {
     const balance = this.getBalanceSumasYSaldos({ desde, hasta });
     const ingresos = balance
-      .filter(r => r.tipo === 'ingreso')
+      .filter(r => r.tipo === TIPOS_PLAN_CUENTA.INGRESO)
       .map(r => ({ ...r, importe: round2(r.total_haber - r.total_debe) }));
     const egresos = balance
-      .filter(r => r.tipo === 'egreso')
+      .filter(r => r.tipo === TIPOS_PLAN_CUENTA.EGRESO)
       .map(r => ({ ...r, importe: round2(r.total_debe - r.total_haber) }));
     const total_ingresos = round2(ingresos.reduce((s, r) => s + r.importe, 0));
     const total_egresos = round2(egresos.reduce((s, r) => s + r.importe, 0));
@@ -298,10 +310,10 @@ export class AsientoService {
   }
 
   generarAsientoCompra(compra, impuestos = [], lineasCompra = []) {
-    const isNC = compra.clase_documento === 'nota_credito';
+    const isNC = compra.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO;
     const diario = compra.diario_id
       ? this.diarios.findById(Number(compra.diario_id))
-      : this.resolveDiario({ tipo: 'compras', caracter: compra.caracter || 'fiscal' });
+      : this.resolveDiario({ tipo: TIPOS_DIARIO.COMPRAS, caracter: compra.caracter || CARACTERES_DOCUMENTO.FISCAL });
 
     const ctaGastoDefault = diario?.cuenta_contable_id
       ? this.resolvePlanCuenta(diario.cuenta_contable_id)
@@ -310,22 +322,28 @@ export class AsientoService {
     const ctaPerc = this.resolveDefaultCuenta('cta_perc_sufridas_id', '1.1.05');
     const ctaProv = this.resolveDefaultCuenta('cta_proveedores_id', '2.1.01');
 
+    const tc = Number(compra.tipo_cambio || 1) > 0 ? Number(compra.tipo_cambio || 1) : 1;
+    const moneda = String(compra.moneda || 'ARS').toUpperCase();
     const neto = round2(compra.neto);
     const iva = round2(compra.iva_monto);
-    const perc = round2((impuestos || []).filter(i => i.tipo !== 'retencion').reduce((s, i) => s + Number(i.monto || 0), 0));
-    const ret = round2((impuestos || []).filter(i => i.tipo === 'retencion').reduce((s, i) => s + Number(i.monto || 0), 0));
+    const perc = round2((impuestos || []).filter(i => i.tipo !== TIPOS_IMPUESTO.RETENCION).reduce((s, i) => s + Number(i.monto || 0), 0));
+    const ret = round2((impuestos || []).filter(i => i.tipo === TIPOS_IMPUESTO.RETENCION).reduce((s, i) => s + Number(i.monto || 0), 0));
     const total = round2(compra.total);
 
     const addSide = (plan, fallbackName, monto, normalSide, contactoId = null) => {
       if (monto <= 0) return null;
+      const montoArs = round2(monto * tc);
       const side = isNC ? (normalSide === 'debe' ? 'haber' : 'debe') : normalSide;
       return {
         plan_cuenta_id: plan?.id || null,
         plan_cuenta_codigo: plan?.codigo || null,
         contacto_id: contactoId,
         cuenta_contable: plan ? `${plan.codigo} ${plan.nombre}` : fallbackName,
-        debe: side === 'debe' ? monto : 0,
-        haber: side === 'haber' ? monto : 0,
+        debe: side === 'debe' ? montoArs : 0,
+        haber: side === 'haber' ? montoArs : 0,
+        moneda_origen: moneda,
+        monto_origen: monto,
+        tipo_cambio: tc,
       };
     };
 
@@ -364,19 +382,19 @@ export class AsientoService {
     return this.createAsiento({
       diario_id: diario?.id || null,
       fecha: compra.fecha,
-      tipo_origen: isNC ? 'nc_compra' : compra.clase_documento === 'nota_debito' ? 'nd_compra' : 'compra',
+      tipo_origen: isNC ? 'nc_compra' : compra.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'nd_compra' : 'compra',
       origen_id: compra.id,
       concepto: `${compra.tipo_comprobante || 'FC'} ${compra.numero || `#${compra.id}`}`,
-      estado: 'Confirmado',
+      estado: ESTADOS_ASIENTO.CONFIRMADO,
       lineas,
     });
   }
 
   generarAsientoVenta(venta, impuestos = [], lineasVenta = []) {
-    const isNC = venta.clase_documento === 'nota_credito';
+    const isNC = venta.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO;
     const diario = venta.diario_id
       ? this.diarios.findById(Number(venta.diario_id))
-      : this.resolveDiario({ tipo: 'ventas', caracter: venta.caracter || 'fiscal' });
+      : this.resolveDiario({ tipo: TIPOS_DIARIO.VENTAS, caracter: venta.caracter || CARACTERES_DOCUMENTO.FISCAL });
 
     const ctaCli = this.resolveDefaultCuenta('cta_clientes_id', '1.1.03');
     const ctaVentas = diario?.cuenta_contable_id
@@ -385,22 +403,28 @@ export class AsientoService {
     const ctaIva = this.resolveDefaultCuenta('cta_iva_debito_id', '2.1.02');
     const ctaPerc = this.resolveDefaultCuenta('cta_ret_depositar_id', '2.1.03');
 
+    const tc = Number(venta.tipo_cambio || 1) > 0 ? Number(venta.tipo_cambio || 1) : 1;
+    const moneda = String(venta.moneda || 'ARS').toUpperCase();
     const neto = round2(venta.neto);
     const iva = round2(venta.iva_monto);
-    const perc = round2((impuestos || []).filter(i => i.tipo !== 'retencion').reduce((s, i) => s + Number(i.monto || 0), 0));
-    const ret = round2((impuestos || []).filter(i => i.tipo === 'retencion').reduce((s, i) => s + Number(i.monto || 0), 0));
+    const perc = round2((impuestos || []).filter(i => i.tipo !== TIPOS_IMPUESTO.RETENCION).reduce((s, i) => s + Number(i.monto || 0), 0));
+    const ret = round2((impuestos || []).filter(i => i.tipo === TIPOS_IMPUESTO.RETENCION).reduce((s, i) => s + Number(i.monto || 0), 0));
     const total = round2(venta.total);
 
     const addSide = (plan, fallbackName, monto, normalSide, contactoId = null) => {
       if (monto <= 0) return null;
+      const montoArs = round2(monto * tc);
       const side = isNC ? (normalSide === 'debe' ? 'haber' : 'debe') : normalSide;
       return {
         plan_cuenta_id: plan?.id || null,
         plan_cuenta_codigo: plan?.codigo || null,
         contacto_id: contactoId,
         cuenta_contable: plan ? `${plan.codigo} ${plan.nombre}` : fallbackName,
-        debe: side === 'debe' ? monto : 0,
-        haber: side === 'haber' ? monto : 0,
+        debe: side === 'debe' ? montoArs : 0,
+        haber: side === 'haber' ? montoArs : 0,
+        moneda_origen: moneda,
+        monto_origen: monto,
+        tipo_cambio: tc,
       };
     };
 
@@ -435,10 +459,10 @@ export class AsientoService {
     return this.createAsiento({
       diario_id: diario?.id || null,
       fecha: venta.fecha,
-      tipo_origen: isNC ? 'nc_venta' : venta.clase_documento === 'nota_debito' ? 'nd_venta' : 'venta',
+      tipo_origen: isNC ? 'nc_venta' : venta.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'nd_venta' : 'venta',
       origen_id: venta.id,
       concepto: `${venta.tipo_comprobante || 'FA'} ${venta.numero || `#${venta.id}`}`,
-      estado: 'Confirmado',
+      estado: ESTADOS_ASIENTO.CONFIRMADO,
       lineas,
     });
   }
@@ -458,7 +482,7 @@ export class AsientoService {
       tipo_origen: 'operacion_stock_cmv',
       origen_id: Number(operacionId),
       concepto: `CMV Entrega ${numero || `#${operacionId}`}${ventaId ? ` (Venta #${ventaId})` : ''}`,
-      estado: 'Confirmado',
+      estado: ESTADOS_ASIENTO.CONFIRMADO,
       lineas: [
         {
           plan_cuenta_id: ctaCmv.id,

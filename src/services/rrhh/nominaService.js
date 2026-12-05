@@ -1,5 +1,18 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_NOMINA } from '../../core/stateMachine.js';
+import {
+  createStateMachine,
+  ESTADOS_NOMINA,
+  ESTADOS_PAGO,
+  ESTADOS_AUSENCIA,
+  ESTADOS_CONTRATO,
+  TIPOS_CONTRATO_LCT,
+  TIPOS_FERIADO,
+  TIPOS_ENTRADA_TRABAJO,
+  ESTADOS_ENTRADA_TRABAJO,
+  TIPOS_PLAN_CUENTA,
+  NATURALEZAS_CUENTA,
+  TIPOS_AUSENCIA,
+} from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { defaultAsientoService } from '../finanzas/asientoService.js';
@@ -8,6 +21,10 @@ import { registerDomainSubscribers } from '../domainEvents.js';
 
 export const empleadoRepo = new BaseRepository({ model: MODELS.empleados });
 export const licenciaRepo = new BaseRepository({ model: MODELS.empleado_licencias });
+export const contratoRepo = new BaseRepository({ model: MODELS.empleado_contratos });
+export const feriadoRepo = new BaseRepository({ model: MODELS.feriados });
+export const asignacionLicenciaRepo = new BaseRepository({ model: MODELS.empleado_asignaciones_licencia });
+export const entradaTrabajoRepo = new BaseRepository({ model: MODELS.nomina_entradas_trabajo });
 export const conceptoRepo = new BaseRepository({ model: MODELS.nomina_conceptos });
 export const liquidacionRepo = new BaseRepository({ model: MODELS.liquidaciones_sueldos });
 export const reciboRepo = new BaseRepository({ model: MODELS.liquidacion_recibos });
@@ -16,10 +33,30 @@ const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
 const planCuentaRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 
 export const NOMINA_SM = createStateMachine({
-  Borrador: ['Confirmada'],
-  Confirmada: ['Anulada'],
-  Anulada: [],
+  [ESTADOS_NOMINA.BORRADOR]: [ESTADOS_NOMINA.CONFIRMADA],
+  [ESTADOS_NOMINA.CONFIRMADA]: [ESTADOS_NOMINA.ANULADA],
+  [ESTADOS_NOMINA.ANULADA]: [],
 }, { label: 'Liquidación de Sueldos' });
+
+export const CONTRATO_SM = createStateMachine({
+  [ESTADOS_CONTRATO.BORRADOR]: [ESTADOS_CONTRATO.VIGENTE, ESTADOS_CONTRATO.FINALIZADO],
+  [ESTADOS_CONTRATO.VIGENTE]: [ESTADOS_CONTRATO.VENCIDO, ESTADOS_CONTRATO.FINALIZADO],
+  [ESTADOS_CONTRATO.VENCIDO]: [ESTADOS_CONTRATO.FINALIZADO],
+  [ESTADOS_CONTRATO.FINALIZADO]: [],
+}, { label: 'Contrato Laboral' });
+
+export const LICENCIA_SM = createStateMachine({
+  [ESTADOS_AUSENCIA.PENDIENTE]: [ESTADOS_AUSENCIA.APROBADA, ESTADOS_AUSENCIA.RECHAZADA],
+  [ESTADOS_AUSENCIA.APROBADA]: [ESTADOS_AUSENCIA.LIQUIDADA, ESTADOS_AUSENCIA.RECHAZADA],
+  [ESTADOS_AUSENCIA.RECHAZADA]: [ESTADOS_AUSENCIA.PENDIENTE],
+  [ESTADOS_AUSENCIA.LIQUIDADA]: [],
+}, { label: 'Licencia / Ausencia' });
+
+export const ENTRADA_TRABAJO_SM = createStateMachine({
+  [ESTADOS_ENTRADA_TRABAJO.BORRADOR]: [ESTADOS_ENTRADA_TRABAJO.CONFIRMADA],
+  [ESTADOS_ENTRADA_TRABAJO.CONFIRMADA]: [ESTADOS_ENTRADA_TRABAJO.LIQUIDADA, ESTADOS_ENTRADA_TRABAJO.BORRADOR],
+  [ESTADOS_ENTRADA_TRABAJO.LIQUIDADA]: [],
+}, { label: 'Entrada de Trabajo' });
 
 function ensureCuenta(codigo, def) {
   const found = planCuentaRepo.query().where('codigo', codigo).get();
@@ -63,6 +100,10 @@ export class NominaService {
   constructor({
     empleadoRepo: eRepo = empleadoRepo,
     licenciaRepo: lRepo = licenciaRepo,
+    contratoRepo: ctRepo = contratoRepo,
+    feriadoRepo: fRepo = feriadoRepo,
+    asignacionLicenciaRepo: aRepo = asignacionLicenciaRepo,
+    entradaTrabajoRepo: etRepo = entradaTrabajoRepo,
     conceptoRepo: cRepo = conceptoRepo,
     liquidacionRepo: liqRepo = liquidacionRepo,
     reciboRepo: rRepo = reciboRepo,
@@ -75,6 +116,10 @@ export class NominaService {
   } = {}) {
     this.empleadoRepo = eRepo;
     this.licenciaRepo = lRepo;
+    this.contratoRepo = ctRepo;
+    this.feriadoRepo = fRepo;
+    this.asignacionLicenciaRepo = aRepo;
+    this.entradaTrabajoRepo = etRepo;
     this.conceptoRepo = cRepo;
     this.liquidacionRepo = liqRepo;
     this.reciboRepo = rRepo;
@@ -247,17 +292,20 @@ export class NominaService {
 }
 
   getEmpleadoDetalle(id) {
-  const emp = empleadoRepo.findById(Number(id));
+  const emp = this.empleadoRepo.findById(Number(id));
   if (!emp) return null;
-  const licencias = licenciaRepo.where('empleado_id', emp.id).orderBy('fecha_desde', 'DESC').orderBy('id', 'DESC').all();
-  const recibos = reciboRepo.query('r')
+  const licencias = this.licenciaRepo.where('empleado_id', emp.id).orderBy('fecha_desde', 'DESC').orderBy('id', 'DESC').all();
+  const recibos = this.reciboRepo.query('r')
     .select('r.*', 'l.numero as liquidacion_numero', 'l.periodo', 'l.tipo_liquidacion', 'l.fecha_liquidacion', 'l.fecha_pago', 'l.estado as liquidacion_estado')
     .innerJoin('liquidaciones_sueldos', 'l', 'l.id', 'r.liquidacion_id')
     .where('r.empleado_id', emp.id)
     .orderBy('l.periodo', 'DESC')
     .orderBy('r.id', 'DESC')
     .all();
-  return { empleado: emp, licencias, recibos };
+  const contratos = this.listContratos({ empleado_id: emp.id });
+  const asignaciones_licencia = this.listAsignacionesLicencia({ empleado_id: emp.id });
+  const entradas_trabajo = this.listEntradasTrabajo({ empleado_id: emp.id });
+  return { empleado: emp, licencias, recibos, contratos, asignaciones_licencia, entradas_trabajo };
 }
 
   listLicencias({ empleado_id, periodo, tipo, estado } = {}) {
@@ -276,42 +324,102 @@ export class NominaService {
   }));
 }
 
+  _assertSinSolapamientoLicencia(empId, fechaDesde, fechaHasta, excludeId = null) {
+    if (!fechaDesde || !fechaHasta) return;
+    if (fechaHasta < fechaDesde) {
+      throw new Error('La fecha hasta no puede ser anterior a la fecha desde.');
+    }
+    const existentes = this.licenciaRepo.query()
+      .where('empleado_id', Number(empId))
+      .all()
+      .filter((l) => Number(l.id) !== Number(excludeId) && l.estado !== ESTADOS_AUSENCIA.RECHAZADA);
+    for (const lic of existentes) {
+      const d = String(lic.fecha_desde || '').slice(0, 10);
+      const h = String(lic.fecha_hasta || lic.fecha_desde || '').slice(0, 10);
+      if (d <= fechaHasta && h >= fechaDesde) {
+        throw new Error(`El empleado ya tiene una licencia/ausencia (${lic.tipo}: ${d} a ${h}) que se superpone.`);
+      }
+    }
+  }
+
+  _assertSaldoLicenciaDisponible(empId, tipo, anio, diasSolicitados, excludeLicId = null) {
+    const asigs = this.listAsignacionesLicencia({ empleado_id: empId, anio, excludeLicId });
+    const match = asigs.find((a) => a.tipo === tipo);
+    if (!match) return; // Si no tiene asignación configurada para ese tipo/año, no bloquea
+    if (Number(diasSolicitados || 0) > Number(match.saldo_disponible || 0)) {
+      throw new Error(`Saldo insuficiente para ${tipo} (${anio}): disponible ${match.saldo_disponible} días, solicitados ${diasSolicitados}.`);
+    }
+  }
+
   createLicencia(b = {}, user = null) {
-  const empId = Number(b.empleado_id || 0);
-  if (!empId) throw new Error('Debe seleccionar un empleado');
-  const fechaDesde = String(b.fecha_desde || new Date().toISOString().slice(0, 10)).slice(0, 10);
-  const periodo = String(b.periodo || fechaDesde.slice(0, 7)).trim();
-  const payload = {
-    empleado_id: empId,
-    tipo: b.tipo || 'Vacaciones',
-    periodo,
-    fecha_desde: fechaDesde,
-    fecha_hasta: String(b.fecha_hasta || fechaDesde).slice(0, 10),
-    dias: Math.max(0, Math.round(Number(b.dias ?? 1))),
-    con_goce: b.con_goce === undefined ? (b.tipo === 'Ausencia Injustificada' ? 0 : 1) : (Number(b.con_goce) ? 1 : 0),
-    estado: b.estado || 'Aprobada',
-    observaciones: String(b.observaciones || '').trim(),
-  };
-  licenciaRepo.validate(payload);
-  return licenciaRepo.create(payload, user);
-}
+    const empId = Number(b.empleado_id || 0);
+    if (!empId) throw new Error('Debe seleccionar un empleado');
+    const fechaDesde = String(b.fecha_desde || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const fechaHasta = String(b.fecha_hasta || fechaDesde).slice(0, 10);
+    const periodo = String(b.periodo || fechaDesde.slice(0, 7)).trim();
+    const tipo = b.tipo || TIPOS_AUSENCIA.VACACIONES;
+    const estado = b.estado || ESTADOS_AUSENCIA.APROBADA;
+    const dias = b.dias !== undefined && b.dias !== ''
+      ? Math.max(0, Math.round(Number(b.dias)))
+      : this.contarDiasHabilesSinFeriados(fechaDesde, fechaHasta, { incluirFinesDeSemana: tipo === TIPOS_AUSENCIA.VACACIONES });
+
+    this._assertSinSolapamientoLicencia(empId, fechaDesde, fechaHasta);
+    if (estado === ESTADOS_AUSENCIA.APROBADA) {
+      this._assertSaldoLicenciaDisponible(empId, tipo, Number(fechaDesde.slice(0, 4)), dias);
+    }
+
+    const payload = {
+      empleado_id: empId,
+      tipo,
+      periodo,
+      fecha_desde: fechaDesde,
+      fecha_hasta: fechaHasta,
+      dias,
+      con_goce: b.con_goce === undefined ? (tipo === TIPOS_AUSENCIA.AUSENCIA_INJUSTIFICADA ? 0 : 1) : (Number(b.con_goce) ? 1 : 0),
+      estado,
+      observaciones: String(b.observaciones || '').trim(),
+    };
+    this.licenciaRepo.validate(payload);
+    return this.licenciaRepo.create(payload, user);
+  }
 
   updateLicencia(id, b = {}, user = null) {
-  const ex = licenciaRepo.findById(Number(id));
-  if (!ex) return false;
-  const patch = {};
-  if (b.tipo !== undefined) patch.tipo = b.tipo;
-  if (b.fecha_desde !== undefined) patch.fecha_desde = String(b.fecha_desde || '').slice(0, 10);
-  if (b.fecha_hasta !== undefined) patch.fecha_hasta = String(b.fecha_hasta || '').slice(0, 10);
-  if (b.periodo !== undefined) patch.periodo = String(b.periodo || '').trim();
-  else if (patch.fecha_desde) patch.periodo = patch.fecha_desde.slice(0, 7);
-  if (b.dias !== undefined) patch.dias = Math.max(0, Math.round(Number(b.dias || 0)));
-  if (b.con_goce !== undefined) patch.con_goce = Number(b.con_goce) ? 1 : 0;
-  if (b.estado !== undefined) patch.estado = b.estado;
-  if (b.observaciones !== undefined) patch.observaciones = String(b.observaciones || '').trim();
-  licenciaRepo.validate(patch, { partial: true });
-  return licenciaRepo.update(Number(id), patch, user);
-}
+    const ex = this.licenciaRepo.findById(Number(id));
+    if (!ex) return false;
+    const patch = {};
+    if (b.tipo !== undefined) patch.tipo = b.tipo;
+    if (b.fecha_desde !== undefined) patch.fecha_desde = String(b.fecha_desde || '').slice(0, 10);
+    if (b.fecha_hasta !== undefined) patch.fecha_hasta = String(b.fecha_hasta || '').slice(0, 10);
+    if (b.periodo !== undefined) patch.periodo = String(b.periodo || '').trim();
+    else if (patch.fecha_desde) patch.periodo = patch.fecha_desde.slice(0, 7);
+    if (b.dias !== undefined) patch.dias = Math.max(0, Math.round(Number(b.dias || 0)));
+    if (b.con_goce !== undefined) patch.con_goce = Number(b.con_goce) ? 1 : 0;
+    if (b.estado !== undefined && b.estado !== ex.estado) {
+      LICENCIA_SM.assertTransition(ex.estado, b.estado);
+      patch.estado = b.estado;
+    }
+    if (b.observaciones !== undefined) patch.observaciones = String(b.observaciones || '').trim();
+
+    const nextDesde = patch.fecha_desde || ex.fecha_desde;
+    const nextHasta = patch.fecha_hasta || ex.fecha_hasta || nextDesde;
+    const nextEstado = patch.estado || ex.estado;
+    const nextTipo = patch.tipo || ex.tipo;
+    const nextDias = patch.dias !== undefined ? patch.dias : ex.dias;
+
+    if (nextEstado !== ESTADOS_AUSENCIA.RECHAZADA) {
+      this._assertSinSolapamientoLicencia(ex.empleado_id, nextDesde, nextHasta, ex.id);
+    }
+    if (nextEstado === ESTADOS_AUSENCIA.APROBADA && ex.estado !== ESTADOS_AUSENCIA.APROBADA) {
+      this._assertSaldoLicenciaDisponible(ex.empleado_id, nextTipo, Number(String(nextDesde).slice(0, 4)), nextDias, ex.id);
+    }
+
+    this.licenciaRepo.validate(patch, { partial: true });
+    return this.licenciaRepo.update(Number(id), patch, user);
+  }
+
+  cambiarEstadoLicencia(id, nuevoEstado, user = null) {
+    return this.updateLicencia(id, { estado: nuevoEstado }, user);
+  }
 
   deleteLicencia(id) {
   return licenciaRepo.delete(Number(id));
@@ -607,7 +715,7 @@ export class NominaService {
       fecha_liquidacion: fechaLiq,
       fecha_pago: b.fecha_pago || fechaLiq,
       banco_deposito_aportes: String(b.banco_deposito_aportes || params.nomina_ultimo_dep_banco || '').trim(),
-      estado: 'Borrador',
+      estado: ESTADOS_NOMINA.BORRADOR,
       observaciones: String(b.observaciones || '').trim(),
     };
     liquidacionRepo.validate(payload);
@@ -625,7 +733,7 @@ export class NominaService {
       }
     }
 
-    const licenciasPeriodo = licenciaRepo.where('periodo', periodo).where('estado', 'Aprobada').all();
+    const licenciasPeriodo = this.licenciaRepo.where('periodo', periodo).where('estado', ESTADOS_AUSENCIA.APROBADA).all();
     const licPorEmp = new Map();
     for (const lic of licenciasPeriodo) {
       const k = Number(lic.empleado_id);
@@ -633,21 +741,38 @@ export class NominaService {
       licPorEmp.get(k).push(lic);
     }
 
+    const entradasPeriodo = (typeof this.entradaTrabajoRepo?.query === 'function')
+      ? this.entradaTrabajoRepo.query().where('periodo', periodo).where('estado', ESTADOS_ENTRADA_TRABAJO.CONFIRMADA).all()
+      : [];
+    const entradasPorEmp = new Map();
+    for (const ent of entradasPeriodo) {
+      const k = Number(ent.empleado_id);
+      if (!entradasPorEmp.has(k)) entradasPorEmp.set(k, []);
+      entradasPorEmp.get(k).push(ent);
+    }
+
     for (const emp of activos) {
       const nov = novedadesPorEmp.get(Number(emp.id));
       if (Array.isArray(b.recibos) && !nov) continue;
 
       const empLics = licPorEmp.get(Number(emp.id)) || [];
-      const diasSinGoce = empLics
+      const empEntradas = entradasPorEmp.get(Number(emp.id)) || [];
+      const diasSinGoceLic = empLics
         .filter(l => Number(l.con_goce) === 0)
         .reduce((s, l) => s + Number(l.dias || 0), 0);
-      const defaultDias = Math.max(0, 30 - diasSinGoce);
+      const diasAusEntradas = empEntradas
+        .filter(en => en.tipo === TIPOS_ENTRADA_TRABAJO.AUSENCIA_INJUSTIFICADA && !(Number(en.importe_override) > 0))
+        .reduce((s, en) => s + Number(en.cantidad || 0), 0);
+      const defaultDias = Math.max(0, 30 - diasSinGoceLic - diasAusEntradas);
+
+      const autoNovedades = this._buildNovedadesDesdeEntradas(emp, empEntradas, conceptosByCode);
+      const manualLineas = [...autoNovedades, ...(nov?.novedades || [])];
 
       const calc = this._buildLineasCalculadas({
         emp,
         diasTrabajados: nov?.dias_trabajados ?? defaultDias,
         conceptosByCode,
-        manualLineas: nov?.novedades || [],
+        manualLineas,
         params,
       });
 
@@ -881,15 +1006,15 @@ export class NominaService {
 
   generarAsientoNomina({ liquidacion, recibos }, user = null) {
   const ctaSueldosProd = defaultAsientoService.resolveDefaultCuenta('cta_mano_obra_id', '5.1.02')
-    || ensureCuenta('5.1.02', { nombre: 'Gastos de Producción y Taller', tipo: 'egreso', naturaleza: 'deudora' });
+    || ensureCuenta('5.1.02', { nombre: 'Gastos de Producción y Taller', tipo: TIPOS_PLAN_CUENTA.EGRESO, naturaleza: NATURALEZAS_CUENTA.DEUDORA });
   const ctaSueldosAdmin = defaultAsientoService.resolveDefaultCuenta('cta_sueldos_admin_id', '5.2.06')
-    || ensureCuenta('5.2.06', { nombre: 'Sueldos y Cargas Sociales', tipo: 'egreso', naturaleza: 'deudora' });
+    || ensureCuenta('5.2.06', { nombre: 'Sueldos y Cargas Sociales', tipo: TIPOS_PLAN_CUENTA.EGRESO, naturaleza: NATURALEZAS_CUENTA.DEUDORA });
   const ctaSueldosPagar = defaultAsientoService.resolveDefaultCuenta('cta_sueldos_pagar_id', '2.1.06')
-    || ensureCuenta('2.1.06', { nombre: 'Sueldos y Jornales a Pagar', tipo: 'pasivo', naturaleza: 'acreedora' });
+    || ensureCuenta('2.1.06', { nombre: 'Sueldos y Jornales a Pagar', tipo: TIPOS_PLAN_CUENTA.PASIVO, naturaleza: NATURALEZAS_CUENTA.ACREEDORA });
   const ctaCargasPagar = defaultAsientoService.resolveDefaultCuenta('cta_cargas_pagar_id', '2.1.07')
-    || ensureCuenta('2.1.07', { nombre: 'Cargas Sociales y Retenciones a Depositar', tipo: 'pasivo', naturaleza: 'acreedora' });
+    || ensureCuenta('2.1.07', { nombre: 'Cargas Sociales y Retenciones a Depositar', tipo: TIPOS_PLAN_CUENTA.PASIVO, naturaleza: NATURALEZAS_CUENTA.ACREEDORA });
   const ctaSindicatoPagar = defaultAsientoService.resolveDefaultCuenta('cta_sindicato_pagar_id', '2.1.08')
-    || ensureCuenta('2.1.08', { nombre: 'Cuota Sindical a Depositar', tipo: 'pasivo', naturaleza: 'acreedora' });
+    || ensureCuenta('2.1.08', { nombre: 'Cuota Sindical a Depositar', tipo: TIPOS_PLAN_CUENTA.PASIVO, naturaleza: NATURALEZAS_CUENTA.ACREEDORA });
 
   const debePorCuenta = new Map();
   let totalNeto = 0;
@@ -965,7 +1090,7 @@ export class NominaService {
     tipo_origen: 'nomina',
     origen_id: Number(liquidacion.id),
     concepto: `Devengamiento Nómina ${liquidacion.tipo_liquidacion || 'Mensual'} ${liquidacion.periodo}`,
-    estado: 'Confirmado',
+    estado: ESTADOS_PAGO.CONFIRMADO,
     lineas,
   });
   if (asientoId) {
@@ -977,16 +1102,16 @@ export class NominaService {
   confirmarLiquidacion(id, user = null) {
     const det = this.getLiquidacionById(id);
     if (!det) return false;
-    NOMINA_SM.assertTransition(det.liquidacion.estado, 'Confirmada');
+    NOMINA_SM.assertTransition(det.liquidacion.estado, ESTADOS_NOMINA.CONFIRMADA);
     if (!det.recibos.length) {
       throw new Error('La liquidación no tiene recibos cargados.');
     }
 
     return this.liquidacionRepo.transaction(() => {
       this.registerSubscribers();
-      this.liquidacionRepo.update(id, { estado: 'Confirmada' }, user);
+      this.liquidacionRepo.update(id, { estado: ESTADOS_NOMINA.CONFIRMADA }, user);
       this.domainBus.emit('nomina.confirmada', {
-        liquidacion: { ...det.liquidacion, estado: 'Confirmada' },
+        liquidacion: { ...det.liquidacion, estado: ESTADOS_NOMINA.CONFIRMADA },
         recibos: det.recibos,
         user,
       });
@@ -997,7 +1122,7 @@ export class NominaService {
   anularLiquidacion(id, user = null) {
     const det = this.getLiquidacionById(id);
     if (!det) return false;
-    NOMINA_SM.assertTransition(det.liquidacion.estado, 'Anulada');
+    NOMINA_SM.assertTransition(det.liquidacion.estado, ESTADOS_NOMINA.ANULADA);
 
     return this.liquidacionRepo.transaction(() => {
       this.registerSubscribers();
@@ -1005,7 +1130,7 @@ export class NominaService {
         liquidacion: det.liquidacion,
         user,
       });
-      this.liquidacionRepo.update(id, { estado: 'Anulada' }, user);
+      this.liquidacionRepo.update(id, { estado: ESTADOS_NOMINA.ANULADA }, user);
       return true;
     });
   }
@@ -1017,6 +1142,395 @@ export class NominaService {
       throw new Error('No se puede eliminar físicamente una liquidación Confirmada o Anulada; utilizá Anular.');
     }
     return this.liquidacionRepo.delete(id);
+  }
+
+  // ── Contratos Laborales ─────────────────────────────────────────────────────
+
+  listContratos({ empleado_id = null, estado = null } = {}) {
+    const qb = this.contratoRepo.query('ct')
+      .select('ct.*', 'e.legajo', 'e.nombre as empleado_nombre', 'e.apellido as empleado_apellido')
+      .innerJoin('empleados', 'e', 'e.id', 'ct.empleado_id')
+      .orderBy('ct.fecha_inicio', 'DESC')
+      .orderBy('ct.id', 'DESC');
+    if (empleado_id) qb.where('ct.empleado_id', Number(empleado_id));
+    if (estado) qb.where('ct.estado', String(estado).trim());
+    return qb.all().map((r) => ({
+      ...r,
+      empleado_nombre_completo: `${r.empleado_apellido || ''} ${r.empleado_nombre || ''}`.trim(),
+    }));
+  }
+
+  _syncEmpleadoDesdeContrato(empId, contrato, user = null) {
+    if (!empId || !contrato || contrato.estado !== ESTADOS_CONTRATO.VIGENTE) return;
+    this.empleadoRepo.update(Number(empId), {
+      sueldo_basico: Number(contrato.sueldo_basico || 0),
+      modalidad_contrato_afip: contrato.modalidad_contrato_afip || '008',
+      convenio_cct: contrato.convenio_cct || '',
+      categoria_laboral: contrato.categoria_laboral || '',
+      puesto: contrato.puesto || '',
+      sector: contrato.sector || 'Producción',
+    }, user);
+  }
+
+  createContrato(b = {}, user = null) {
+    const empId = Number(b.empleado_id || 0);
+    const emp = empId ? this.empleadoRepo.findById(empId) : null;
+    if (!emp) throw new Error('Empleado no encontrado.');
+
+    const estado = b.estado || ESTADOS_CONTRATO.VIGENTE;
+    const fechaInicio = String(b.fecha_inicio || emp.fecha_ingreso || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const fechaFin = b.fecha_fin ? String(b.fecha_fin).slice(0, 10) : '';
+    if (fechaFin && fechaFin < fechaInicio) {
+      throw new Error('La fecha de fin del contrato no puede ser anterior a la fecha de inicio.');
+    }
+
+    const payload = {
+      empleado_id: empId,
+      tipo_contrato: b.tipo_contrato || TIPOS_CONTRATO_LCT.INDETERMINADO,
+      modalidad_contrato_afip: String(b.modalidad_contrato_afip || emp.modalidad_contrato_afip || '008').trim(),
+      convenio_cct: String(b.convenio_cct ?? emp.convenio_cct ?? '').trim(),
+      categoria_laboral: String(b.categoria_laboral ?? emp.categoria_laboral ?? '').trim(),
+      puesto: String(b.puesto ?? emp.puesto ?? '').trim(),
+      sector: b.sector || emp.sector || 'Producción',
+      horas_semanales: Math.max(1, Number(b.horas_semanales ?? 48)),
+      sueldo_basico: Math.max(0, Number(b.sueldo_basico ?? emp.sueldo_basico ?? 0)),
+      fecha_inicio: fechaInicio,
+      fecha_fin: fechaFin,
+      estado,
+      observaciones: String(b.observaciones || '').trim(),
+    };
+    this.contratoRepo.validate(payload);
+
+    return this.contratoRepo.transaction(() => {
+      if (estado === ESTADOS_CONTRATO.VIGENTE) {
+        const vigentes = this.contratoRepo.query()
+          .where('empleado_id', empId)
+          .where('estado', ESTADOS_CONTRATO.VIGENTE)
+          .all();
+        for (const v of vigentes) {
+          this.contratoRepo.update(v.id, { estado: ESTADOS_CONTRATO.FINALIZADO }, user);
+        }
+      }
+      const id = this.contratoRepo.create(payload, user);
+      const created = this.contratoRepo.findById(id);
+      this._syncEmpleadoDesdeContrato(empId, created, user);
+      return created;
+    });
+  }
+
+  cambiarEstadoContrato(id, nuevoEstado, user = null) {
+    const ex = this.contratoRepo.findById(Number(id));
+    if (!ex) {
+      const err = new Error('Contrato no encontrado.');
+      err.status = 404;
+      throw err;
+    }
+    CONTRATO_SM.assertTransition(ex.estado, nuevoEstado);
+    return this.contratoRepo.transaction(() => {
+      if (nuevoEstado === ESTADOS_CONTRATO.VIGENTE) {
+        const vigentes = this.contratoRepo.query()
+          .where('empleado_id', ex.empleado_id)
+          .where('estado', ESTADOS_CONTRATO.VIGENTE)
+          .all();
+        for (const v of vigentes) {
+          if (v.id !== ex.id) {
+            this.contratoRepo.update(v.id, { estado: ESTADOS_CONTRATO.FINALIZADO }, user);
+          }
+        }
+      }
+      this.contratoRepo.update(ex.id, { estado: nuevoEstado }, user);
+      const updated = this.contratoRepo.findById(ex.id);
+      this._syncEmpleadoDesdeContrato(ex.empleado_id, updated, user);
+      return updated;
+    });
+  }
+
+  // ── Feriados Nacionales y Días Hábiles ──────────────────────────────────────
+
+  listFeriados({ anio = null, soloActivos = false } = {}) {
+    const qb = this.feriadoRepo.query().orderBy('fecha', 'ASC');
+    if (soloActivos) qb.where('activo', 1);
+    const rows = qb.all();
+    if (!anio) return rows;
+    const prefix = `${Number(anio)}-`;
+    return rows.filter((r) => String(r.fecha || '').startsWith(prefix));
+  }
+
+  createFeriado(b = {}, user = null) {
+    const fecha = String(b.fecha || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+      throw new Error('La fecha del feriado debe tener formato YYYY-MM-DD.');
+    }
+    const payload = {
+      fecha,
+      nombre: String(b.nombre || '').trim(),
+      tipo: b.tipo || TIPOS_FERIADO.NACIONAL,
+      activo: b.activo === undefined ? 1 : (Number(b.activo) ? 1 : 0),
+    };
+    this.feriadoRepo.validate(payload);
+    const id = this.feriadoRepo.create(payload, user);
+    return this.feriadoRepo.findById(id);
+  }
+
+  deleteFeriado(id) {
+    return this.feriadoRepo.delete(Number(id));
+  }
+
+  contarDiasHabilesSinFeriados(desde, hasta, { incluirFinesDeSemana = false } = {}) {
+    const d0 = new Date(`${String(desde).slice(0, 10)}T00:00:00Z`);
+    const d1 = new Date(`${String(hasta).slice(0, 10)}T00:00:00Z`);
+    if (Number.isNaN(d0.getTime()) || Number.isNaN(d1.getTime()) || d1 < d0) return 0;
+
+    const feriadosSet = new Set(
+      (typeof this.feriadoRepo?.query === 'function' ? this.feriadoRepo.query().where('activo', 1).all() : [])
+        .map((f) => String(f.fecha || '').slice(0, 10)),
+    );
+
+    let count = 0;
+    const cur = new Date(d0);
+    while (cur <= d1) {
+      const iso = cur.toISOString().slice(0, 10);
+      const day = cur.getUTCDay();
+      const esFinde = day === 0 || day === 6;
+      if (incluirFinesDeSemana) {
+        count += 1;
+      } else if (!esFinde && !feriadosSet.has(iso)) {
+        count += 1;
+      }
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+    return count;
+  }
+
+  // ── Asignaciones y Saldos de Vacaciones / Licencias (LCT) ───────────────────
+
+  calcularDiasVacacionesLct(fechaIngreso, anio) {
+    if (!fechaIngreso) return 14;
+    const ing = new Date(`${String(fechaIngreso).slice(0, 10)}T00:00:00Z`);
+    const corte = new Date(`${Number(anio)}-12-31T00:00:00Z`);
+    if (Number.isNaN(ing.getTime()) || corte < ing) return 0;
+    const meses = (corte.getUTCFullYear() - ing.getUTCFullYear()) * 12 + (corte.getUTCMonth() - ing.getUTCMonth());
+    if (meses < 6) {
+      const diasTrab = Math.max(1, Math.floor((corte - ing) / 86_400_000));
+      return Math.max(1, Math.floor(diasTrab / 20));
+    }
+    const anios = meses / 12;
+    if (anios < 5) return 14;
+    if (anios < 10) return 21;
+    if (anios < 20) return 28;
+    return 35;
+  }
+
+  listAsignacionesLicencia({ empleado_id = null, anio = null, excludeLicId = null } = {}) {
+    const qb = this.asignacionLicenciaRepo.query('a')
+      .select('a.*', 'e.legajo', 'e.nombre as empleado_nombre', 'e.apellido as empleado_apellido', 'e.fecha_ingreso')
+      .innerJoin('empleados', 'e', 'e.id', 'a.empleado_id')
+      .orderBy('a.anio', 'DESC')
+      .orderBy('e.apellido', 'ASC');
+    if (empleado_id) qb.where('a.empleado_id', Number(empleado_id));
+    if (anio) qb.where('a.anio', Number(anio));
+    const asigs = qb.all();
+
+    const lics = this.licenciaRepo.query()
+      .whereIn('estado', [ESTADOS_AUSENCIA.APROBADA, ESTADOS_AUSENCIA.LIQUIDADA])
+      .all()
+      .filter((l) => Number(l.id) !== Number(excludeLicId));
+
+    const tomadosMap = new Map();
+    for (const l of lics) {
+      const lAnio = Number(String(l.fecha_desde || l.periodo || '').slice(0, 4));
+      const key = `${l.empleado_id}|${lAnio}|${l.tipo}`;
+      tomadosMap.set(key, (tomadosMap.get(key) || 0) + Number(l.dias || 0));
+    }
+
+    return asigs.map((a) => {
+      const key = `${a.empleado_id}|${a.anio}|${a.tipo}`;
+      const diasTomados = Number(tomadosMap.get(key) || 0);
+      const totalAsignado = Number(a.dias_asignados || 0) + Number(a.dias_arrastre || 0);
+      return {
+        ...a,
+        empleado_nombre_completo: `${a.empleado_apellido || ''} ${a.empleado_nombre || ''}`.trim(),
+        dias_tomados: diasTomados,
+        saldo_disponible: Number((totalAsignado - diasTomados).toFixed(2)),
+      };
+    });
+  }
+
+  saveAsignacionLicencia(b = {}, user = null) {
+    const empId = Number(b.empleado_id || 0);
+    if (!empId) throw new Error('Debe seleccionar un empleado.');
+    const anio = Number(b.anio || new Date().getFullYear());
+    const tipo = b.tipo || TIPOS_AUSENCIA.VACACIONES;
+    const existente = b.id
+      ? this.asignacionLicenciaRepo.findById(Number(b.id))
+      : this.asignacionLicenciaRepo.query()
+        .where('empleado_id', empId)
+        .where('anio', anio)
+        .where('tipo', tipo)
+        .get();
+
+    const payload = {
+      empleado_id: empId,
+      anio,
+      tipo,
+      dias_asignados: Math.max(0, Number(b.dias_asignados ?? 14)),
+      dias_arrastre: Math.max(0, Number(b.dias_arrastre ?? 0)),
+      observaciones: String(b.observaciones || '').trim(),
+    };
+    this.asignacionLicenciaRepo.validate(payload);
+
+    if (existente) {
+      this.asignacionLicenciaRepo.update(existente.id, payload, user);
+      return this.asignacionLicenciaRepo.findById(existente.id);
+    }
+    const id = this.asignacionLicenciaRepo.create(payload, user);
+    return this.asignacionLicenciaRepo.findById(id);
+  }
+
+  generarAsignacionesVacacionesAnuales(anio = new Date().getFullYear(), user = null) {
+    const targetAnio = Number(anio);
+    const activos = this.empleadoRepo.query().where('activo', 1).all();
+    let creadas = 0;
+    for (const emp of activos) {
+      const yaExiste = this.asignacionLicenciaRepo.query()
+        .where('empleado_id', emp.id)
+        .where('anio', targetAnio)
+        .where('tipo', TIPOS_AUSENCIA.VACACIONES)
+        .get();
+      if (yaExiste) continue;
+      const diasLct = this.calcularDiasVacacionesLct(emp.fecha_ingreso, targetAnio);
+      this.asignacionLicenciaRepo.create({
+        empleado_id: emp.id,
+        anio: targetAnio,
+        tipo: TIPOS_AUSENCIA.VACACIONES,
+        dias_asignados: diasLct,
+        dias_arrastre: 0,
+        observaciones: `Asignación automática LCT ${targetAnio}`,
+      }, user);
+      creadas += 1;
+    }
+    return { anio: targetAnio, generadas: creadas, total_empleados: activos.length };
+  }
+
+  // ── Calendario de Ausencias y Feriados ──────────────────────────────────────
+
+  getCalendarioAusencias({ mes = new Date().toISOString().slice(0, 7) } = {}) {
+    const cleanMes = String(mes || new Date().toISOString().slice(0, 7)).slice(0, 7);
+    const inicioMes = `${cleanMes}-01`;
+    const finMes = `${cleanMes}-31`;
+
+    const feriados = this.feriadoRepo.query()
+      .where('activo', 1)
+      .all()
+      .filter((f) => f.fecha >= inicioMes && f.fecha <= finMes);
+
+    const licencias = this.listLicencias({})
+      .filter((l) => {
+        if (l.estado === ESTADOS_AUSENCIA.RECHAZADA) return false;
+        const d = String(l.fecha_desde || '').slice(0, 10);
+        const h = String(l.fecha_hasta || l.fecha_desde || '').slice(0, 10);
+        return d <= finMes && h >= inicioMes;
+      });
+
+    return { mes: cleanMes, feriados, licencias };
+  }
+
+  // ── Entradas de Trabajo / Novedades ─────────────────────────────────────────
+
+  listEntradasTrabajo({ empleado_id = null, periodo = null, estado = null } = {}) {
+    const qb = this.entradaTrabajoRepo.query('en')
+      .select('en.*', 'e.legajo', 'e.nombre as empleado_nombre', 'e.apellido as empleado_apellido')
+      .innerJoin('empleados', 'e', 'e.id', 'en.empleado_id')
+      .orderBy('en.fecha', 'DESC')
+      .orderBy('en.id', 'DESC');
+    if (empleado_id) qb.where('en.empleado_id', Number(empleado_id));
+    if (periodo) qb.where('en.periodo', String(periodo).trim());
+    if (estado) qb.where('en.estado', String(estado).trim());
+    return qb.all().map((r) => ({
+      ...r,
+      empleado_nombre_completo: `${r.empleado_apellido || ''} ${r.empleado_nombre || ''}`.trim(),
+    }));
+  }
+
+  createEntradaTrabajo(b = {}, user = null) {
+    const empId = Number(b.empleado_id || 0);
+    if (!empId) throw new Error('Debe seleccionar un empleado.');
+    const fecha = String(b.fecha || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const periodo = String(b.periodo || fecha.slice(0, 7)).trim();
+    const payload = {
+      empleado_id: empId,
+      periodo,
+      fecha,
+      tipo: b.tipo || TIPOS_ENTRADA_TRABAJO.HORAS_EXTRA_50,
+      cantidad: Math.max(0, Number(b.cantidad ?? 1)),
+      concepto_id: b.concepto_id ? Number(b.concepto_id) : null,
+      importe_override: Math.max(0, Number(b.importe_override || 0)),
+      estado: b.estado || ESTADOS_ENTRADA_TRABAJO.CONFIRMADA,
+      observaciones: String(b.observaciones || '').trim(),
+    };
+    this.entradaTrabajoRepo.validate(payload);
+    const id = this.entradaTrabajoRepo.create(payload, user);
+    return this.entradaTrabajoRepo.findById(id);
+  }
+
+  deleteEntradaTrabajo(id) {
+    const ex = this.entradaTrabajoRepo.findById(Number(id));
+    if (!ex) return false;
+    if (ex.estado === ESTADOS_ENTRADA_TRABAJO.LIQUIDADA) {
+      throw new Error('No se puede eliminar una entrada de trabajo ya liquidada.');
+    }
+    return this.entradaTrabajoRepo.delete(Number(id));
+  }
+
+  _buildNovedadesDesdeEntradas(emp, entradas = [], conceptosByCode) {
+    if (!entradas.length) return [];
+    const valorHora = Number(emp.sueldo_basico || 0) > 0 ? Number(emp.sueldo_basico) / 200 : 0;
+    const out = [];
+    for (const en of entradas) {
+      const qty = Number(en.cantidad || 0);
+      const override = Number(en.importe_override || 0);
+      if (en.tipo === TIPOS_ENTRADA_TRABAJO.AUSENCIA_INJUSTIFICADA && !(override > 0)) {
+        continue; // Se descuenta vía días trabajados
+      }
+      let importe = override;
+      let desc = 'Novedad de Trabajo';
+      let esDescuento = false;
+
+      if (en.tipo === TIPOS_ENTRADA_TRABAJO.HORAS_EXTRA_50) {
+        if (!(importe > 0)) importe = Number((valorHora * 1.5 * qty).toFixed(2));
+        desc = `Horas Extras 50% (${qty} hs)`;
+      } else if (en.tipo === TIPOS_ENTRADA_TRABAJO.HORAS_EXTRA_100) {
+        if (!(importe > 0)) importe = Number((valorHora * 2 * qty).toFixed(2));
+        desc = `Horas Extras 100% (${qty} hs)`;
+      } else if (en.tipo === TIPOS_ENTRADA_TRABAJO.FERIADO_TRABAJADO) {
+        if (!(importe > 0)) importe = Number((valorHora * 2 * qty).toFixed(2));
+        desc = `Feriado Trabajado (${qty} hs)`;
+      } else if (en.tipo === TIPOS_ENTRADA_TRABAJO.HORAS_NORMALES) {
+        if (!(importe > 0)) importe = Number((valorHora * qty).toFixed(2));
+        desc = `Horas Trabajadas (${qty} hs)`;
+      } else if (en.tipo === TIPOS_ENTRADA_TRABAJO.PREMIO_ASISTENCIA) {
+        desc = en.observaciones || 'Premio / Adicional';
+      } else if (en.tipo === TIPOS_ENTRADA_TRABAJO.AUSENCIA_INJUSTIFICADA) {
+        esDescuento = true;
+        desc = en.observaciones || `Descuento Ausencia (${qty})`;
+      }
+
+      if (!(importe > 0)) continue;
+      const conc = en.concepto_id
+        ? Array.from(conceptosByCode.values()).find((c) => Number(c.id) === Number(en.concepto_id))
+        : null;
+      out.push({
+        concepto_id: conc?.id || null,
+        codigo_afip_lsd: conc?.codigo_afip_lsd || '110000',
+        descripcion: desc,
+        cantidad: qty,
+        base_calculo: valorHora,
+        importe_haber: esDescuento ? 0 : importe,
+        importe_descuento: esDescuento ? importe : 0,
+        importe_contribucion: 0,
+      });
+    }
+    return out;
   }
 }
 
@@ -1048,3 +1562,17 @@ export const generarAsientoNomina = (...args) => defaultNominaService.generarAsi
 export const confirmarLiquidacion = (...args) => defaultNominaService.confirmarLiquidacion(...args);
 export const anularLiquidacion = (...args) => defaultNominaService.anularLiquidacion(...args);
 export const deleteLiquidacion = (...args) => defaultNominaService.deleteLiquidacion(...args);
+export const cambiarEstadoLicencia = (...args) => defaultNominaService.cambiarEstadoLicencia(...args);
+export const listContratos = (...args) => defaultNominaService.listContratos(...args);
+export const createContrato = (...args) => defaultNominaService.createContrato(...args);
+export const cambiarEstadoContrato = (...args) => defaultNominaService.cambiarEstadoContrato(...args);
+export const listFeriados = (...args) => defaultNominaService.listFeriados(...args);
+export const createFeriado = (...args) => defaultNominaService.createFeriado(...args);
+export const deleteFeriado = (...args) => defaultNominaService.deleteFeriado(...args);
+export const listAsignacionesLicencia = (...args) => defaultNominaService.listAsignacionesLicencia(...args);
+export const saveAsignacionLicencia = (...args) => defaultNominaService.saveAsignacionLicencia(...args);
+export const generarAsignacionesVacacionesAnuales = (...args) => defaultNominaService.generarAsignacionesVacacionesAnuales(...args);
+export const getCalendarioAusencias = (...args) => defaultNominaService.getCalendarioAusencias(...args);
+export const listEntradasTrabajo = (...args) => defaultNominaService.listEntradasTrabajo(...args);
+export const createEntradaTrabajo = (...args) => defaultNominaService.createEntradaTrabajo(...args);
+export const deleteEntradaTrabajo = (...args) => defaultNominaService.deleteEntradaTrabajo(...args);

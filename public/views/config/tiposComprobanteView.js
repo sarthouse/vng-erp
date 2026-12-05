@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { CARACTERES_DOCUMENTO, CLASES_DOCUMENTO } from '../../lib/ssotConstants.js';
 import { esc } from '../../lib/format.js';
 import { renderFilterBar, renderSpreadsheetTable, mountViewSchema, showFormModal } from '../../lib/engine/index.js';
 import { reloadComprobantesCatalog } from '../../lib/comprobantesAr.js';
@@ -21,10 +22,10 @@ export async function renderTiposComprobanteView() {
   const filterRows = () => {
     const q = search.trim().toLowerCase();
     return (tipos || []).filter(t => {
-      if (filterGrupo === 'facturas_fiscales' && !(t.clase === 'factura' && t.caracter === 'fiscal')) return false;
-      if (filterGrupo === 'nota_credito' && !(t.clase === 'nota_credito' && t.caracter === 'fiscal')) return false;
-      if (filterGrupo === 'nota_debito' && !(t.clase === 'nota_debito' && t.caracter === 'fiscal')) return false;
-      if (filterGrupo === 'internos' && t.caracter !== 'interno') return false;
+      if (filterGrupo === 'facturas_fiscales' && !(t.clase === CLASES_DOCUMENTO.FACTURA && t.caracter === CARACTERES_DOCUMENTO.FISCAL)) return false;
+      if (filterGrupo === 'nota_credito' && !(t.clase === CLASES_DOCUMENTO.NOTA_CREDITO && t.caracter === CARACTERES_DOCUMENTO.FISCAL)) return false;
+      if (filterGrupo === 'nota_debito' && !(t.clase === CLASES_DOCUMENTO.NOTA_DEBITO && t.caracter === CARACTERES_DOCUMENTO.FISCAL)) return false;
+      if (filterGrupo === 'internos' && t.caracter !== CARACTERES_DOCUMENTO.INTERNO) return false;
       if (q) {
         const hay = `${t.code} ${t.codigo_afip} ${t.nombre} ${t.label} ${t.letra} ${t.prefijo}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -67,7 +68,7 @@ export async function renderTiposComprobanteView() {
                   method: 'POST',
                   body: JSON.stringify({
                     ...res,
-                    caracter: 'interno',
+                    caracter: CARACTERES_DOCUMENTO.INTERNO,
                     letra: 'X',
                     grupo: 'Comprobantes Internos',
                     codigo_afip: '099',

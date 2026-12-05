@@ -1,4 +1,5 @@
 import { api, toast, refreshKPIs } from '../../lib/api.js';
+import { TIPOS_CUENTA_TESORERIA, ESTADOS_CIERRE_EJERCICIO } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
 import { mountPageView, showConfirmModal, renderSpreadsheetTable, renderDataTable } from '../../lib/engine/index.js';
 
@@ -108,7 +109,7 @@ export async function renderPosicionIvaView() {
 
 export async function renderConciliacionBancariaView() {
   const root = document.getElementById('app-view');
-  const cuentas = (await api('/api/tesoreria/cuentas')).filter(c => c.tipo === 'banco' || c.tipo === 'billetera');
+  const cuentas = (await api('/api/tesoreria/cuentas')).filter(c => c.tipo === TIPOS_CUENTA_TESORERIA.BANCO || c.tipo === TIPOS_CUENTA_TESORERIA.BILLETERA);
   const state = { cuentaId: cuentas[0]?.id || '', estado: '' };
 
   async function render() {
@@ -337,8 +338,8 @@ export async function renderCierresYMonedasView() {
         { label: 'Descripción', render: c => esc(c.descripcion) },
         { label: 'Resultado', align: 'right', render: c => `<strong>${fmtMoney(c.resultado_neto)}</strong>` },
         { label: 'Asiento', render: c => `<code>${esc(c.asiento_numero || '-')}</code>` },
-        { label: 'Estado', render: c => `<span class="badge ${c.estado === 'cerrado' ? 'badge-ok' : 'badge-muted'}">${esc(c.estado)}</span>` },
-        { label: 'Acciones', render: c => c.estado === 'cerrado' ? renderActionBtn({ icon: 'history', title: 'Reabrir período', attrs: { 'data-reabrir': c.id } }) : '-' },
+        { label: 'Estado', render: c => `<span class="badge ${c.estado === ESTADOS_CIERRE_EJERCICIO.CERRADO ? 'badge-ok' : 'badge-muted'}">${esc(c.estado)}</span>` },
+        { label: 'Acciones', render: c => c.estado === ESTADOS_CIERRE_EJERCICIO.CERRADO ? renderActionBtn({ icon: 'history', title: 'Reabrir período', attrs: { 'data-reabrir': c.id } }) : '-' },
       ],
     });
 

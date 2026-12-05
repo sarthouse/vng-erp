@@ -1,8 +1,10 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_OP_STOCK, TIPOS_OPERACION_STOCK } from '../../lib/ssotConstants.js';
 import { esc, fmtNum, badgeForEstado, renderPuntoVentaOptions, bindPuntoVentaSeq, bindNumeroPadding, isDocHidden, renderDocEstadoBadges, buildArchivarBulkActions, renderActionBtn } from '../../lib/format.js';
 import { renderSpreadsheetTable, renderKpiStrip, renderFilterBar, renderDataTable, mountViewSchema, showConfirmModal } from '../../lib/engine/index.js';
 import { printRemito } from '../../lib/print/index.js';
 import { mountCombobox, quickCreateProducto, quickCreateProveedor, toProductoOption } from '../../lib/autocomplete.js';
+import { mountBarcodeInput } from '../../lib/barcodeScanner.js';
 import { navigate } from '../../router.js';
 
 const TIPO_LABELS = {
@@ -51,7 +53,7 @@ async function imprimirOperacionById(id, empresa) {
     fecha: op.fecha,
     origen: op.origen_nombre,
     destino: op.destino_nombre,
-    mostrarOrigenDestino: op.tipo === 'traslado' || op.tipo === 'ajuste',
+    mostrarOrigenDestino: op.tipo === TIPOS_OPERACION_STOCK.TRASLADO || op.tipo === TIPOS_OPERACION_STOCK.AJUSTE,
     contraparteLabel: labelMap[op.tipo] || 'Destinatario',
     contraparteNombre: op.contacto_nombre || op.contacto_razon_social || '',
     contraparteCuit: op.contacto_cuit || '',
@@ -62,7 +64,9 @@ async function imprimirOperacionById(id, empresa) {
     contraparteTelefono: op.contacto_telefono || '',
     contraparteEmail: op.contacto_email || '',
     motivo: op.motivo || '',
-    envio: op.envio || '',
+    metodo_envio_nombre: op.metodo_envio_nombre || '',
+    transportista_nombre: op.transportista_nombre || '',
+    envio: op.envio || op.metodo_envio_nombre || '',
     codigo_seguimiento: op.codigo_seguimiento || '',
     notasInternas,
     lineas: (data.lineas || []).map(l => ({
@@ -98,7 +102,7 @@ export async function renderOperacionesStockView() {
       if (!opShowHidden && isDocHidden(o)) return false;
       if (filterTipo) {
         if (filterTipo === 'traslado') {
-          if (o.tipo !== 'traslado' && o.tipo !== 'remito_taller') return false;
+          if (o.tipo !== TIPOS_OPERACION_STOCK.TRASLADO && o.tipo !== TIPOS_OPERACION_STOCK.REMITO_TALLER) return false;
         } else if (o.tipo !== filterTipo) {
           return false;
         }
@@ -145,11 +149,11 @@ export async function renderOperacionesStockView() {
     </div>
   `;
 
-  const borradores = operaciones.filter(o => o.estado === 'Borrador').length;
-  const confirmados = operaciones.filter(o => o.estado === 'Confirmado').length;
-  const trasladosCount = operaciones.filter(o => o.tipo === 'traslado' || o.tipo === 'remito_taller').length;
-  const entregasCount = operaciones.filter(o => o.tipo === 'entrega').length;
-  const recepcionesCount = operaciones.filter(o => o.tipo === 'recepcion').length;
+  const borradores = operaciones.filter(o => o.estado === ESTADOS_OP_STOCK.BORRADOR).length;
+  const confirmados = operaciones.filter(o => o.estado === ESTADOS_OP_STOCK.CONFIRMADO).length;
+  const trasladosCount = operaciones.filter(o => o.tipo === TIPOS_OPERACION_STOCK.TRASLADO || o.tipo === TIPOS_OPERACION_STOCK.REMITO_TALLER).length;
+  const entregasCount = operaciones.filter(o => o.tipo === TIPOS_OPERACION_STOCK.ENTREGA).length;
+  const recepcionesCount = operaciones.filter(o => o.tipo === TIPOS_OPERACION_STOCK.RECEPCION).length;
   renderKpiStrip(root.querySelector('#op-kpis'), [
     { label: 'Total Operaciones', value: String(operaciones.length) },
     { label: 'Borradores', value: String(borradores), tone: borradores > 0 ? 'warn' : 'default' },
@@ -176,11 +180,11 @@ export async function renderOperacionesStockView() {
           label: 'Confirmar Borradores',
           variant: 'primary',
           confirm: (sel) => {
-            const n = sel.filter(o => o.estado === 'Borrador').length;
+            const n = sel.filter(o => o.estado === ESTADOS_OP_STOCK.BORRADOR).length;
             return n ? `¿Confirmar ${n} documento(s) en Borrador y actualizar el stock?` : null;
           },
           onClick: async (sel) => {
-            const targets = sel.filter(o => o.estado === 'Borrador');
+            const targets = sel.filter(o => o.estado === ESTADOS_OP_STOCK.BORRADOR);
             if (!targets.length) { toast('No hay documentos en Borrador en la selección', true); return; }
             let ok = 0; let errs = 0;
             for (const o of targets) {
@@ -195,11 +199,11 @@ export async function renderOperacionesStockView() {
           id: 'anular',
           label: 'Anular Confirmados',
           confirm: (sel) => {
-            const n = sel.filter(o => o.estado === 'Confirmado').length;
+            const n = sel.filter(o => o.estado === ESTADOS_OP_STOCK.CONFIRMADO).length;
             return n ? `¿Anular ${n} documento(s) Confirmado(s) y revertir sus movimientos de stock?` : null;
           },
           onClick: async (sel) => {
-            const targets = sel.filter(o => o.estado === 'Confirmado');
+            const targets = sel.filter(o => o.estado === ESTADOS_OP_STOCK.CONFIRMADO);
             if (!targets.length) { toast('No hay documentos Confirmados en la selección', true); return; }
             let ok = 0; let errs = 0;
             for (const o of targets) {
@@ -222,11 +226,11 @@ export async function renderOperacionesStockView() {
           label: 'Eliminar Borradores',
           variant: 'danger',
           confirm: (sel) => {
-            const n = sel.filter(o => o.estado === 'Borrador').length;
+            const n = sel.filter(o => o.estado === ESTADOS_OP_STOCK.BORRADOR).length;
             return n ? `¿Eliminar ${n} borrador(es) seleccionado(s)?` : null;
           },
           onClick: async (sel) => {
-            const targets = sel.filter(o => o.estado === 'Borrador');
+            const targets = sel.filter(o => o.estado === ESTADOS_OP_STOCK.BORRADOR);
             if (!targets.length) { toast('Solo se pueden eliminar documentos en Borrador', true); return; }
             let ok = 0; let errs = 0;
             for (const o of targets) {
@@ -249,8 +253,8 @@ export async function renderOperacionesStockView() {
         {
           label: 'Ubicación',
           render: o => {
-            if (o.tipo === 'traslado') return `${esc(o.origen_nombre || '-')} → ${esc(o.destino_nombre || '-')}`;
-            if (o.tipo === 'entrega' || o.tipo === 'remito_taller') return esc(o.origen_nombre || o.destino_nombre || '-');
+            if (o.tipo === TIPOS_OPERACION_STOCK.TRASLADO) return `${esc(o.origen_nombre || '-')} → ${esc(o.destino_nombre || '-')}`;
+            if (o.tipo === TIPOS_OPERACION_STOCK.ENTREGA || o.tipo === TIPOS_OPERACION_STOCK.REMITO_TALLER) return esc(o.origen_nombre || o.destino_nombre || '-');
             return esc(o.destino_nombre || o.origen_nombre || '-');
           },
         },
@@ -276,11 +280,11 @@ export async function renderOperacionesStockView() {
           label: 'Acciones',
           render: o => `
             <div class="actions">
-              ${o.estado === 'Borrador' ? renderActionBtn({ icon: 'confirm', title: 'Confirmar operación', variant: 'primary', attrs: { 'data-conf-op': o.id } }) : ''}
-              ${o.estado === 'Confirmado' ? renderActionBtn({ icon: 'cancel', title: 'Anular operación', attrs: { 'data-anul-op': o.id } }) : ''}
+              ${o.estado === ESTADOS_OP_STOCK.BORRADOR ? renderActionBtn({ icon: 'confirm', title: 'Confirmar operación', variant: 'primary', attrs: { 'data-conf-op': o.id } }) : ''}
+              ${o.estado === ESTADOS_OP_STOCK.CONFIRMADO ? renderActionBtn({ icon: 'cancel', title: 'Anular operación', attrs: { 'data-anul-op': o.id } }) : ''}
               ${renderActionBtn({ icon: 'view', title: 'Abrir operación', href: `/operaciones-stock/${o.id}` })}
               ${renderActionBtn({ icon: 'print', title: 'Imprimir remito', attrs: { 'data-print-op': o.id } })}
-              ${o.estado === 'Borrador' ? renderActionBtn({ icon: 'delete', title: 'Eliminar operación', variant: 'danger', attrs: { 'data-del-op': o.id } }) : ''}
+              ${o.estado === ESTADOS_OP_STOCK.BORRADOR ? renderActionBtn({ icon: 'delete', title: 'Eliminar operación', variant: 'danger', attrs: { 'data-del-op': o.id } }) : ''}
             </div>
           `,
         },
@@ -370,14 +374,16 @@ export async function renderOperacionesStockView() {
 
 export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) {
   const root = document.getElementById('app-view');
-  const [ubicaciones, productos, quants, contactos, puntosVenta, nextRemitoSeq] = await Promise.all([
+  const [ubicaciones, productos, quants, contactos, puntosVenta, nextRemitoSeq, metodosEnvio] = await Promise.all([
     api('/api/ubicaciones'),
     api('/api/productos'),
     api('/api/stock-quants'),
     api('/api/contactos'),
     api('/api/puntos-venta'),
     api('/api/secuencias/siguiente?tipo=remito'),
+    api('/api/ventas/envios').catch(() => []),
   ]);
+  const proveedoresTransporte = (contactos || []).filter(c => Number(c.es_proveedor) === 1);
 
   const internas = ubicaciones.filter(u => u.activa && (u.tipo === 'interna' || u.tipo === 'dedicada'));
   const depCentral = internas.find(u => u.codigo === 'DEP-CENTRAL') || internas[0];
@@ -386,7 +392,7 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
   const virtAjuste = ubicaciones.find(u => u.codigo === 'VIRT-AJUSTE') || ubicaciones.find(u => u.tipo === 'virtual');
 
   const formState = {
-    tipo: 'traslado',
+    tipo: TIPOS_OPERACION_STOCK.TRASLADO,
     fecha: new Date().toISOString().slice(0, 10),
     origen_id: depCentral?.id ? String(depCentral.id) : '',
     destino_id: tallerExt?.id ? String(tallerExt.id) : '',
@@ -396,15 +402,17 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
     ajuste_dir: '1',
     motivo: '',
     observaciones: '',
+    metodo_envio_id: '',
+    transportista_id: '',
     envio: '',
     codigo_seguimiento: '',
   };
   const lineas = [{ producto_id: '', lote: '', lote_id: '', descripcion: '', cantidad: 1, udm: 'unidades' }];
 
   const getOriginIdForLotes = () => {
-    if (formState.tipo === 'traslado') return Number(formState.origen_id) || null;
-    if (formState.tipo === 'entrega') return prodTerm?.id ? Number(prodTerm.id) : null;
-    if (formState.tipo === 'ajuste') return formState.ajuste_dir === '-1' ? (Number(formState.ubicacion_id) || null) : null;
+    if (formState.tipo === TIPOS_OPERACION_STOCK.TRASLADO) return Number(formState.origen_id) || null;
+    if (formState.tipo === TIPOS_OPERACION_STOCK.ENTREGA) return prodTerm?.id ? Number(prodTerm.id) : null;
+    if (formState.tipo === TIPOS_OPERACION_STOCK.AJUSTE) return formState.ajuste_dir === '-1' ? (Number(formState.ubicacion_id) || null) : null;
     return null;
   };
 
@@ -504,9 +512,27 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
               <div class="ve-doc-field-ctrl"><input type="text" id="op-obs" name="observaciones" value="${esc(formState.observaciones)}" placeholder="Opcional" /></div>
             </div>
             <div class="ve-doc-field">
-              <label class="ve-doc-field-label">Transporte</label>
+              <label class="ve-doc-field-label">Tipo de Envío</label>
               <div class="ve-doc-field-ctrl">
-                <input type="text" id="op-envio" name="envio" list="op-envio-list" value="${esc(formState.envio)}" placeholder="Ej: Andreani, Correo Argentino..." />
+                <select id="op-metodo-envio" name="metodo_envio_id">
+                  <option value="">-- Personalizado / Sin definir --</option>
+                  ${(metodosEnvio || []).filter(m => Number(m.activo) !== 0).map(m => `<option value="${m.id}" ${String(formState.metodo_envio_id) === String(m.id) ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Proveedor / Transportista</label>
+              <div class="ve-doc-field-ctrl">
+                <select id="op-transportista" name="transportista_id">
+                  <option value="">-- Sin transportista asignado --</option>
+                  ${proveedoresTransporte.map(p => `<option value="${p.id}" ${String(formState.transportista_id) === String(p.id) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="ve-doc-field">
+              <label class="ve-doc-field-label">Transporte / Detalle Envío</label>
+              <div class="ve-doc-field-ctrl">
+                <input type="text" id="op-envio" name="envio" value="${esc(formState.envio)}" placeholder="Ej: Andreani, Correo Argentino..." list="op-envio-list" />
                 <datalist id="op-envio-list">
                   <option value="Retiro en Local"></option>
                   <option value="Flete Propio"></option>
@@ -528,6 +554,9 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
               <strong>Detalle (${lineas.length})</strong>
               <span class="text-sm-muted">Click en celda para editar · Buscá por nombre, SKU o código de barras · Ctrl+V pega desde Excel</span>
             </div>
+            <div class="mb-sm">
+              <input type="search" id="op-barcode-scan" placeholder="Escanear código de barras o SKU para sumar ítem (Enter)..." autocomplete="off" />
+            </div>
             <div id="op-lines-sheet"></div>
           </div>
 
@@ -545,14 +574,25 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
       formState.fecha = root.querySelector('#op-fecha')?.value || formState.fecha;
       formState.motivo = root.querySelector('#op-motivo')?.value || '';
       formState.observaciones = root.querySelector('#op-obs')?.value || '';
+      formState.metodo_envio_id = root.querySelector('#op-metodo-envio')?.value || '';
+      formState.transportista_id = root.querySelector('#op-transportista')?.value || '';
       formState.envio = root.querySelector('#op-envio')?.value || '';
       formState.codigo_seguimiento = root.querySelector('#op-seg')?.value || '';
       const numInp = root.querySelector('#op-numero');
       if (numInp) formState.numero = numInp.value || '';
-      if (formState.tipo === 'ajuste') {
+      if (formState.tipo === TIPOS_OPERACION_STOCK.AJUSTE) {
         formState.ajuste_dir = root.querySelector('#op-ajuste-dir')?.value || formState.ajuste_dir;
       }
     };
+
+    root.querySelector('#op-metodo-envio')?.addEventListener('change', (e) => {
+      const m = (metodosEnvio || []).find(x => String(x.id) === String(e.target.value));
+      if (!m) return;
+      const transpSel = root.querySelector('#op-transportista');
+      const envioInp = root.querySelector('#op-envio');
+      if (m.proveedor_id && transpSel) transpSel.value = String(m.proveedor_id);
+      if (m.nombre && envioInp && !envioInp.value.trim()) envioInp.value = m.nombre;
+    });
 
     const ubicItems = internas.map(u => ({
       value: String(u.id),
@@ -650,6 +690,38 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
 
     const prodItems = () => productos.map(p => toProductoOption(p));
 
+    mountBarcodeInput(root.querySelector('#op-barcode-scan'), {
+      onScan: (code) => {
+        const q = code.toLowerCase();
+        const found = productos.find(p =>
+          String(p.codigo_barras || '').trim().toLowerCase() === q
+          || String(p.sku || '').trim().toLowerCase() === q);
+        if (!found) {
+          toast(`Producto no encontrado para código "${code}"`, true);
+          return;
+        }
+        const existingLine = lineas.find(l => String(l.producto_id) === String(found.id));
+        if (existingLine) {
+          existingLine.cantidad = Number(existingLine.cantidad || 0) + 1;
+        } else {
+          const emptyIdx = lineas.findIndex(l => !l.producto_id);
+          const nextLine = {
+            producto_id: String(found.id),
+            descripcion: found.nombre,
+            cantidad: 1,
+            udm: found.udm || 'unidades',
+            lote_id: null,
+            lote: '',
+            fecha_vencimiento: '',
+          };
+          if (emptyIdx >= 0) lineas[emptyIdx] = nextLine;
+          else lineas.push(nextLine);
+        }
+        toast(`+1 ${found.nombre}`);
+        renderLinesSheet();
+      },
+    });
+
     const renderLinesSheet = () => {
       const sheetHost = root.querySelector('#op-lines-sheet');
       if (!sheetHost) return;
@@ -738,16 +810,18 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
         estado,
         motivo: formState.motivo,
         observaciones: formState.observaciones,
+        metodo_envio_id: formState.metodo_envio_id ? Number(formState.metodo_envio_id) : null,
+        transportista_id: formState.transportista_id ? Number(formState.transportista_id) : null,
         envio: formState.envio,
         codigo_seguimiento: formState.codigo_seguimiento,
         lineas,
       };
-      if (formState.tipo === 'traslado') {
+      if (formState.tipo === TIPOS_OPERACION_STOCK.TRASLADO) {
         body.ubicacion_origen_id = Number(formState.origen_id);
         body.ubicacion_destino_id = Number(formState.destino_id);
         if (Number(formState.contacto_id)) body.contacto_id = Number(formState.contacto_id);
         if (formState.numero) body.numero = formState.numero;
-      } else if (formState.tipo === 'ajuste') {
+      } else if (formState.tipo === TIPOS_OPERACION_STOCK.AJUSTE) {
         if (!virtAjuste?.id) { toast('Falta ubicación virtual VIRT-AJUSTE', true); return; }
         const ubId = Number(formState.ubicacion_id);
         body.ubicacion_origen_id = formState.ajuste_dir === '1' ? virtAjuste.id : ubId;
@@ -778,9 +852,11 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
 
 export async function renderOperacionStockDetalleView({ id }) {
   const root = document.getElementById('app-view');
-  const [data, empresa] = await Promise.all([
+  const [data, empresa, metodosEnvio, proveedores] = await Promise.all([
     api(`/api/operaciones-stock/${id}`),
     api('/api/empresa'),
+    api('/api/ventas/envios').catch(() => []),
+    api('/api/contactos?es_proveedor=1').catch(() => []),
   ]);
   const op = data?.operacion;
   const lineas = data?.lineas || [];
@@ -825,7 +901,25 @@ export async function renderOperacionStockDetalleView({ id }) {
           <div class="ve-doc-field-ctrl">${esc(op.observaciones || '-')}</div>
         </div>
         <div class="ve-doc-field">
-          <label class="ve-doc-field-label">Transporte</label>
+          <label class="ve-doc-field-label">Tipo de Envío</label>
+          <div class="ve-doc-field-ctrl">
+            <select id="opd-metodo-envio">
+              <option value="">-- Personalizado / Sin definir --</option>
+              ${(metodosEnvio || []).map(m => `<option value="${m.id}" ${Number(op.metodo_envio_id) === Number(m.id) ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="ve-doc-field">
+          <label class="ve-doc-field-label">Proveedor / Transportista</label>
+          <div class="ve-doc-field-ctrl">
+            <select id="opd-transportista">
+              <option value="">-- Sin transportista asignado --</option>
+              ${(proveedores || []).map(p => `<option value="${p.id}" ${Number(op.transportista_resuelto_id || op.transportista_id) === Number(p.id) ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="ve-doc-field">
+          <label class="ve-doc-field-label">Transporte / Detalle</label>
           <div class="ve-doc-field-ctrl"><input type="text" id="opd-envio" value="${esc(op.envio || '')}" placeholder="Ej: Andreani, Correo Argentino..." /></div>
         </div>
         <div class="ve-doc-field">
@@ -839,7 +933,7 @@ export async function renderOperacionStockDetalleView({ id }) {
     </div>
   `;
 
-  const isBorrador = op.estado === 'Borrador';
+  const isBorrador = op.estado === ESTADOS_OP_STOCK.BORRADOR;
   if (isBorrador) {
     lineas.forEach(l => {
       l.lote_edit = l.lote_codigo || l.lote || '';
@@ -867,7 +961,7 @@ export async function renderOperacionStockDetalleView({ id }) {
       },
     },
   ];
-  if (op.estado === 'Borrador') {
+  if (op.estado === ESTADOS_OP_STOCK.BORRADOR) {
     actions.push({
       label: 'Confirmar',
       primary: true,
@@ -904,7 +998,7 @@ export async function renderOperacionStockDetalleView({ id }) {
         } catch (err) { toast(err.message, true); }
       },
     });
-  } else if (op.estado === 'Confirmado') {
+  } else if (op.estado === ESTADOS_OP_STOCK.CONFIRMADO) {
     actions.push({
       label: 'Anular',
       onClick: async () => {
@@ -930,14 +1024,14 @@ export async function renderOperacionStockDetalleView({ id }) {
     subtitle: `${esc(op.origen_nombre || '-')} → ${esc(op.destino_nombre || '-')} · Fecha: ${esc(op.fecha || '-')}`,
     badge: {
       text: op.estado,
-      className: op.estado === 'Confirmado' ? 'badge-ok' : op.estado === 'Anulado' ? 'badge-danger' : 'badge-muted',
+      className: op.estado === ESTADOS_OP_STOCK.CONFIRMADO ? 'badge-ok' : op.estado === ESTADOS_OP_STOCK.ANULADO ? 'badge-danger' : 'badge-muted',
     },
     statusbar: {
       actions,
       steps: [
         { key: 'Borrador', label: 'Borrador' },
         { key: 'Confirmado', label: 'Confirmado' },
-        ...(op.estado === 'Anulado' ? [{ key: 'Anulado', label: 'Anulado' }] : []),
+        ...(op.estado === ESTADOS_OP_STOCK.ANULADO ? [{ key: 'Anulado', label: 'Anulado' }] : []),
       ],
       currentStep: op.estado,
     },
@@ -991,15 +1085,31 @@ export async function renderOperacionStockDetalleView({ id }) {
           ],
         });
       }
+      container.querySelector('#opd-metodo-envio')?.addEventListener('change', (e) => {
+        const m = (metodosEnvio || []).find(x => String(x.id) === String(e.target.value));
+        if (!m) return;
+        const transpSel = container.querySelector('#opd-transportista');
+        const envioInp = container.querySelector('#opd-envio');
+        if (m.proveedor_id && transpSel) transpSel.value = String(m.proveedor_id);
+        if (m.nombre && envioInp && !envioInp.value.trim()) envioInp.value = m.nombre;
+      });
       container.querySelector('#btn-opd-save-envio')?.addEventListener('click', async () => {
         try {
+          const metodo_envio_id = container.querySelector('#opd-metodo-envio')?.value || '';
+          const transportista_id = container.querySelector('#opd-transportista')?.value || '';
           const envio = container.querySelector('#opd-envio')?.value || '';
           const codigo_seguimiento = container.querySelector('#opd-seg')?.value || '';
           await api(`/api/operaciones-stock/${id}`, {
             method: 'PATCH',
-            body: { envio, codigo_seguimiento },
+            body: {
+              metodo_envio_id: metodo_envio_id ? Number(metodo_envio_id) : null,
+              transportista_id: transportista_id ? Number(transportista_id) : null,
+              envio,
+              codigo_seguimiento,
+            },
           });
           toast('Datos de envío y seguimiento guardados');
+          await renderOperacionStockDetalleView({ id });
         } catch (err) { toast(err.message, true); }
       });
     },

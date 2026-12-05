@@ -168,6 +168,45 @@
   background: var(--color-bg);
 }
 
+.ve-shortcuts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ve-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+}
+.ve-shortcut-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ve-shortcut-label {
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+.ve-shortcut-scope {
+  font-size: 0.74rem;
+  color: var(--color-muted);
+}
+.ve-shortcut-kbd {
+  display: inline-block;
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
 /* ── Selección y Acciones Masivas ── */
 
 .bulk-bar {

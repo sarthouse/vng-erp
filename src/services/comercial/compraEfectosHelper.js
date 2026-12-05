@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { ESTADOS_OP_STOCK } from '../../core/stateMachine.js';
+import { ESTADOS_OP_STOCK, TIPOS_OPERACION_STOCK, REFERENCIAS_TIPO, TIPOS_PRODUCTO, CLASES_DOCUMENTO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { anularOperacionStock, createOperacionStock, deleteOperacionStock, operacionStockRepo } from '../inventario/operacionStockService.js';
 import { defaultAsientoService } from '../finanzas/asientoService.js';
@@ -21,23 +21,23 @@ export function createCompraOperacion(compra, lineas, recibirInmediato = false, 
   const stockLines = (lineas || []).filter(l => {
     if (!l.producto_id || l.cantidad <= 0) return false;
     const row = getPlantillaForProducto(l.producto_id);
-    return row?.tipo !== 'servicio';
+    return row?.tipo !== TIPOS_PRODUCTO.SERVICIO;
   });
   if (stockLines.length === 0) return null;
 
-  const isNC = compra.clase_documento === 'nota_credito';
+  const isNC = compra.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO;
   const depId = compra.ubicacion_id || ubicacionRepo.query().select('id').where('codigo', 'DEP-CENTRAL').get()?.id || null;
   const provUbiId = ubicacionRepo.query().select('id').where('codigo', 'VIRT-PROV').get()?.id || null;
 
   return createOperacionStock({
     fecha: compra.fecha,
-    tipo: isNC ? 'entrega' : 'recepcion',
+    tipo: isNC ? TIPOS_OPERACION_STOCK.ENTREGA : TIPOS_OPERACION_STOCK.RECEPCION,
     ubicacion_origen_id: isNC ? depId : provUbiId,
     ubicacion_destino_id: isNC ? provUbiId : depId,
     contacto_id: compra.contacto_id,
-    referencia_tipo: 'compra',
+    referencia_tipo: REFERENCIAS_TIPO.COMPRA,
     referencia_id: compra.id,
-    estado: recibirInmediato ? 'Confirmado' : 'Borrador',
+    estado: recibirInmediato ? ESTADOS_OP_STOCK.CONFIRMADO : ESTADOS_OP_STOCK.BORRADOR,
     motivo: `${isNC ? 'Devolución NC' : 'Recepción'} ${compra.numero || `Compra #${compra.id}`}`,
     lineas: stockLines.map(l => ({
       producto_id: l.producto_id,
@@ -57,7 +57,7 @@ export function generarYGuardarAsientoCompra(compraData, impuestos, lineas, user
 
 export function anularEfectosCompra({ id, asientoId = null, user = null }) {
   const ops = operacionStockRepo.query()
-    .where('referencia_tipo', 'compra')
+    .where('referencia_tipo', REFERENCIAS_TIPO.COMPRA)
     .where('referencia_id', Number(id))
     .all();
   for (const op of ops) {
@@ -85,8 +85,8 @@ export function syncUltimoCostoProductos(lineas, { compraId = null, numero = '',
           costo_nuevo: costo,
           precio_anterior: prev.precio ?? 0,
           precio_nuevo: prev.precio ?? 0,
-          origen: 'compra',
-          referencia_tipo: 'compra',
+          origen: REFERENCIAS_TIPO.COMPRA,
+          referencia_tipo: REFERENCIAS_TIPO.COMPRA,
           referencia_id: compraId,
           observacion: numero ? `Compra ${numero}` : 'Confirmación de compra',
           user,

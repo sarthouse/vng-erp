@@ -309,10 +309,10 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 2px;
-  padding: 2px 8px;
+  margin-top: 0;
+  padding: 5px 12px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--color-surface-alt);
   color: var(--color-secondary);
@@ -326,6 +326,31 @@ body {
   height: 6px;
   border-radius: 50%;
   background: #10b981;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.topbar-empresa-select {
+  appearance: auto;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--color-surface);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 290px;
+  cursor: pointer;
+}
+
+.topbar-empresa-select option {
+  background: #ffffff;
+  color: #0f172a;
 }
 
 /* ═══ PALETA DE COMANDOS (CTRL+K) ═══ */

@@ -1,4 +1,5 @@
 import { enhanceAllSelects, observeSelects, cleanupOrphanComboMenus } from './lib/autocomplete.js';
+import { clearViewShortcuts } from './lib/shortcuts.js';
 import { esc } from './lib/format.js';
 
 const routes = [];
@@ -13,10 +14,11 @@ function runActiveUnmount() {
     try { activeUnmount(); } catch { /* ignore cleanup errors */ }
   }
   activeUnmount = null;
+  clearViewShortcuts();
   cleanupOrphanComboMenus();
 }
 
-function renderStatusPage(container, { code, title, message, pathname }) {
+function renderStatusPage(container, { code, title, message, pathname, retryable = false }) {
   if (!container) return;
   container.innerHTML = `
     <div class="page-header">
@@ -25,16 +27,24 @@ function renderStatusPage(container, { code, title, message, pathname }) {
         <p class="muted">${esc(message)}</p>
       </div>
       <div class="actions">
+        ${retryable ? '<button type="button" id="btn-status-retry" class="btn">Reintentar</button>' : ''}
         <a href="/" data-link class="btn btn-primary">Volver al inicio</a>
       </div>
     </div>
     <div class="card">
       <div class="empty-state">
         <p class="mb-sm">Ruta solicitada: <code>${esc(pathname)}</code></p>
-        <a href="/" data-link class="btn btn-sm">Ir al Dashboard</a>
+        <div class="actions">
+          ${retryable ? '<button type="button" id="btn-status-retry-card" class="btn btn-sm btn-primary">Reintentar</button>' : ''}
+          <a href="/" data-link class="btn btn-sm">Ir al Dashboard</a>
+        </div>
       </div>
     </div>
   `;
+  if (retryable) {
+    container.querySelector('#btn-status-retry')?.addEventListener('click', () => resolveRoute());
+    container.querySelector('#btn-status-retry-card')?.addEventListener('click', () => resolveRoute());
+  }
 }
 
 export function addRoute(pattern, handler, permission = null) {
@@ -94,12 +104,12 @@ export async function resolveRoute() {
     const match = pathname.match(r.regex);
     if (match) {
       if (r.permission && typeof window.__hasPerm === 'function' && !window.__hasPerm(r.permission)) {
-        container.innerHTML = `
-          <div class="card">
-            <div class="card-header"><h2>Acceso Denegado</h2></div>
-            <div class="empty-state">No tenés permiso (<code>${esc(r.permission)}</code>) para acceder a esta sección.</div>
-          </div>
-        `;
+        renderStatusPage(container, {
+          code: '403',
+          title: 'Acceso denegado',
+          message: `No tenés permiso (${r.permission}) para acceder a esta sección.`,
+          pathname,
+        });
         return;
       }
       const params = {};
@@ -115,7 +125,15 @@ export async function resolveRoute() {
         }
         enhanceAllSelects(container);
       } catch (err) {
-        if (err?.status === 404 || /no encontrad[oa]/i.test(err?.message || '')) {
+        if (err?.isNetworkError || err?.status === 0 || /failed to fetch|networkerror/i.test(err?.message || '')) {
+          renderStatusPage(container, {
+            code: 'Sin conexión',
+            title: 'No se pudo conectar con el servidor',
+            message: err?.message || 'Sin conexión con el servidor.',
+            pathname,
+            retryable: true,
+          });
+        } else if (err?.status === 404 || /no encontrad[oa]/i.test(err?.message || '')) {
           renderStatusPage(container, {
             code: '404',
             title: 'Recurso no encontrado',
@@ -135,6 +153,7 @@ export async function resolveRoute() {
             title: 'No se pudo cargar la vista',
             message: err?.message || 'Ocurrió un error inesperado al cargar el recurso.',
             pathname,
+            retryable: !err?.status || Number(err.status) >= 500,
           });
         }
       }

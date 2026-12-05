@@ -1,6 +1,14 @@
 import { MODELS } from '../../db/models.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { ESTADOS_CHEQUE } from '../../core/stateMachine.js';
+import {
+  ESTADOS_CHEQUE,
+  ESTADOS_ASIENTO,
+  ORIGENES_CHEQUE,
+  MODALIDADES_CHEQUE,
+  TIPOS_DIARIO,
+  CARACTERES_DOCUMENTO,
+  TIPOS_CUENTA_TESORERIA,
+} from '../../core/stateMachine.js';
 import { defaultAsientoService } from './asientoService.js';
 import { recalcCuentaSaldo } from './tesoreriaService.js';
 
@@ -82,12 +90,12 @@ export class ChequeService {
 
     const fechaEmision = b.fecha_emision || todayIso();
     const fechaPago = b.fecha_pago || fechaEmision;
-    const modalidad = b.modalidad === 'comun' ? 'comun' : 'diferido';
+    const modalidad = b.modalidad === MODALIDADES_CHEQUE.COMUN ? MODALIDADES_CHEQUE.COMUN : MODALIDADES_CHEQUE.DIFERIDO;
     const contactoId = b.contacto_origen_id ? Number(b.contacto_origen_id) : null;
 
     return this.chequeRepo.transaction(() => {
       const id = this.chequeRepo.create({
-        origen: 'terceros',
+        origen: ORIGENES_CHEQUE.TERCEROS,
         modalidad,
         echeq: b.echeq ? 1 : 0,
         numero,
@@ -98,21 +106,21 @@ export class ChequeService {
         fecha_emision: fechaEmision,
         fecha_pago: fechaPago,
         monto,
-        estado: 'En Cartera',
+        estado: ESTADOS_CHEQUE.EN_CARTERA,
         contacto_origen_id: contactoId,
         cobro_id: b.cobro_id ? Number(b.cobro_id) : null,
         observaciones: String(b.observaciones || '').trim(),
       }, user);
 
       if (b.generar_asiento !== false) {
-        const diario = this.asientoService.resolveDiario({ tipo: 'caja', caracter: 'ambos' });
+        const diario = this.asientoService.resolveDiario({ tipo: TIPOS_DIARIO.CAJA, caracter: CARACTERES_DOCUMENTO.AMBOS });
         this.asientoService.createAsiento({
           diario_id: diario?.id || null,
           fecha: fechaEmision,
           tipo_origen: 'cheque_tercero',
           origen_id: id,
           concepto: `Ingreso cheque tercero N° ${numero}${b.banco ? ` (${b.banco})` : ''}`,
-          estado: 'Confirmado',
+          estado: ESTADOS_ASIENTO.CONFIRMADO,
           lineas: [
             this._buildCuentaLine('1.1.07', 'Valores a Depositar (Cheques de Terceros)', monto, 'debe'),
             this._buildCuentaLine('1.1.03', 'Deudores por Ventas (Clientes)', monto, 'haber', contactoId),
@@ -126,16 +134,16 @@ export class ChequeService {
   depositarCheque(id, { cuenta_id, fecha, acreditar = true } = {}) {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
-    if (ch.origen !== 'terceros') throw new Error('Solo se pueden depositar cheques de terceros');
+    if (ch.origen !== ORIGENES_CHEQUE.TERCEROS) throw new Error('Solo se pueden depositar cheques de terceros');
     if (ch.estado !== ESTADOS_CHEQUE.EN_CARTERA) throw new Error(`El cheque debe estar En Cartera para depositarse (estado actual: ${ch.estado})`);
 
     const cta = this.cuentaRepo.findById(Number(cuenta_id));
     if (!cta) throw new Error('Cuenta bancaria destino no encontrada');
-    if (cta.tipo === 'efectivo') throw new Error('No se puede depositar un cheque en una caja de efectivo');
+    if (cta.tipo === TIPOS_CUENTA_TESORERIA.EFECTIVO) throw new Error('No se puede depositar un cheque en una caja de efectivo');
 
     const fechaOp = fecha || todayIso();
     return this.chequeRepo.transaction(() => {
-      const nextEstado = acreditar ? 'Acreditado' : 'Depositado';
+      const nextEstado = acreditar ? ESTADOS_CHEQUE.ACREDITADO : ESTADOS_CHEQUE.DEPOSITADO;
       this.chequeRepo.update(ch.id, {
         estado: nextEstado,
         cuenta_bancaria_id: cta.id,
@@ -144,7 +152,7 @@ export class ChequeService {
       });
 
       if (acreditar) {
-        const diario = this.asientoService.resolveDiario({ tipo: 'banco', cuenta_tesoreria_id: cta.id });
+        const diario = this.asientoService.resolveDiario({ tipo: TIPOS_DIARIO.BANCO, cuenta_tesoreria_id: cta.id });
         const ctaPlanCodigo = cta.cuenta_contable_id || '1.1.02';
         this.asientoService.createAsiento({
           diario_id: diario?.id || null,
@@ -152,7 +160,7 @@ export class ChequeService {
           tipo_origen: 'cheque_deposito',
           origen_id: ch.id,
           concepto: `Depósito cheque N° ${ch.numero} en ${cta.nombre}`,
-          estado: 'Confirmado',
+          estado: ESTADOS_ASIENTO.CONFIRMADO,
           lineas: [
             this._buildCuentaLine(ctaPlanCodigo, cta.nombre || 'Bancos Cuenta Corriente', ch.monto, 'debe', null, cta.id),
             this._buildCuentaLine('1.1.07', 'Valores a Depositar (Cheques de Terceros)', ch.monto, 'haber'),
@@ -167,7 +175,7 @@ export class ChequeService {
   acreditarChequeDepositado(id, { fecha } = {}) {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
-    if (ch.origen !== 'terceros' || ch.estado !== ESTADOS_CHEQUE.DEPOSITADO) {
+    if (ch.origen !== ORIGENES_CHEQUE.TERCEROS || ch.estado !== ESTADOS_CHEQUE.DEPOSITADO) {
       throw new Error('Solo se pueden acreditar cheques de terceros en estado Depositado');
     }
     const cta = this.cuentaRepo.findById(ch.cuenta_bancaria_id);
@@ -175,15 +183,15 @@ export class ChequeService {
 
     const fechaOp = fecha || todayIso();
     return this.chequeRepo.transaction(() => {
-      this.chequeRepo.update(ch.id, { estado: 'Acreditado', fecha_acreditacion: fechaOp });
-      const diario = this.asientoService.resolveDiario({ tipo: 'banco', cuenta_tesoreria_id: cta.id });
+      this.chequeRepo.update(ch.id, { estado: ESTADOS_CHEQUE.ACREDITADO, fecha_acreditacion: fechaOp });
+      const diario = this.asientoService.resolveDiario({ tipo: TIPOS_DIARIO.BANCO, cuenta_tesoreria_id: cta.id });
       this.asientoService.createAsiento({
         diario_id: diario?.id || null,
         fecha: fechaOp,
         tipo_origen: 'cheque_acreditacion',
         origen_id: ch.id,
         concepto: `Acreditación cheque N° ${ch.numero} en ${cta.nombre}`,
-        estado: 'Confirmado',
+        estado: ESTADOS_ASIENTO.CONFIRMADO,
         lineas: [
           this._buildCuentaLine(cta.cuenta_contable_id || '1.1.02', cta.nombre || 'Bancos Cuenta Corriente', ch.monto, 'debe', null, cta.id),
           this._buildCuentaLine('1.1.07', 'Valores a Depositar (Cheques de Terceros)', ch.monto, 'haber'),
@@ -197,7 +205,7 @@ export class ChequeService {
   endosarCheque(id, { contacto_destino_id, pago_id = null, fecha, generar_asiento = true } = {}) {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
-    if (ch.origen !== 'terceros') throw new Error('Solo se pueden endosar cheques de terceros');
+    if (ch.origen !== ORIGENES_CHEQUE.TERCEROS) throw new Error('Solo se pueden endosar cheques de terceros');
     if (ch.estado !== ESTADOS_CHEQUE.EN_CARTERA) throw new Error(`El cheque debe estar En Cartera para endosarse (estado actual: ${ch.estado})`);
 
     const destinoId = contacto_destino_id ? Number(contacto_destino_id) : null;
@@ -205,7 +213,7 @@ export class ChequeService {
 
     return this.chequeRepo.transaction(() => {
       this.chequeRepo.update(ch.id, {
-        estado: 'Endosado',
+        estado: ESTADOS_CHEQUE.ENDOSADO,
         contacto_destino_id: destinoId,
         pago_id: pago_id ? Number(pago_id) : ch.pago_id,
       });
@@ -218,7 +226,7 @@ export class ChequeService {
           tipo_origen: 'cheque_endoso',
           origen_id: ch.id,
           concepto: `Endoso cheque N° ${ch.numero} a proveedor`,
-          estado: 'Confirmado',
+          estado: ESTADOS_ASIENTO.CONFIRMADO,
           lineas: [
             this._buildCuentaLine('2.1.01', 'Proveedores', ch.monto, 'debe', destinoId),
             this._buildCuentaLine('1.1.07', 'Valores a Depositar (Cheques de Terceros)', ch.monto, 'haber'),
@@ -237,16 +245,16 @@ export class ChequeService {
 
     const cta = this.cuentaRepo.findById(Number(b.cuenta_bancaria_id));
     if (!cta) throw new Error('La cuenta bancaria emisora es obligatoria');
-    if (cta.tipo === 'efectivo') throw new Error('No se puede emitir un cheque desde una caja de efectivo');
+    if (cta.tipo === TIPOS_CUENTA_TESORERIA.EFECTIVO) throw new Error('No se puede emitir un cheque desde una caja de efectivo');
 
     const fechaEmision = b.fecha_emision || todayIso();
     const fechaPago = b.fecha_pago || fechaEmision;
-    const modalidad = b.modalidad === 'comun' ? 'comun' : 'diferido';
+    const modalidad = b.modalidad === MODALIDADES_CHEQUE.COMUN ? MODALIDADES_CHEQUE.COMUN : MODALIDADES_CHEQUE.DIFERIDO;
     const contactoId = b.contacto_origen_id ? Number(b.contacto_origen_id) : null;
 
     return this.chequeRepo.transaction(() => {
       const id = this.chequeRepo.create({
-        origen: 'propio',
+        origen: ORIGENES_CHEQUE.PROPIO,
         modalidad,
         echeq: b.echeq ? 1 : 0,
         numero,
@@ -255,7 +263,7 @@ export class ChequeService {
         fecha_emision: fechaEmision,
         fecha_pago: fechaPago,
         monto,
-        estado: 'Emitido',
+        estado: ESTADOS_CHEQUE.EMITIDO,
         cuenta_bancaria_id: cta.id,
         contacto_origen_id: contactoId,
         pago_id: b.pago_id ? Number(b.pago_id) : null,
@@ -263,14 +271,14 @@ export class ChequeService {
       }, user);
 
       if (b.generar_asiento !== false) {
-        const diario = this.asientoService.resolveDiario({ tipo: 'banco', cuenta_tesoreria_id: cta.id });
+        const diario = this.asientoService.resolveDiario({ tipo: TIPOS_DIARIO.BANCO, cuenta_tesoreria_id: cta.id });
         this.asientoService.createAsiento({
           diario_id: diario?.id || null,
           fecha: fechaEmision,
           tipo_origen: 'cheque_propio',
           origen_id: id,
           concepto: `Emisión cheque propio N° ${numero} (${cta.nombre})`,
-          estado: 'Confirmado',
+          estado: ESTADOS_ASIENTO.CONFIRMADO,
           lineas: [
             this._buildCuentaLine('2.1.01', 'Proveedores', monto, 'debe', contactoId),
             this._buildCuentaLine('2.1.04', 'Cheques Diferidos a Pagar', monto, 'haber'),
@@ -284,7 +292,7 @@ export class ChequeService {
   debitarCheque(id, { fecha } = {}) {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
-    if (ch.origen !== 'propio') throw new Error('Solo se pueden debitar cheques propios');
+    if (ch.origen !== ORIGENES_CHEQUE.PROPIO) throw new Error('Solo se pueden debitar cheques propios');
     if (ch.estado !== ESTADOS_CHEQUE.EMITIDO) throw new Error(`El cheque debe estar Emitido para debitarse (estado actual: ${ch.estado})`);
 
     const cta = this.cuentaRepo.findById(ch.cuenta_bancaria_id);
@@ -292,16 +300,16 @@ export class ChequeService {
 
     const fechaOp = fecha || todayIso();
     return this.chequeRepo.transaction(() => {
-      this.chequeRepo.update(ch.id, { estado: 'Debitado', fecha_acreditacion: fechaOp });
+      this.chequeRepo.update(ch.id, { estado: ESTADOS_CHEQUE.DEBITADO, fecha_acreditacion: fechaOp });
 
-      const diario = this.asientoService.resolveDiario({ tipo: 'banco', cuenta_tesoreria_id: cta.id });
+      const diario = this.asientoService.resolveDiario({ tipo: TIPOS_DIARIO.BANCO, cuenta_tesoreria_id: cta.id });
       this.asientoService.createAsiento({
         diario_id: diario?.id || null,
         fecha: fechaOp,
         tipo_origen: 'cheque_debito',
         origen_id: ch.id,
         concepto: `Débito cheque propio N° ${ch.numero} (${cta.nombre})`,
-        estado: 'Confirmado',
+        estado: ESTADOS_ASIENTO.CONFIRMADO,
         lineas: [
           this._buildCuentaLine('2.1.04', 'Cheques Diferidos a Pagar', ch.monto, 'debe'),
           this._buildCuentaLine(cta.cuenta_contable_id || '1.1.02', cta.nombre || 'Bancos Cuenta Corriente', ch.monto, 'haber', null, cta.id),
@@ -315,7 +323,7 @@ export class ChequeService {
   rechazarCheque(id, { fecha, motivo = '', gastos_bancarios = 0 } = {}) {
     const ch = this.chequeRepo.findById(Number(id));
     if (!ch) throw new Error('Cheque no encontrado');
-    if (['Rechazado', 'Anulado'].includes(ch.estado)) {
+    if ([ESTADOS_CHEQUE.RECHAZADO, ESTADOS_CHEQUE.ANULADO].includes(ch.estado)) {
       throw new Error(`El cheque ya se encuentra en estado ${ch.estado}`);
     }
 
@@ -325,18 +333,18 @@ export class ChequeService {
     return this.chequeRepo.transaction(() => {
       const prevEstado = ch.estado;
       const obs = [ch.observaciones, motivo ? `Rechazo: ${motivo}` : ''].filter(Boolean).join(' | ');
-      this.chequeRepo.update(ch.id, { estado: 'Rechazado', observaciones: obs });
+      this.chequeRepo.update(ch.id, { estado: ESTADOS_CHEQUE.RECHAZADO, observaciones: obs });
 
       const lineas = [];
-      if (ch.origen === 'terceros') {
+      if (ch.origen === ORIGENES_CHEQUE.TERCEROS) {
         const totalRechazo = round2(ch.monto + gastos);
         lineas.push(this._buildCuentaLine('1.1.03', 'Deudores por Ventas (Clientes)', totalRechazo, 'debe', ch.contacto_origen_id));
-        if (prevEstado === 'Acreditado' && ch.cuenta_bancaria_id) {
+        if (prevEstado === ESTADOS_CHEQUE.ACREDITADO && ch.cuenta_bancaria_id) {
           const cta = this.cuentaRepo.findById(ch.cuenta_bancaria_id);
           if (cta) {
             lineas.push(this._buildCuentaLine(cta.cuenta_contable_id || '1.1.02', cta.nombre || 'Bancos Cuenta Corriente', totalRechazo, 'haber', null, cta.id));
           }
-        } else if (prevEstado === 'Endosado') {
+        } else if (prevEstado === ESTADOS_CHEQUE.ENDOSADO) {
           lineas.push(this._buildCuentaLine('2.1.01', 'Proveedores', ch.monto, 'haber', ch.contacto_destino_id));
           if (gastos > 0) {
             lineas.push(this._buildCuentaLine('1.1.02', 'Bancos Cuenta Corriente', gastos, 'haber'));
@@ -370,7 +378,7 @@ export class ChequeService {
           tipo_origen: 'cheque_rechazo',
           origen_id: ch.id,
           concepto: `Rechazo cheque N° ${ch.numero}${motivo ? ` (${motivo})` : ''}`,
-          estado: 'Confirmado',
+          estado: ESTADOS_ASIENTO.CONFIRMADO,
           lineas,
         });
         if (ch.cuenta_bancaria_id) recalcCuentaSaldo(ch.cuenta_bancaria_id);

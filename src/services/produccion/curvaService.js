@@ -1,5 +1,6 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import { ESTADOS_PRESUPUESTO } from '../../core/stateMachine.js';
 
 const presupuestoRepo = new BaseRepository({ model: MODELS.presupuestos, defaultOrder: 'id DESC' });
 const lineaRepo = new BaseRepository({ model: MODELS.presupuesto_lineas, defaultOrder: 'id ASC' });
@@ -12,7 +13,7 @@ function parseJson(str, fallback) {
 export function getActiveDraftPresupuestoId() {
   const row = presupuestoRepo.query()
     .select('id')
-    .where('estado', 'Borrador')
+    .where('estado', ESTADOS_PRESUPUESTO.BORRADOR)
     .orderBy('id', 'DESC')
     .limit(1)
     .get();
@@ -26,7 +27,7 @@ export function getOrCreateDraftPresupuesto({ titulo, usuario_id } = {}) {
   return presupuestoRepo.create({
     titulo: (titulo || 'Planificación en curso').trim(),
     fecha,
-    estado: 'Borrador',
+    estado: ESTADOS_PRESUPUESTO.BORRADOR,
     usuario_id: usuario_id ? Number(usuario_id) : null,
     total_pares: 0,
     total_monto: 0,

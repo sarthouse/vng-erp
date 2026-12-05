@@ -1,6 +1,7 @@
 import { esc } from '../format.js';
 import { ICONS } from '../icons.js';
 import { mountMultiSelect, mountCombobox } from '../autocomplete.js';
+import { mountColumnResizers } from './tableEngine.js';
 
 const pendingSheetFocus = new Map();
 
@@ -32,8 +33,24 @@ export function renderSpreadsheetTable(container, opts = {}) {
     groupBy = null,
     renderGroupRow = null,
     defaultCollapsed = false,
+    resizable = true,
+    tableKey = '',
   } = opts;
   if (!container) return;
+
+  const prefKey = `ve_sheet_prefs:${tableKey || `${window.location.pathname}:${container.id || 'default'}`}`;
+  const loadSheetPrefs = () => {
+    try {
+      const raw = localStorage.getItem(prefKey);
+      return raw ? JSON.parse(raw) : {};
+    } catch { return {}; }
+  };
+  const saveSheetPrefs = (next) => {
+    try { localStorage.setItem(prefKey, JSON.stringify(next)); } catch { /* ignore */ }
+  };
+  const colWidths = (loadSheetPrefs().colWidths && typeof loadSheetPrefs().colWidths === 'object')
+    ? { ...loadSheetPrefs().colWidths }
+    : {};
 
   const collapsedGroups = container.__veSheetCollapsed || new Set();
   container.__veSheetCollapsed = collapsedGroups;
@@ -157,11 +174,11 @@ export function renderSpreadsheetTable(container, opts = {}) {
     let cursor = 0;
     for (const [gKey, gRows] of groupedEntries) {
       const isCollapsed = collapsedGroups.has(gKey);
-      const caretHtml = `<span class="ve-matrix-caret" style="display:inline-block;width:14px;">${isCollapsed ? '▸' : '▾'}</span>`;
+      const caretHtml = `<span class="ve-matrix-caret">${isCollapsed ? '▸' : '▾'}</span>`;
       if (typeof renderGroupRow === 'function') {
-        tbodyHtml += `<tr class="ve-sheet-group-row" data-sheet-group="${esc(gKey)}" style="cursor:pointer;background:var(--color-surface-alt, rgba(0,0,0,0.02));">${renderGroupRow(gKey, gRows, isCollapsed, caretHtml)}</tr>`;
+        tbodyHtml += `<tr class="ve-sheet-group-row" data-sheet-group="${esc(gKey)}">${renderGroupRow(gKey, gRows, isCollapsed, caretHtml)}</tr>`;
       } else {
-        tbodyHtml += `<tr class="ve-sheet-group-row" data-sheet-group="${esc(gKey)}" style="cursor:pointer;background:var(--color-surface-alt, rgba(0,0,0,0.02));"><td colspan="${columns.length + (hasActionsCol ? 1 : 0)}">${caretHtml} <strong>${esc(gKey)}</strong> <span class="badge badge-muted">${gRows.length}</span></td></tr>`;
+        tbodyHtml += `<tr class="ve-sheet-group-row" data-sheet-group="${esc(gKey)}"><td colspan="${columns.length + (hasActionsCol ? 1 : 0)}">${caretHtml} <strong>${esc(gKey)}</strong> <span class="badge badge-muted">${gRows.length}</span></td></tr>`;
       }
       if (!isCollapsed) {
         for (const r of gRows) {
@@ -176,12 +193,23 @@ export function renderSpreadsheetTable(container, opts = {}) {
     tbodyHtml = displayRows.map((r, rIdx) => renderDataRow(r, rIdx)).join('');
   }
 
+  const hasSavedWidths = Object.keys(colWidths).length > 0;
+
   container.innerHTML = `
     <div class="table-wrap">
       <table class="data-table ve-sheet-table ${compact ? 've-table-compact' : ''} ${esc(className)} no-bulk">
         <thead>
           <tr>
-            ${columns.map(c => `<th class="${c.align === 'right' ? 'num' : c.align === 'center' ? 'text-center' : ''}">${esc(c.label)}</th>`).join('')}
+            ${columns.map((c, idx) => {
+              const colId = String(c.key || idx);
+              const canResize = resizable && c.resizable !== false;
+              const cls = [
+                c.align === 'right' ? 'num' : c.align === 'center' ? 'text-center' : '',
+                canResize ? 've-resizable-th' : '',
+              ].filter(Boolean).join(' ');
+              const initAttr = !colWidths[colId] && c.width ? ` data-init-width="${esc(c.width)}"` : '';
+              return `<th class="${cls}" data-col-id="${esc(colId)}"${initAttr}>${esc(c.label)}${canResize ? `<span class="ve-col-resizer" data-ve-resize="${esc(colId)}" title="Arrastrar para ajustar ancho"></span>` : ''}</th>`;
+            }).join('')}
             ${hasActionsCol ? '<th>Acciones</th>' : ''}
           </tr>
         </thead>
@@ -192,11 +220,33 @@ export function renderSpreadsheetTable(container, opts = {}) {
         ${tfootHtml ? `<tfoot${tfootId ? ` id="${esc(tfootId)}"` : ''}>${tfootHtml}</tfoot>` : ''}
       </table>
     </div>
-    ${onAddRow ? `<div class="mt-sm"><button type="button" class="btn btn-sm" data-sheet-add>${esc(addRowLabel)}</button></div>` : ''}
+    ${(onAddRow || hasSavedWidths) ? `
+      <div class="actions mt-sm">
+        ${onAddRow ? `<button type="button" class="btn btn-sm" data-sheet-add>${esc(addRowLabel)}</button>` : ''}
+        ${hasSavedWidths ? `<button type="button" class="btn btn-sm" data-ve-sheet-reset>Restaurar anchos</button>` : ''}
+      </div>
+    ` : ''}
   `;
 
   const table = container.querySelector('.ve-sheet-table');
   if (!table) return;
+  table.querySelectorAll('th[data-init-width]').forEach((th) => {
+    th.style.width = th.dataset.initWidth;
+  });
+
+  if (resizable) {
+    mountColumnResizers(container, {
+      colWidths,
+      onSave: () => {
+        saveSheetPrefs({ ...loadSheetPrefs(), colWidths });
+      },
+    });
+    container.querySelector('[data-ve-sheet-reset]')?.addEventListener('click', () => {
+      Object.keys(colWidths).forEach(k => delete colWidths[k]);
+      saveSheetPrefs({ ...loadSheetPrefs(), colWidths: {} });
+      renderSpreadsheetTable(container, opts);
+    });
+  }
 
   if (groupedEntries) {
     table.querySelectorAll('[data-sheet-group]').forEach(tr => {

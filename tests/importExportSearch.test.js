@@ -10,9 +10,12 @@ import { sanitizeRichHtml } from '../src/core/sanitize.js';
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import * as importSvc from '../src/services/config/importService.js';
 import * as jsonExSvc from '../src/services/config/jsonExchangeService.js';
+import { getJurisdiccionByProvincia } from '../public/lib/jurisdicciones.js';
 
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });
+const plantillaRepo = new BaseRepository({ model: MODELS.producto_plantillas });
 const productoRepo = new BaseRepository({ model: MODELS.productos });
+const productoProveedorRepo = new BaseRepository({ model: MODELS.producto_proveedores });
 const opStockRepo = new BaseRepository({ model: MODELS.operaciones_stock });
 const categoriaRepo = new BaseRepository({ model: MODELS.categorias });
 const planCuentaRepo = new BaseRepository({ model: MODELS.plan_cuentas });
@@ -161,5 +164,203 @@ test('Import/Exchange endurecido: dryRun con rollback, CSV Formula Injection, de
     assert.equal(dryJson.ok, false);
     assert.equal(dryJson.errors.length, 1);
     assert.equal(categoriaRepo.query().where('nombre', 'Cat DryRun OK').get(), null);
+  });
+});
+
+test('Importación CSV de recetas (etapas + insumos) y plantilla guía JSON de recetas', () => {
+  withIsolatedDb(() => {
+    const prodsRes = importSvc.importProductos([
+      { codigo: 'ZAP-CSV', nombre: 'Zapatilla CSV', se_fabrica: '1', se_compra: '0', se_vende: '1', costo: '10000', precio: '25000' },
+      { codigo: 'CUERO-CSV', nombre: 'Cuero CSV', se_fabrica: '0', se_compra: '1', se_vende: '0', costo: '2000', precio: '0' },
+      { codigo: 'SUELA-CSV', nombre: 'Suela CSV', se_fabrica: '0', se_compra: '1', se_vende: '0', costo: '3500', precio: '0' },
+    ]);
+    assert.equal(prodsRes.created, 3);
+
+    const ins1 = productoRepo.query().where('nombre', 'Cuero CSV').get();
+    const ins2 = productoRepo.query().where('nombre', 'Suela CSV').get();
+    assert.ok(ins1 && ins2);
+
+    // Dry-run con insumo inexistente
+    const dryRec = importSvc.importRecetas([
+      { plantilla_codigo: 'ZAP-CSV', receta_nombre: 'Receta CSV 1', etapa_orden: '1', etapa_nombre: 'Cortado', insumo_sku: 'NO-EXISTE', coeficiente: '1' },
+    ], { dryRun: true });
+    assert.equal(dryRec.dryRun, true);
+    assert.equal(dryRec.ok, false);
+    assert.equal(dryRec.errors.length, 1);
+
+    // Importación real agrupando 2 filas en 1 receta con 2 etapas y 2 insumos
+    const realRec = importSvc.importRecetas([
+      { plantilla_codigo: 'ZAP-CSV', receta_nombre: 'Receta CSV 1', referencia: 'BOM-CSV-1', etapa_orden: '1', etapa_nombre: 'Cortado', etapa_dias: '2', etapa_costo: '500', insumo_sku: ins1.sku, coeficiente: '0,5', udm_receta: 'metros' },
+      { plantilla_codigo: 'ZAP-CSV', receta_nombre: 'Receta CSV 1', referencia: 'BOM-CSV-1', etapa_orden: '2', etapa_nombre: 'Armado', etapa_dias: '3', etapa_costo: '800', insumo_sku: ins2.sku, coeficiente: '1', udm_receta: 'pares', variantes: 'Talle: 38 | Talle: 39' },
+    ]);
+    assert.equal(realRec.created, 1);
+    assert.equal(realRec.updated, 0);
+
+    // Re-importación actualiza la receta existente (idempotencia)
+    const updRec = importSvc.importRecetas([
+      { plantilla_codigo: 'ZAP-CSV', receta_nombre: 'Receta CSV 1', referencia: 'BOM-CSV-1B', etapa_orden: '1', etapa_nombre: 'Cortado', etapa_dias: '1', etapa_costo: '600', insumo_sku: ins1.sku, coeficiente: '0.6', udm_receta: 'metros' },
+    ]);
+    assert.equal(updRec.created, 0);
+    assert.equal(updRec.updated, 1);
+
+    // Plantilla guía JSON para recetas
+    const entities = jsonExSvc.listExchangeEntities();
+    assert.ok(entities.some(e => e.key === 'recetas'));
+    const tpl = jsonExSvc.getTemplateJson('recetas');
+    assert.equal(tpl.schema, 'vanguard.export.v1');
+    assert.equal(tpl.entidad, 'recetas');
+    assert.ok(Array.isArray(tpl.items) && tpl.items.length > 0);
+  });
+});
+
+test('Importación de productos (CSV y JSON) carga y exporta líneas de proveedores (producto_proveedores)', () => {
+  withIsolatedDb(() => {
+    importSvc.importContactos([
+      { nombre: 'Curtiembre Alfa', cuit: '30-70000001-9', es_proveedor: '1' },
+      { nombre: 'Curtiembre Beta', cuit: '30-70000002-7', es_proveedor: '1' },
+    ]);
+
+    // 1. CSV: crea plantilla y línea en producto_proveedores
+    const csvRes = importSvc.importProductos([
+      {
+        codigo: 'INS-PROV-1',
+        nombre: 'Cuero Vacuno Test',
+        se_fabrica: '0',
+        se_compra: '1',
+        costo: '8500',
+        proveedor: 'Curtiembre Alfa',
+        codigo_proveedor: 'CA-01',
+        precio_proveedor: '8400',
+        moneda_proveedor: 'ARS',
+        cantidad_minima: '10',
+        lead_time_dias: '5',
+        prioridad_proveedor: '1',
+      },
+    ]);
+    assert.equal(csvRes.created, 1);
+
+    const plt = plantillaRepo.query().where('codigo', 'INS-PROV-1').get();
+    assert.ok(plt);
+    const provLinesCsv = productoProveedorRepo.findWhere({ plantilla_id: plt.id });
+    assert.equal(provLinesCsv.length, 1);
+    assert.equal(provLinesCsv[0].codigo_proveedor, 'CA-01');
+    assert.equal(Number(provLinesCsv[0].precio), 8400);
+    assert.equal(Number(provLinesCsv[0].cantidad_minima), 10);
+    assert.equal(Number(provLinesCsv[0].lead_time_dias), 5);
+
+    // 2. JSON: exporta proveedores y re-importa actualizando/agregando segunda línea
+    const exp = jsonExSvc.exportEntityJson('productos');
+    const expItem = exp.items.find(i => i.codigo === 'INS-PROV-1');
+    assert.ok(expItem && Array.isArray(expItem.proveedores) && expItem.proveedores.length === 1);
+    assert.equal(expItem.proveedores[0].proveedor_nombre, 'Curtiembre Alfa');
+
+    const jsonImp = jsonExSvc.importEntityJson('productos', {
+      items: [
+        {
+          ...expItem,
+          proveedores: [
+            { ...expItem.proveedores[0], precio: 8600 },
+            { proveedor_nombre: 'Curtiembre Beta', codigo_proveedor: 'CB-02', precio: 8900, moneda: 'USD', cantidad_minima: 5, lead_time_dias: 3, prioridad: 2 },
+          ],
+        },
+      ],
+    });
+    assert.equal(jsonImp.updated, 1);
+
+    const provLinesAfter = productoProveedorRepo.findWhere({ plantilla_id: plt.id });
+    assert.equal(provLinesAfter.length, 2);
+    assert.equal(Number(provLinesAfter[0].precio), 8600);
+    assert.equal(provLinesAfter[1].codigo_proveedor, 'CB-02');
+    assert.equal(provLinesAfter[1].moneda, 'USD');
+  });
+});
+
+test('SSOT getJurisdiccionByProvincia: resuelve CABA, alias, tildes, código y letra en CSV y JSON', () => {
+  assert.equal(getJurisdiccionByProvincia('CABA')?.codigo, '901');
+  assert.equal(getJurisdiccionByProvincia('CABA')?.nombre, 'Ciudad Autónoma de Buenos Aires');
+  assert.equal(getJurisdiccionByProvincia('Capital Federal')?.codigo, '901');
+  assert.equal(getJurisdiccionByProvincia('Cordoba')?.codigo, '904');
+  assert.equal(getJurisdiccionByProvincia('901')?.nombre, 'Ciudad Autónoma de Buenos Aires');
+  assert.equal(getJurisdiccionByProvincia('C')?.codigo, '901');
+  assert.equal(getJurisdiccionByProvincia('AR-X')?.nombre, 'Córdoba');
+  assert.equal(getJurisdiccionByProvincia('PBA')?.codigo, '902');
+
+  withIsolatedDb(() => {
+    const csvRes = importSvc.importContactos([
+      { nombre: 'Contacto CABA CSV', cuit: '30-71234561-9', provincia: 'CABA', es_cliente: '1' },
+      { nombre: 'Contacto Letra CSV', cuit: '30-71234562-7', provincia: 'X', es_cliente: '1' },
+    ]);
+    assert.equal(csvRes.created, 2);
+    const c1 = contactoRepo.query().where('nombre', 'Contacto CABA CSV').get();
+    const c2 = contactoRepo.query().where('nombre', 'Contacto Letra CSV').get();
+    assert.equal(c1.provincia, 'Ciudad Autónoma de Buenos Aires');
+    assert.equal(c1.jurisdiccion_codigo, '901');
+    assert.equal(c2.provincia, 'Córdoba');
+    assert.equal(c2.jurisdiccion_codigo, '904');
+
+    const jsonRes = jsonExSvc.importEntityJson('contactos', [
+      { nombre: 'Contacto CABA JSON', cuit: '30-71234563-5', provincia: 'caba', es_proveedor: 1 },
+    ]);
+    assert.equal(jsonRes.created, 1);
+    const c3 = contactoRepo.query().where('nombre', 'Contacto CABA JSON').get();
+    assert.equal(c3.provincia, 'Ciudad Autónoma de Buenos Aires');
+    assert.equal(c3.jurisdiccion_codigo, '901');
+  });
+});
+
+test('Contactos Empresa + Subcontactos: importación CSV en 2 pasadas y round-trip JSON con subcontactos', () => {
+  withIsolatedDb(() => {
+    // 1. CSV: subcontacto aparece antes que la empresa padre en el archivo
+    const csvRes = importSvc.importContactos([
+      { nombre: 'María Facturación', contacto_padre: 'Empresa Matriz SRL', tipo_contacto: 'facturacion', sector: 'Administración', email: 'fact@matriz.com', es_proveedor: '1' },
+      { nombre: 'Empresa Matriz SRL', cuit: '30-75555555-9', condicion_iva: 'RI', iibb_numero: '901-777888-9', regimen_iibb: 'CM', categoria: 'Insumos / Productos', provincia: 'CABA', banco: 'Galicia', cbu_cvu: '0070012345678901234567', alias: 'MATRIZ.GALICIA', observaciones: 'Cuenta principal', es_proveedor: '1' },
+    ]);
+    assert.equal(csvRes.created, 2);
+
+    const padre = contactoRepo.query().where('nombre', 'Empresa Matriz SRL').get();
+    const hijo = contactoRepo.query().where('nombre', 'María Facturación').get();
+    assert.ok(padre && hijo);
+    assert.equal(padre.condicion_iva, 'Responsable Inscripto');
+    assert.equal(padre.iibb_numero, '901-777888-9');
+    assert.equal(padre.regimen_iibb, 'convenio_multilateral');
+    assert.equal(padre.categoria, 'Insumos / Productos');
+    assert.equal(Number(hijo.parent_id), Number(padre.id));
+    assert.equal(hijo.tipo_contacto, 'facturacion');
+    assert.equal(hijo.contacto_nombre, 'Administración');
+    assert.equal(padre.banco, 'Galicia');
+    assert.equal(padre.cbu_cvu, '0070012345678901234567');
+    assert.equal(padre.alias, 'MATRIZ.GALICIA');
+
+    // 2. JSON: exporta padre con subcontactos anidados, IIBB y normaliza Monotributista -> Monotributo
+    const exp = jsonExSvc.exportEntityJson('contactos');
+    const expPadre = exp.items.find(i => i.nombre === 'Empresa Matriz SRL');
+    assert.ok(expPadre && Array.isArray(expPadre.subcontactos) && expPadre.subcontactos.length === 1);
+    assert.equal(expPadre.iibb_numero, '901-777888-9');
+    assert.equal(expPadre.regimen_iibb, 'convenio_multilateral');
+    assert.equal(expPadre.subcontactos[0].nombre, 'María Facturación');
+    assert.equal(expPadre.banco, 'Galicia');
+    assert.equal(expPadre.alias, 'MATRIZ.GALICIA');
+    assert.equal(expPadre.observaciones, 'Cuenta principal');
+
+    const jsonMono = jsonExSvc.importEntityJson('contactos', [
+      { nombre: 'Taller Mono JSON', cuit: '20-30111222-3', condicion_iva: 'Monotributista', iibb_numero: '902-111222-3', regimen_iibb: 'Contribuyente Local', es_taller: 1 },
+    ]);
+    assert.equal(jsonMono.created, 1);
+    const monoRec = contactoRepo.query().where('nombre', 'Taller Mono JSON').get();
+    assert.equal(monoRec.condicion_iva, 'Monotributo');
+    assert.equal(monoRec.regimen_iibb, 'local');
+
+    const jsonImp = jsonExSvc.importEntityJson('contactos', [
+      {
+        ...expPadre,
+        subcontactos: [
+          ...expPadre.subcontactos,
+          { nombre: 'Carlos Depósito', tipo_contacto: 'entrega', contacto_nombre: 'Logística', email: 'dep@matriz.com' },
+        ],
+      },
+    ]);
+    assert.equal(jsonImp.updated, 1);
+    const hijos = contactoRepo.findWhere({ parent_id: padre.id });
+    assert.equal(hijos.length, 2);
   });
 });

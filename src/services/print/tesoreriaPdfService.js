@@ -13,7 +13,7 @@ export class TesoreriaPdfService extends ReciboTesoreriaPdf {
     const titulo = payload.titulo || 'COMPROBANTE DE TESORERÍA';
     const docData = payload.doc || {};
     const numero = docData.numero || `#${docData.id || ''}`;
-    const letra = String(payload.letra || (titulo.toUpperCase().includes('PAGO') ? 'OP' : 'RC')).slice(0, 2);
+    const letra = String(payload.letra || (titulo.toUpperCase().includes('PAGO') ? 'X' : 'X')).slice(0, 2);
     const contraparteLabel = payload.contraparteLabel || 'Destinatario / Contacto';
     const contraparteFallback = payload.contraparteFallback || '-';
     const docRefLabel = payload.docRefLabel || 'Comprobante Ref.';

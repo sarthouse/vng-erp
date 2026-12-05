@@ -1,8 +1,9 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_OC } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_OC, ESTADOS_COMPRA, DOMINIOS_COMERCIALES, TIPOS_IMPUESTO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { getNextNumeroDocumento } from '../config/configService.js';
 import { defaultCompraService } from './compraService.js';
+import { validateLineasImpuestos } from './documentoComercialHelper.js';
 
 export const ocRepo = new BaseRepository({ model: MODELS.ordenes_compra });
 export const ocLineaRepo = new BaseRepository({ model: MODELS.orden_compra_lineas });
@@ -126,13 +127,18 @@ export class OrdenCompraService {
   if (!proveedorId) throw new Error('Debe especificar un proveedor para la Orden de Compra.');
   const fecha = b.fecha || new Date().toISOString().slice(0, 10);
   const rawLineas = Array.isArray(b.lineas) ? b.lineas : [];
+  validateLineasImpuestos(rawLineas, { dominio: DOMINIOS_COMERCIALES.COMPRAS, impuestoRepo: this.impuestoRepo });
   const impMap = getImpuestosMap();
   const lineas = rawLineas
     .map(l => {
+      const hasExplicitImp = l.impuestos_ids !== undefined || l.impuestos_json !== undefined;
       const impIds = parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json);
       const ali = impIds.length > 0
-        ? impIds.reduce((s, id) => s + Number(impMap.get(id)?.alicuota || 0), 0)
-        : Number(l.alicuota_iva ?? 21);
+        ? impIds
+            .map(id => impMap.get(id))
+            .filter(imp => imp && (!imp.tipo || imp.tipo === TIPOS_IMPUESTO.IVA))
+            .reduce((s, imp) => s + Number(imp.alicuota || 0), 0)
+        : (hasExplicitImp ? Number(l.alicuota_iva ?? 0) : Number(l.alicuota_iva ?? 21));
       return {
         producto_id: l.producto_id ? Number(l.producto_id) : null,
         descripcion: String(l.descripcion || '').trim(),
@@ -147,7 +153,7 @@ export class OrdenCompraService {
     })
     .filter(l => l.cantidad > 0 || l.producto_id || l.descripcion);
 
-  const estado = b.estado || 'Borrador';
+  const estado = b.estado || ESTADOS_OC.BORRADOR;
   const totalEstimado = calcTotalEstimado(lineas, impMap);
 
   return ocRepo.transaction(() => {
@@ -179,7 +185,7 @@ export class OrdenCompraService {
   updateOrdenCompra(id, b = {}, user = null) {
   const ex = getOrdenCompraById(id);
   if (!ex) return false;
-  if (['Facturada', 'Cancelada'].includes(ex.orden.estado)) {
+  if ([ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA].includes(ex.orden.estado)) {
     throw new Error('No se puede modificar una Orden de Compra Facturada o Cancelada.');
   }
 
@@ -217,14 +223,19 @@ export class OrdenCompraService {
   addOrdenCompraLinea(ocId, l = {}, user = null) {
   const ex = getOrdenCompraById(ocId);
   if (!ex) throw new Error('Orden de Compra no encontrada');
-  if (['Facturada', 'Cancelada'].includes(ex.orden.estado)) {
+  if ([ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA].includes(ex.orden.estado)) {
     throw new Error('No se pueden agregar ítems a una Orden de Compra Facturada o Cancelada.');
   }
+  validateLineasImpuestos([l], { dominio: DOMINIOS_COMERCIALES.COMPRAS, impuestoRepo: this.impuestoRepo });
   const impMap = getImpuestosMap();
+  const hasExplicitImp = l.impuestos_ids !== undefined || l.impuestos_json !== undefined;
   const impIds = parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json);
   const ali = impIds.length > 0
-    ? impIds.reduce((s, id) => s + Number(impMap.get(id)?.alicuota || 0), 0)
-    : Number(l.alicuota_iva ?? 21);
+    ? impIds
+        .map(id => impMap.get(id))
+        .filter(imp => imp && (!imp.tipo || imp.tipo === TIPOS_IMPUESTO.IVA))
+        .reduce((s, imp) => s + Number(imp.alicuota || 0), 0)
+    : (hasExplicitImp ? Number(l.alicuota_iva ?? 0) : Number(l.alicuota_iva ?? 21));
   return ocRepo.transaction(() => {
     const lineaId = ocLineaRepo.create({
       orden_compra_id: Number(ocId),
@@ -248,7 +259,7 @@ export class OrdenCompraService {
   const linea = ocLineaRepo.findById(lineaId);
   if (!linea) return false;
   const oc = ocRepo.findById(linea.orden_compra_id);
-  if (!oc || ['Facturada', 'Cancelada'].includes(oc.estado)) {
+  if (!oc || [ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA].includes(oc.estado)) {
     throw new Error('No se puede editar una línea de Orden de Compra Facturada o Cancelada.');
   }
   const impMap = getImpuestosMap();
@@ -262,10 +273,14 @@ export class OrdenCompraService {
     if (patch.descuento_pct !== undefined) upd.descuento_pct = Math.max(0, Math.min(100, Number(patch.descuento_pct || 0)));
     if (patch.udm !== undefined) upd.udm = String(patch.udm || 'unidades').trim();
     if (patch.impuestos_ids !== undefined || patch.impuestos_json !== undefined) {
+      validateLineasImpuestos([patch], { dominio: DOMINIOS_COMERCIALES.COMPRAS, impuestoRepo: this.impuestoRepo });
       const impIds = parseImpuestosIds(patch.impuestos_ids ?? patch.impuestos_json);
       upd.impuestos_json = JSON.stringify(impIds);
       upd.alicuota_iva = impIds.length > 0
-        ? impIds.reduce((s, id) => s + Number(impMap.get(id)?.alicuota || 0), 0)
+        ? impIds
+            .map(id => impMap.get(id))
+            .filter(imp => imp && (!imp.tipo || imp.tipo === TIPOS_IMPUESTO.IVA))
+            .reduce((s, imp) => s + Number(imp.alicuota || 0), 0)
         : 0;
     } else if (patch.alicuota_iva !== undefined) {
       upd.alicuota_iva = Number(patch.alicuota_iva ?? 21);
@@ -282,7 +297,7 @@ export class OrdenCompraService {
   const linea = ocLineaRepo.findById(lineaId);
   if (!linea) return false;
   const oc = ocRepo.findById(linea.orden_compra_id);
-  if (!oc || ['Facturada', 'Cancelada'].includes(oc.estado)) {
+  if (!oc || [ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA].includes(oc.estado)) {
     throw new Error('No se puede eliminar una línea de Orden de Compra Facturada o Cancelada.');
   }
   return ocRepo.transaction(() => {
@@ -296,26 +311,26 @@ export class OrdenCompraService {
   enviarOrdenCompra(id, user = null) {
     const ex = this.getOrdenCompraById(id);
     if (!ex) return false;
-    OC_SM.assertTransition(ex.orden.estado, 'Enviada');
+    OC_SM.assertTransition(ex.orden.estado, ESTADOS_OC.ENVIADA);
     if (!ex.lineas.length) {
       throw new Error('La Orden de Compra debe tener al menos un ítem para enviarse.');
     }
-    this.ocRepo.update(id, { estado: 'Enviada' }, user);
+    this.ocRepo.update(id, { estado: ESTADOS_OC.ENVIADA }, user);
     return true;
   }
 
   cancelarOrdenCompra(id, user = null) {
     const ex = this.getOrdenCompraById(id);
     if (!ex) return false;
-    OC_SM.assertTransition(ex.orden.estado, 'Cancelada');
-    this.ocRepo.update(id, { estado: 'Cancelada' }, user);
+    OC_SM.assertTransition(ex.orden.estado, ESTADOS_OC.CANCELADA);
+    this.ocRepo.update(id, { estado: ESTADOS_OC.CANCELADA }, user);
     return true;
   }
 
   deleteOrdenCompra(id) {
     const oc = this.ocRepo.findById(id);
     if (!oc) return false;
-    if (!['Borrador', 'Cancelada'].includes(oc.estado)) {
+    if (![ESTADOS_OC.BORRADOR, ESTADOS_OC.CANCELADA].includes(oc.estado)) {
       throw new Error('Solo se pueden eliminar Órdenes de Compra en estado Borrador o Cancelada.');
     }
     return this.ocRepo.delete(id);
@@ -325,7 +340,7 @@ export class OrdenCompraService {
     const ex = this.getOrdenCompraById(ocId);
     if (!ex) throw new Error('Orden de Compra no encontrada');
     const oc = ex.orden;
-    OC_SM.assertTransition(oc.estado, 'Facturada');
+    OC_SM.assertTransition(oc.estado, ESTADOS_OC.FACTURADA);
     if (!ex.lineas.length) {
       throw new Error('La Orden de Compra no tiene ítems para facturar.');
     }
@@ -343,6 +358,7 @@ export class OrdenCompraService {
               udm: l.udm || 'unidades',
               precio_unitario: puNeto,
               alicuota_iva: Number(l.alicuota_iva ?? 21),
+              impuestos_ids: parseImpuestosIds(l.impuestos_json),
             };
           });
 
@@ -356,14 +372,14 @@ export class OrdenCompraService {
         punto_venta: datosFactura.punto_venta || '',
         caracter: datosFactura.caracter || 'fiscal',
         tipo_comprobante: datosFactura.tipo_comprobante || 'FA-A',
-        estado: datosFactura.estado || 'Borrador',
+        estado: datosFactura.estado || ESTADOS_COMPRA.BORRADOR,
         recibir_inmediato: Boolean(datosFactura.recibir_inmediato),
         observaciones: datosFactura.observaciones || `Facturación de ${oc.numero}`,
         lineas: lineasFactura,
       }, user);
 
       this.ocRepo.update(oc.id, {
-        estado: 'Facturada',
+        estado: ESTADOS_OC.FACTURADA,
         compra_id: compraId,
       }, user);
 

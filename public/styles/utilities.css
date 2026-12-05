@@ -484,3 +484,8 @@ padding: 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
 }
+
+.ve-sheet-group-row { cursor: pointer; background: var(--color-surface-alt, rgba(0, 0, 0, 0.02)); }
+.rich-media-img { max-width: 100%; max-height: 280px; border-radius: 6px; margin: 6px 0; display: block; }
+.rich-media-video { width: 100%; max-width: 480px; height: 260px; border: 0; border-radius: 6px; margin: 6px 0; display: block; background: var(--color-primary); }
+.rich-file-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 6px; background: var(--color-blue-bg); border: 1px solid #bfdbfe; color: var(--color-blue-dark); font-size: 0.82rem; font-weight: 500; text-decoration: none; margin: 2px 0; }

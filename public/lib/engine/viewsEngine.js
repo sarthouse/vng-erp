@@ -362,7 +362,7 @@ export function renderGanttChart(container, {
   container.innerHTML = `
     ${toolbarHtml}
     <div class="ve-gantt-wrap">
-      <div class="ve-gantt" style="--gantt-days:${totalDays};">
+      <div class="ve-gantt" data-gantt-days="${totalDays}">
         <div class="ve-gantt-header">
           <div class="ve-gantt-col-info">Orden / Etapa</div>
           <div class="ve-gantt-timeline-head">
@@ -397,9 +397,9 @@ export function renderGanttChart(container, {
                     </div>
                   </div>
                   <div class="ve-gantt-timeline-track">
-                    ${todayPct >= 0 ? `<div class="ve-gantt-today-line" style="left:${todayPct.toFixed(2)}%;" title="Hoy (${todayIso})"></div>` : ''}
-                    <div class="ve-gantt-bar ve-gantt-bar-${tone}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;" title="${esc(r.codigo || '')} · ${esc(r.plantilla_nombre || '')} (${item.startIso} → ${item.endIso}) · Avance: ${pct}%">
-                      <div class="ve-gantt-bar-fill" style="width:${pct}%;"></div>
+                    ${todayPct >= 0 ? `<div class="ve-gantt-today-line" data-left="${todayPct.toFixed(2)}%" title="Hoy (${todayIso})"></div>` : ''}
+                    <div class="ve-gantt-bar ve-gantt-bar-${tone}" data-left="${leftPct.toFixed(2)}%" data-width="${widthPct.toFixed(2)}%" title="${esc(r.codigo || '')} · ${esc(r.plantilla_nombre || '')} (${item.startIso} → ${item.endIso}) · Avance: ${pct}%">
+                      <div class="ve-gantt-bar-fill" data-width="${pct}%"></div>
                       <span class="ve-gantt-bar-label">${esc(r.codigo || '')} · ${r.cantidad || 0} u. (${pct}%)</span>
                     </div>
                   </div>
@@ -420,8 +420,8 @@ export function renderGanttChart(container, {
                         `}
                       </div>
                       <div class="ve-gantt-timeline-track">
-                        ${todayPct >= 0 ? `<div class="ve-gantt-today-line" style="left:${todayPct.toFixed(2)}%;"></div>` : ''}
-                        <div class="ve-gantt-bar ve-gantt-bar-sub ve-gantt-bar-${sTone}" style="left:${sLeft.toFixed(2)}%;width:${sWidth.toFixed(2)}%;" title="${esc(sr.nombre)} (${fmtShort(sub.startIso)} → ${fmtShort(sub.endIso)}) · ${esc(sr.estado)}">
+                        ${todayPct >= 0 ? `<div class="ve-gantt-today-line" data-left="${todayPct.toFixed(2)}%"></div>` : ''}
+                        <div class="ve-gantt-bar ve-gantt-bar-sub ve-gantt-bar-${sTone}" data-left="${sLeft.toFixed(2)}%" data-width="${sWidth.toFixed(2)}%" title="${esc(sr.nombre)} (${fmtShort(sub.startIso)} → ${fmtShort(sub.endIso)}) · ${esc(sr.estado)}">
                           <span class="ve-gantt-bar-label">${esc(sr.nombre)} (${fmtShort(sub.startIso)}-${fmtShort(sub.endIso)})</span>
                         </div>
                       </div>
@@ -442,6 +442,16 @@ export function renderGanttChart(container, {
       </div>
     </div>
   `;
+
+  container.querySelectorAll('.ve-gantt[data-gantt-days]').forEach((el) => {
+    el.style.setProperty('--gantt-days', el.dataset.ganttDays);
+  });
+  container.querySelectorAll('[data-left]').forEach((el) => {
+    el.style.left = el.dataset.left;
+  });
+  container.querySelectorAll('[data-width]').forEach((el) => {
+    el.style.width = el.dataset.width;
+  });
 
   container.querySelectorAll('[data-gantt-toggle]').forEach(btn => {
     btn.addEventListener('click', () => {

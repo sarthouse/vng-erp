@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_IMPUESTO } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate, renderActionBtn } from '../../lib/format.js';
 import { mountPageView, renderSpreadsheetTable, renderDataTable, showConfirmModal } from '../../lib/engine/index.js';
 
@@ -342,7 +343,7 @@ export async function renderLibrosFiscalesView() {
       defaultNewRow: () => ({
         cuit: '',
         jurisdiccion_codigo: '902',
-        tipo: 'percepcion',
+        tipo: TIPOS_IMPUESTO.PERCEPCION,
         alicuota: 3.0,
         origen: 'manual',
       }),

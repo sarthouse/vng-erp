@@ -1,19 +1,27 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_ORDEN, ESTADOS_ETAPA, ESTADOS_OP_STOCK } from '../../core/stateMachine.js';
+import {
+  createStateMachine,
+  ESTADOS_ORDEN,
+  ESTADOS_ETAPA,
+  ESTADOS_OP_STOCK,
+  REFERENCIAS_TIPO,
+  TIPOS_OPERACION_STOCK,
+  CARACTERES_DOCUMENTO,
+} from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 export const ORDEN_SM = createStateMachine({
-  Borrador: ['Planificada', 'En Proceso', 'Completada', 'Cancelada'],
-  Planificada: ['En Proceso', 'Completada', 'Cancelada'],
-  'En Proceso': ['Completada', 'Cancelada'],
-  Completada: [],
-  Cancelada: [],
+  [ESTADOS_ORDEN.BORRADOR]: [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO, ESTADOS_ORDEN.COMPLETADA, ESTADOS_ORDEN.CANCELADA],
+  [ESTADOS_ORDEN.PLANIFICADA]: [ESTADOS_ORDEN.EN_PROCESO, ESTADOS_ORDEN.COMPLETADA, ESTADOS_ORDEN.CANCELADA],
+  [ESTADOS_ORDEN.EN_PROCESO]: [ESTADOS_ORDEN.COMPLETADA, ESTADOS_ORDEN.CANCELADA],
+  [ESTADOS_ORDEN.COMPLETADA]: [],
+  [ESTADOS_ORDEN.CANCELADA]: [],
 }, { label: 'Orden de Producción' });
 
 export const ETAPA_SM = createStateMachine({
-  Pendiente: ['En Proceso', 'Completada'],
-  'En Proceso': ['Completada', 'Pendiente'],
-  Completada: [],
+  [ESTADOS_ETAPA.PENDIENTE]: [ESTADOS_ETAPA.EN_PROCESO, ESTADOS_ETAPA.COMPLETADA],
+  [ESTADOS_ETAPA.EN_PROCESO]: [ESTADOS_ETAPA.COMPLETADA, ESTADOS_ETAPA.PENDIENTE],
+  [ESTADOS_ETAPA.COMPLETADA]: [],
 }, { label: 'Etapa de Producción' });
 import { getEmpresaConfig, resolveNumeroDocumento } from '../config/configService.js';
 import { getActiveRecetaForPlantilla } from './recetaService.js';
@@ -253,12 +261,12 @@ export class ProduccionService {
     }
   }
 
-  const opIds = operacionStockRepo.query().select('id').where('referencia_tipo', 'orden').where('referencia_id', id).all().map(o => o.id);
+  const opIds = operacionStockRepo.query().select('id').where('referencia_tipo', REFERENCIAS_TIPO.ORDEN).where('referencia_id', id).all().map(o => o.id);
   const movLegacy = movimientoStockRepo.query('ms')
     .select('ms.*, p.nombre as producto_nombre, pt.udm')
     .innerJoin('productos', 'p', 'p.id', 'ms.producto_id')
     .innerJoin('v_plantillas', 'pt', 'pt.id', 'p.plantilla_id')
-    .where('ms.referencia_tipo', 'orden_produccion')
+    .where('ms.referencia_tipo', REFERENCIAS_TIPO.ORDEN_PRODUCCION)
     .where('ms.referencia_id', id)
     .orderBy('ms.id', 'DESC')
     .all();
@@ -267,7 +275,7 @@ export class ProduccionService {
       .select('ms.*, p.nombre as producto_nombre, pt.udm')
       .innerJoin('productos', 'p', 'p.id', 'ms.producto_id')
       .innerJoin('v_plantillas', 'pt', 'pt.id', 'p.plantilla_id')
-      .where('ms.referencia_tipo', 'operacion_stock')
+      .where('ms.referencia_tipo', REFERENCIAS_TIPO.OPERACION_STOCK)
       .whereIn('ms.referencia_id', opIds)
       .orderBy('ms.id', 'DESC')
       .all()
@@ -338,7 +346,7 @@ export class ProduccionService {
       pedido_id: b.pedido_id ? Number(b.pedido_id) : null,
       plantilla_id: plantillaId,
       receta_id: recetaId,
-      estado: b.estado || 'Planificada',
+      estado: b.estado || ESTADOS_ORDEN.PLANIFICADA,
       fecha_inicio: fechaInicio,
       fecha_objetivo: fechaObjetivo,
       notas: (b.notas || '').trim(),
@@ -360,7 +368,7 @@ export class ProduccionService {
         orden_num: ec.orden,
         taller_id: ec.taller_id || null,
         plan_cuenta_id: ec.plan_cuenta_id || null,
-        estado: 'Pendiente',
+        estado: ESTADOS_ETAPA.PENDIENTE,
         fecha_inicio_est: win.inicio,
         fecha_fin_est: win.fin,
         costo_estimado: costoEst,
@@ -394,9 +402,9 @@ export class ProduccionService {
     contacto_id: tallerId,
     orden_id: orden.id,
     fecha,
-    caracter: 'interno',
+    caracter: CARACTERES_DOCUMENTO.INTERNO,
     tipo_comprobante: 'INT',
-    estado: 'Confirmado',
+    estado: ESTADOS_OP_STOCK.CONFIRMADO,
     observaciones: `Imputación automática etapa "${etapa.nombre}" (${orden.codigo})`,
     lineas: [{
       descripcion: `${orden.codigo} · Etapa ${etapa.nombre}`,
@@ -433,12 +441,12 @@ export class ProduccionService {
   return ordenRepo.transaction(() => {
     let fechaInicioReal = b.fecha_inicio_real !== undefined ? b.fecha_inicio_real : etapa.fecha_inicio_real;
     let fechaFinReal = b.fecha_fin_real !== undefined ? b.fecha_fin_real : etapa.fecha_fin_real;
-    if (newEstado === 'En Proceso' && !fechaInicioReal) fechaInicioReal = today;
-    if (newEstado === 'Completada' && !fechaFinReal) fechaFinReal = today;
+    if (newEstado === ESTADOS_ETAPA.EN_PROCESO && !fechaInicioReal) fechaInicioReal = today;
+    if (newEstado === ESTADOS_ETAPA.COMPLETADA && !fechaFinReal) fechaFinReal = today;
 
     const nextMerma = b.cantidad_merma !== undefined ? Math.max(0, Number(b.cantidad_merma) || 0) : (Number(etapa.cantidad_merma) || 0);
     let nextProducida = b.cantidad_producida !== undefined ? Math.max(0, Number(b.cantidad_producida) || 0) : (Number(etapa.cantidad_producida) || 0);
-    if (newEstado === 'Completada' && b.cantidad_producida === undefined && nextProducida === 0) {
+    if (newEstado === ESTADOS_ETAPA.COMPLETADA && b.cantidad_producida === undefined && nextProducida === 0) {
       const obj = Number(etapa.cantidad_objetivo) || Number(ordenLineaRepo.query().where('orden_id', orden.id).sum('cantidad') || 0);
       nextProducida = Math.max(0, obj - nextMerma);
     }
@@ -446,7 +454,7 @@ export class ProduccionService {
     const nextNotas = b.notas !== undefined ? String(b.notas || '').trim() : (etapa.notas || '');
 
     let stockConsumido = etapa.stock_consumido;
-    if (newEstado === 'Completada' && !stockConsumido) {
+    if (newEstado === ESTADOS_ETAPA.COMPLETADA && !stockConsumido) {
       const ordenLineas = ordenLineaRepo.query('ol')
         .select('ol.*, p.combinacion_json')
         .innerJoin('productos', 'p', 'p.id', 'ol.producto_id')
@@ -461,7 +469,7 @@ export class ProduccionService {
     const nextPlanCuentaId = b.plan_cuenta_id !== undefined ? (b.plan_cuenta_id ? Number(b.plan_cuenta_id) : null) : (etapa.plan_cuenta_id || null);
     let nextCompraId = etapa.compra_id || null;
 
-    if (newEstado === 'Completada' && nextTallerId && nextCostoReal > 0 && !nextCompraId) {
+    if (newEstado === ESTADOS_ETAPA.COMPLETADA && nextTallerId && nextCostoReal > 0 && !nextCompraId) {
       nextCompraId = this._imputarCompraTallerEtapa({
         orden,
         etapa,
@@ -526,35 +534,35 @@ export class ProduccionService {
   deleteOrden(id, user = null) {
     const existing = this.ordenRepo.findById(id);
     if (!existing) return false;
-    if (!['Borrador', 'Planificada', 'Cancelada'].includes(existing.estado)) {
+    if (![ESTADOS_ORDEN.BORRADOR, ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.CANCELADA].includes(existing.estado)) {
       throw new Error('No se puede eliminar una orden en proceso o completada; cancelala primero.');
     }
     const opsConfirmadas = this.operacionStockRepo.query()
-      .where('referencia_tipo', 'orden')
+      .where('referencia_tipo', REFERENCIAS_TIPO.ORDEN)
       .where('referencia_id', Number(id))
-      .where('estado', 'Confirmado')
+      .where('estado', ESTADOS_OP_STOCK.CONFIRMADO)
       .count();
     if (opsConfirmadas > 0) {
       throw new Error('No se puede eliminar una orden con operaciones de stock confirmadas; cancelala para revertirlas.');
     }
     const comprasConfirmadas = this.compraRepo.query()
       .where('orden_id', Number(id))
-      .where('estado', 'Confirmado')
+      .where('estado', ESTADOS_OP_STOCK.CONFIRMADO)
       .count();
     if (comprasConfirmadas > 0) {
       throw new Error('No se puede eliminar una orden con compras confirmadas asociadas.');
     }
     return this.ordenRepo.transaction(() => {
       const opsBorrador = this.operacionStockRepo.query()
-        .where('referencia_tipo', 'orden')
+        .where('referencia_tipo', REFERENCIAS_TIPO.ORDEN)
         .where('referencia_id', Number(id))
-        .where('estado', 'Borrador')
+        .where('estado', ESTADOS_OP_STOCK.BORRADOR)
         .all();
       for (const op of opsBorrador) deleteOperacionStock(op.id);
 
       const comprasBorrador = this.compraRepo.query()
         .where('orden_id', Number(id))
-        .where('estado', 'Borrador')
+        .where('estado', ESTADOS_OP_STOCK.BORRADOR)
         .all();
       for (const cmp of comprasBorrador) deleteCompra(cmp.id, user);
 
@@ -567,17 +575,17 @@ export class ProduccionService {
   cancelarOrden(id, user = null) {
     const existing = this.ordenRepo.findById(id);
     if (!existing) return false;
-    ORDEN_SM.assertTransition(existing.estado, 'Cancelada');
+    ORDEN_SM.assertTransition(existing.estado, ESTADOS_ORDEN.CANCELADA);
     const comprasConf = this.compraRepo.query()
       .where('orden_id', Number(id))
-      .where('estado', 'Confirmado')
+      .where('estado', ESTADOS_OP_STOCK.CONFIRMADO)
       .count();
     if (comprasConf > 0) {
       throw new Error('La orden tiene compras confirmadas de talleres asociadas; anulalas antes de cancelar la orden');
     }
     return this.ordenRepo.transaction(() => {
     const ops = operacionStockRepo.query()
-      .where('referencia_tipo', 'orden')
+      .where('referencia_tipo', REFERENCIAS_TIPO.ORDEN)
       .where('referencia_id', Number(id))
       .all();
     for (const op of ops) {
@@ -628,7 +636,7 @@ export class ProduccionService {
   const ordenes = ordenRepo.query('op')
     .select('op.*, pt.nombre as plantilla_nombre')
     .innerJoin('producto_plantillas', 'pt', 'pt.id', 'op.plantilla_id')
-    .whereIn('op.estado', ['Planificada', 'En Proceso'])
+    .whereIn('op.estado', [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO])
     .orderBy('op.fecha_inicio', 'ASC')
     .all();
 
@@ -778,8 +786,8 @@ export class ProduccionService {
   const entregas = operacionStockRepo.query('os')
     .select("os.id, os.numero, os.fecha, os.estado, os.contacto_id, os.referencia_tipo, os.referencia_id, os.motivo, COALESCE(c.nombre, 'Sin cliente') as contacto_nombre")
     .leftJoin('contactos', 'c', 'c.id', 'os.contacto_id')
-    .where('os.tipo', 'entrega')
-    .where('os.estado', 'Borrador')
+    .where('os.tipo', TIPOS_OPERACION_STOCK.ENTREGA)
+    .where('os.estado', ESTADOS_OP_STOCK.BORRADOR)
     .orderBy('os.fecha', 'ASC')
     .orderBy('os.id', 'ASC')
     .all();
@@ -806,7 +814,7 @@ export class ProduccionService {
   const ordenes = ordenRepo.query('op')
     .select("op.id, op.codigo, op.fecha_inicio, op.fecha_objetivo, op.estado, COALESCE(pt.nombre, '') as plantilla_nombre")
     .innerJoin('producto_plantillas', 'pt', 'pt.id', 'op.plantilla_id')
-    .whereIn('op.estado', ['Planificada', 'En Proceso'])
+    .whereIn('op.estado', [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO])
     .orderBy('op.fecha_objetivo', 'ASC')
     .orderBy('op.id', 'DESC')
     .all();

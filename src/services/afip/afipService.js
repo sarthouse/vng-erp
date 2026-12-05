@@ -4,12 +4,14 @@ import { DB_DIR } from '../../db.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { getActiveEmpresaId } from '../../core/empresaContext.js';
 import { MODELS } from '../../db/models.js';
+import { CARACTERES_DOCUMENTO, CLASES_DOCUMENTO, TIPOS_DOCUMENTO_IDENTIDAD } from '../../core/stateMachine.js';
 import {
   generateKeyAndCsr,
   signLoginTicketRequest,
   parseCertificateInfo,
 } from './afipCrypto.js';
-import { validateComprobanteFiscal } from './fiscalRules.js';
+import { validateComprobanteFiscal, getMonedaAfipCode } from './fiscalRules.js';
+import { ESTADOS_VENTA } from '../../core/stateMachine.js';
 
 const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
 const empresasRepo = new BaseRepository({ model: MODELS.empresas });
@@ -441,7 +443,7 @@ function fromAfipDate(yyyymmdd) {
 export async function emitirFacturaAfip(ventaId) {
   const venta = ventaRepo.findById(ventaId);
   if (!venta) throw new Error('Venta no encontrada');
-  if (venta.caracter !== 'fiscal') {
+  if (venta.caracter !== CARACTERES_DOCUMENTO.FISCAL) {
     throw new Error('Solo los comprobantes con carácter Fiscal pueden solicitar CAE en AFIP');
   }
   if (venta.cae) {
@@ -471,7 +473,7 @@ export async function emitirFacturaAfip(ventaId) {
     tipoComprobante: venta.tipo_comprobante,
     emisorCondIva: empIva,
     receptorCondIva: contacto.condicion_iva || 'Consumidor Final',
-    estado: 'Confirmada',
+    estado: ESTADOS_VENTA.CONFIRMADA,
   });
 
   const docNroDigits = String(contacto.cuit || '').replace(/\D/g, '');
@@ -544,7 +546,7 @@ export async function emitirFacturaAfip(ventaId) {
 
   // Comprobante asociado para NC / ND
   let cbtesAsocXml = '';
-  if ((venta.clase_documento === 'nota_credito' || venta.clase_documento === 'nota_debito') && venta.comprobante_origen_id) {
+  if ((venta.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO || venta.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO) && venta.comprobante_origen_id) {
     const orig = ventaRepo.query().select('tipo_comprobante', 'punto_venta', 'numero', 'fecha').where('id', Number(venta.comprobante_origen_id)).get();
     if (orig) {
       const origTipo = AFIP_CBTE_TIPO[orig.tipo_comprobante] || cbteTipo;
@@ -596,8 +598,8 @@ export async function emitirFacturaAfip(ventaId) {
     `            <ar:ImpOpEx>${impOpEx.toFixed(2)}</ar:ImpOpEx>`,
     `            <ar:ImpTrib>${impTrib.toFixed(2)}</ar:ImpTrib>`,
     `            <ar:ImpIVA>${impIva.toFixed(2)}</ar:ImpIVA>`,
-    '            <ar:MonId>PES</ar:MonId>',
-    '            <ar:MonCotiz>1</ar:MonCotiz>',
+    `            <ar:MonId>${getMonedaAfipCode(venta.moneda)}</ar:MonId>`,
+    `            <ar:MonCotiz>${Number(venta.tipo_cambio || 1) > 0 ? Number(venta.tipo_cambio || 1) : 1}</ar:MonCotiz>`,
     `            <ar:CondicionIVAReceptorId>${condIvaId}</ar:CondicionIVAReceptorId>`,
     cbtesAsocXml,
     ivaXml,
@@ -649,11 +651,13 @@ export async function emitirFacturaAfip(ventaId) {
     cae,
     cae_vto: caeFchVto,
     numero: numeroOficial,
+    afip_entorno: entorno,
   });
 
   return {
     cae,
     cae_vto: caeFchVto,
+    entorno,
     cbte_nro: cbteNro,
     punto_venta: pvPad,
     cbte_tipo: cbteTipo,
@@ -731,7 +735,7 @@ export async function consultarPadronAfip(cuitInput) {
   return {
     cuit: cuitFmt,
     cuit_raw: cuitPersona,
-    tipo_documento: 'CUIT',
+    tipo_documento: TIPOS_DOCUMENTO_IDENTIDAD.CUIT,
     nombre: nombreCompleto,
     razon_social: nombreCompleto,
     condicion_iva: condicionIva,
@@ -866,7 +870,7 @@ export async function constatarComprobanteAfip(params) {
 export async function constatarCompraAfip(compraId) {
   const compra = compraRepo.findById(compraId);
   if (!compra) throw new Error('Compra no encontrada');
-  if (compra.caracter !== 'fiscal') {
+  if (compra.caracter !== CARACTERES_DOCUMENTO.FISCAL) {
     throw new Error('Solo las compras fiscales pueden constatarse en AFIP (WSCDC)');
   }
   const prov = contactoRepo.query().select('cuit', 'nombre').where('id', Number(compra.contacto_id)).get();
@@ -886,6 +890,7 @@ export async function constatarCompraAfip(compraId) {
     });
     const fechaNow = new Date().toISOString().slice(0, 19).replace('T', ' ');
     compraRepo.update(compraId, {
+      afip_entorno: res.entorno || getAfipEntorno(),
       afip_constatado: 1,
       afip_constatado_fecha: fechaNow,
       afip_constatado_obs: res.obs_texto || '',
@@ -893,6 +898,7 @@ export async function constatarCompraAfip(compraId) {
     return { ...res, fecha: fechaNow };
   } catch (err) {
     compraRepo.update(compraId, {
+      afip_entorno: getAfipEntorno(),
       afip_constatado: 0,
       afip_constatado_obs: String(err.message || '').slice(0, 500),
     });
@@ -959,7 +965,7 @@ export function listAfipXmlLogs({ entidad_tipo, entidad_id, entorno } = {}) {
   const qb = afipXmlLogRepo.query()
     .select(
       'id', 'entorno', 'servicio', 'operacion', 'entidad_tipo', 'entidad_id', 'referencia',
-      'resultado', 'cae', 'archivo_req', 'archivo_res', 'created_at'
+      'resultado', 'cae', 'observaciones_json', 'error_msg', 'archivo_req', 'archivo_res', 'created_at'
     )
     .orderBy('id', 'DESC')
     .limit(100);
@@ -988,7 +994,7 @@ export class AfipService {
     const qb = this.afipXmlLogRepo.query()
       .select(
         'id', 'entorno', 'servicio', 'operacion', 'entidad_tipo', 'entidad_id', 'referencia',
-        'resultado', 'cae', 'archivo_req', 'archivo_res', 'created_at'
+        'resultado', 'cae', 'observaciones_json', 'error_msg', 'archivo_req', 'archivo_res', 'created_at'
       )
       .orderBy('id', 'DESC')
       .limit(100);

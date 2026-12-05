@@ -14,10 +14,19 @@ export async function api(url, options = {}) {
   ) {
     opts.body = JSON.stringify(opts.body);
   }
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-    ...opts,
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      ...opts,
+    });
+  } catch (fetchErr) {
+    const err = new Error('Sin conexión con el servidor. Verificá que el servidor esté activo e intentá nuevamente.');
+    err.status = 0;
+    err.isNetworkError = true;
+    err.cause = fetchErr;
+    throw err;
+  }
   if (res.status === 401 && !url.startsWith('/api/auth/') && typeof onUnauthorizedCb === 'function') {
     onUnauthorizedCb();
   }

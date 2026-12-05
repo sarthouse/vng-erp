@@ -206,17 +206,17 @@ test('tareaService ejecuta CRUD completo, transiciones de estado y listado filtr
 
 test('Remito PDF: letra X sin CAI, letra R con CAI, fechas dd/mm/aaaa, datos cliente y Recibido Conforme', () => {
   const emp = {
-    razon_social: 'Tiago Gabriel Sarthou',
-    nombre_fantasia: 'VAGNER',
+    razon_social: 'Empresa Demo SRL',
+    nombre_fantasia: 'DEMO',
     cuit: '20449379587',
     condicion_iva: 'Monotributo',
     inicio_actividades: '2026-10-01',
-    direccion: 'Gregorio de Laferrere 2728 PB 3',
+    direccion: 'Av. Demo 1234',
     localidad: 'CABA',
     provincia: 'Ciudad Autónoma de Buenos Aires',
     codigo_postal: '1406',
     telefono: '1153056615',
-    email: 'shop@vagner.ar',
+    email: 'shop@demo.example.com',
     print_formato: 'A4',
     print_copias: 'original',
   };

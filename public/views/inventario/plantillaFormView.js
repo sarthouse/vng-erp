@@ -1,16 +1,18 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_PLAN_CUENTA, TIPOS_PRODUCTO, TIPOS_IMPUESTO, DOMINIOS_COMERCIALES, CARACTERES_DOCUMENTO, LENGUAJES_IMPRESION } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtNum, compressImageToDataUrl, mountRichEditor, renderActionBtn } from '../../lib/format.js';
 import { navigate } from '../../router.js';
 import { mountMultiSelect, quickCreateProveedor, quickCreateCategoria } from '../../lib/autocomplete.js';
-import { mountViewSchema, renderDataTable, renderSpreadsheetTable } from '../../lib/engine/index.js';
-import { fetchCustomFieldDefs, renderCustomFieldsSection } from '../../lib/customFieldsHelper.js';
+import { mountViewSchema, renderDataTable, renderSpreadsheetTable, showFormModal } from '../../lib/engine/index.js';
+import { generateEan13, printEtiquetasRapido } from '../../lib/barcodeScanner.js';
+import { fetchCustomFieldDefs, renderCustomFieldsSection, withCustomFieldColumns, isCustomFieldKey, extractCustomFieldPatch } from '../../lib/customFieldsHelper.js';
 import { openAjusteStockModal } from '../../lib/ajusteStockModal.js';
 
 export async function renderPlantillaFormView({ id } = {}) {
   const root = document.getElementById('app-view');
   const isEdit = Boolean(id);
 
-  const [config, todosImpuestos, proveedores, existing, planCuentas, tarifasCompra, listasPrecios, lpItemsPlantilla, historialPrecios, pltCfDefs] = await Promise.all([
+  const [config, todosImpuestos, proveedores, existing, planCuentas, tarifasCompra, listasPrecios, lpItemsPlantilla, historialPrecios, pltCfDefs, prodCfDefs, wooConfig] = await Promise.all([
     api('/api/config'),
     api('/api/impuestos?solo_activos=1').catch(() => []),
     api('/api/contactos?es_proveedor=1'),
@@ -21,10 +23,12 @@ export async function renderPlantillaFormView({ id } = {}) {
     isEdit ? api(`/api/listas-precios/items?plantilla_id=${id}`).catch(() => []) : Promise.resolve([]),
     isEdit ? api(`/api/plantillas/${id}/historial-precios`).catch(() => []) : Promise.resolve([]),
     fetchCustomFieldDefs('producto_plantillas'),
+    fetchCustomFieldDefs('productos'),
+    isEdit ? api('/api/woo/config').catch(() => null) : Promise.resolve(null),
   ]);
   const cuentasImputables = (planCuentas || []).filter(c => c.activo !== 0 && c.imputable !== 0);
-  const cuentasIngreso = cuentasImputables.filter(c => c.tipo === 'ingreso');
-  const cuentasEgreso = cuentasImputables.filter(c => c.tipo === 'egreso' || c.tipo === 'activo');
+  const cuentasIngreso = cuentasImputables.filter(c => c.tipo === TIPOS_PLAN_CUENTA.INGRESO);
+  const cuentasEgreso = cuentasImputables.filter(c => c.tipo === TIPOS_PLAN_CUENTA.EGRESO || c.tipo === TIPOS_PLAN_CUENTA.ACTIVO);
 
   const categorias = config.categorias || [];
   const unidades = config.unidades || [];
@@ -33,14 +37,14 @@ export async function renderPlantillaFormView({ id } = {}) {
   const defaultIvaCompra = Number(config.empresa?.alicuota_iva_compras_defecto ?? config.empresa?.alicuota_iva_defecto ?? 21);
 
   const impuestosVentaOpts = (todosImpuestos || [])
-    .filter(i => i.aplica_a === 'ventas' || i.aplica_a === 'ambos' || !i.aplica_a)
+    .filter(i => i.aplica_a === DOMINIOS_COMERCIALES.VENTAS || i.aplica_a === CARACTERES_DOCUMENTO.AMBOS || !i.aplica_a)
     .map(i => ({ value: String(i.id), label: `${i.nombre} (${i.alicuota_defecto}%)`, sublabel: i.tipo?.toUpperCase(), raw: i }));
   const impuestosCompraOpts = (todosImpuestos || [])
-    .filter(i => i.aplica_a === 'compras' || i.aplica_a === 'ambos' || !i.aplica_a)
+    .filter(i => i.aplica_a === DOMINIOS_COMERCIALES.COMPRAS || i.aplica_a === CARACTERES_DOCUMENTO.AMBOS || !i.aplica_a)
     .map(i => ({ value: String(i.id), label: `${i.nombre} (${i.alicuota_defecto}%)`, sublabel: i.tipo?.toUpperCase(), raw: i }));
 
-  const defaultVentaIvaTax = (todosImpuestos || []).find(i => i.tipo === 'iva' && Number(i.alicuota_defecto) === defaultIva && (i.aplica_a === 'ventas' || i.aplica_a === 'ambos'));
-  const defaultCompraIvaTax = (todosImpuestos || []).find(i => i.tipo === 'iva' && Number(i.alicuota_defecto) === defaultIvaCompra && (i.aplica_a === 'compras' || i.aplica_a === 'ambos'));
+  const defaultVentaIvaTax = (todosImpuestos || []).find(i => i.tipo === TIPOS_IMPUESTO.IVA && Number(i.alicuota_defecto) === defaultIva && (i.aplica_a === DOMINIOS_COMERCIALES.VENTAS || i.aplica_a === CARACTERES_DOCUMENTO.AMBOS));
+  const defaultCompraIvaTax = (todosImpuestos || []).find(i => i.tipo === TIPOS_IMPUESTO.IVA && Number(i.alicuota_defecto) === defaultIvaCompra && (i.aplica_a === DOMINIOS_COMERCIALES.COMPRAS || i.aplica_a === CARACTERES_DOCUMENTO.AMBOS));
 
   const qs = new URLSearchParams(window.location.search);
   const preFabrica = qs.get('se_fabrica') === '1';
@@ -50,7 +54,7 @@ export async function renderPlantillaFormView({ id } = {}) {
     nombre: '',
     codigo: '',
     descripcion: '',
-    tipo: 'almacenable',
+    tipo: TIPOS_PRODUCTO.ALMACENABLE,
     categoria: preFabrica ? (categorias.find(c => /modelo/i.test(c.nombre))?.nombre || categorias[0]?.nombre || 'Otros insumos') : (categorias[0]?.nombre || 'Otros insumos'),
     udm: preFabrica ? (unidades.find(u => /par/i.test(u.nombre))?.nombre || unidades[0]?.nombre || 'unidades') : (unidades[0]?.nombre || 'unidades'),
     alicuota_iva: defaultIva,
@@ -130,7 +134,11 @@ export async function renderPlantillaFormView({ id } = {}) {
           <h2>Productos / Variantes (${variantes.length})</h2>
           <span class="muted text-sm">Editá celdas directamente o pegá desde Excel; el stock físico es solo lectura (calculado desde Operaciones de Stock y quants por ubicación/lote).</span>
         </div>
-        <a href="/operaciones-stock" data-link class="btn btn-sm">Operar Stock</a>
+        <div class="flex gap-sm flex-wrap">
+          <button type="button" class="btn btn-sm" id="btn-pt-gen-ean13">Generar EAN-13 faltantes</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-pt-print-labels">Imprimir Etiquetas</button>
+          <a href="/operaciones-stock" data-link class="btn btn-sm">Operar Stock</a>
+        </div>
       </div>
       <div id="pt-variantes-sheet"></div>
     </div>
@@ -236,8 +244,8 @@ export async function renderPlantillaFormView({ id } = {}) {
 
     const impVentaIds = (formState.impuestos_venta_ids || []).map(Number).filter(n => n > 0);
     const impCompraIds = (formState.impuestos_compra_ids || []).map(Number).filter(n => n > 0);
-    const selectedVentaIva = (todosImpuestos || []).find(i => impVentaIds.includes(Number(i.id)) && i.tipo === 'iva');
-    const selectedCompraIva = (todosImpuestos || []).find(i => impCompraIds.includes(Number(i.id)) && i.tipo === 'iva');
+    const selectedVentaIva = (todosImpuestos || []).find(i => impVentaIds.includes(Number(i.id)) && i.tipo === TIPOS_IMPUESTO.IVA);
+    const selectedCompraIva = (todosImpuestos || []).find(i => impCompraIds.includes(Number(i.id)) && i.tipo === TIPOS_IMPUESTO.IVA);
 
     const payload = {
       codigo: String(formState.codigo || '').trim(),
@@ -302,6 +310,18 @@ export async function renderPlantillaFormView({ id } = {}) {
         ...(isEdit ? [
           { label: 'Ajustar / Cargar Stock', onClick: () => openAjusteStockModal({ plantillaId: id, onSaved: () => renderPlantillaFormView({ id }) }) },
           { label: 'Operar Stock', href: '/operaciones-stock' },
+          ...(Number(wooConfig?.activo) === 1 ? [{
+            label: pt.woo_id ? 'Sincronizar con Woo' : 'Publicar en Woo',
+            onClick: async () => {
+              try {
+                await api(`/api/woo/productos/${id}/exportar`, { method: 'POST', body: '{}' });
+                toast(pt.woo_id ? 'Sincronizado con WooCommerce' : 'Publicado en WooCommerce');
+                await renderPlantillaFormView({ id });
+              } catch (err) {
+                toast(err.message || 'Error al sincronizar con WooCommerce', true);
+              }
+            },
+          }] : []),
           { label: '+ Nueva Plantilla', href: '/plantillas/nueva' },
         ] : []),
       ],
@@ -604,12 +624,13 @@ export async function renderPlantillaFormView({ id } = {}) {
       );
 
       const variantesSheetEl = root.querySelector('#pt-variantes-sheet');
-      if (variantesSheetEl) {
+      const renderVariantesSheet = () => {
+        if (!variantesSheetEl) return;
         renderSpreadsheetTable(variantesSheetEl, {
           rows: variantes || [],
           emptyText: 'Sin variantes generadas.',
           getRowId: (v) => v.id,
-          columns: [
+          columns: withCustomFieldColumns('productos', [
             {
               key: 'nombre',
               label: 'Variante',
@@ -667,6 +688,14 @@ export async function renderPlantillaFormView({ id } = {}) {
               render: (v) => `<strong>${fmtNum(v.stock || 0)}</strong> <span class="muted sx-978ebc">${esc(pt.udm || '')}</span>`,
             },
             {
+              key: 'stock_futuro',
+              label: 'Stock Futuro',
+              type: 'readonly',
+              align: 'right',
+              nowrap: true,
+              render: (v) => `<span class="muted">${fmtNum(v.stock_futuro ?? v.stock ?? 0)}</span>`,
+            },
+            {
               key: 'stock_minimo',
               label: 'Stock Mín.',
               type: 'number',
@@ -675,20 +704,35 @@ export async function renderPlantillaFormView({ id } = {}) {
               min: 0,
               render: (v) => fmtNum(v.stock_minimo || 0),
             },
-          ],
-          onCellChange: async ({ row }) => {
+            {
+              key: 'woo_backorders',
+              label: 'Reservas Woo',
+              type: 'select',
+              options: [
+                { value: 'no', label: 'No permitir' },
+                { value: 'notify', label: 'Avisar reserva' },
+                { value: 'yes', label: 'Permitir' },
+              ],
+              render: (v) => v.woo_backorders === 'notify' ? 'Avisar reserva' : (v.woo_backorders === 'yes' ? 'Permitir' : 'No permitir'),
+            },
+          ], prodCfDefs, () => true),
+          onCellChange: async ({ row, key, value }) => {
             if (!row?.id) return;
             try {
+              const payload = isCustomFieldKey(key)
+                ? { custom_fields: extractCustomFieldPatch(key, value) }
+                : {
+                    sku: String(row.sku || '').trim(),
+                    codigo_barras: String(row.codigo_barras || '').trim(),
+                    costo: Number(row.costo) || 0,
+                    precio: Number(row.precio) || 0,
+                    minimo_compra: Number(row.minimo_compra) || 0,
+                    stock_minimo: Number(row.stock_minimo) || 0,
+                    woo_backorders: row.woo_backorders || 'no',
+                  };
               await api(`/api/productos/${row.id}`, {
                 method: 'PUT',
-                body: JSON.stringify({
-                  sku: String(row.sku || '').trim(),
-                  codigo_barras: String(row.codigo_barras || '').trim(),
-                  costo: Number(row.costo) || 0,
-                  precio: Number(row.precio) || 0,
-                  minimo_compra: Number(row.minimo_compra) || 0,
-                  stock_minimo: Number(row.stock_minimo) || 0,
-                }),
+                body: JSON.stringify(payload),
               });
               toast('Variante guardada');
             } catch (err) {
@@ -697,7 +741,85 @@ export async function renderPlantillaFormView({ id } = {}) {
             }
           },
         });
-      }
+      };
+      renderVariantesSheet();
+
+      root.querySelector('#btn-pt-gen-ean13')?.addEventListener('click', async () => {
+        const pendientes = (variantes || []).filter((v) => v.id && !String(v.codigo_barras || '').trim());
+        if (!pendientes.length) {
+          toast('Todas las variantes ya tienen código de barras');
+          return;
+        }
+        try {
+          for (const v of pendientes) {
+            const ean = generateEan13(v.id);
+            await api(`/api/productos/${v.id}`, {
+              method: 'PUT',
+              body: JSON.stringify({ codigo_barras: ean }),
+            });
+            v.codigo_barras = ean;
+          }
+          renderVariantesSheet();
+          toast(`${pendientes.length} código(s) EAN-13 generados`);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+
+      root.querySelector('#btn-pt-print-labels')?.addEventListener('click', () => {
+        const guardadas = (variantes || []).filter((v) => v.id);
+        if (!guardadas.length) {
+          toast('No hay variantes guardadas para imprimir', true);
+          return;
+        }
+        showFormModal({
+          title: 'Imprimir etiquetas de variantes',
+          submitLabel: 'Generar / Imprimir',
+          fields: [
+            {
+              key: 'variante_id',
+              label: 'Variante',
+              type: 'select',
+              value: '',
+              options: [
+                { value: '', label: `Todas las variantes (${guardadas.length})` },
+                ...guardadas.map((v) => ({
+                  value: String(v.id),
+                  label: `${v.nombre}${v.sku ? ` (${v.sku})` : ''}`,
+                })),
+              ],
+            },
+            {
+              key: 'copias',
+              label: 'Copias por etiqueta',
+              type: 'number',
+              value: 1,
+              min: 1,
+              max: 500,
+              required: true,
+            },
+            {
+              key: 'lenguaje',
+              label: 'Formato de salida',
+              type: 'select',
+              value: LENGUAJES_IMPRESION.PDF,
+              options: Object.values(LENGUAJES_IMPRESION).map((l) => ({
+                value: l,
+                label: l.toUpperCase(),
+              })),
+            },
+          ],
+          onSubmit: async (vals) => {
+            const ids = vals.variante_id ? [Number(vals.variante_id)] : guardadas.map((v) => v.id);
+            await printEtiquetasRapido({
+              entidad: 'producto',
+              ids,
+              copias: Number(vals.copias) || 1,
+              lenguaje: vals.lenguaje || LENGUAJES_IMPRESION.PDF,
+            });
+          },
+        });
+      });
 
       const lpSheetEl = root.querySelector('#pt-lp-items-sheet');
       if (lpSheetEl) {

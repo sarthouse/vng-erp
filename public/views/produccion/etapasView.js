@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_PLAN_CUENTA } from '../../lib/ssotConstants.js';
 import { esc } from '../../lib/format.js';
 import { showConfirmModal, renderSpreadsheetTable } from '../../lib/engine/index.js';
 
@@ -10,7 +11,7 @@ export async function renderEtapasView() {
     api('/api/tesoreria/plan-cuentas').catch(() => []),
   ]);
   const etapas = config.etapas || [];
-  const cuentasEgreso = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0 && (c.tipo === 'egreso' || c.tipo === 'activo'));
+  const cuentasEgreso = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0 && (c.tipo === TIPOS_PLAN_CUENTA.EGRESO || c.tipo === TIPOS_PLAN_CUENTA.ACTIVO));
 
   root.innerHTML = `
     <div class="page-header">

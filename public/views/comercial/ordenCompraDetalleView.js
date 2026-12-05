@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_OC, TIPOS_IMPUESTO } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate } from '../../lib/format.js';
 import { navigate } from '../../router.js';
 import { mountCombobox, quickCreateProveedor, toProductoOption } from '../../lib/autocomplete.js';
@@ -8,7 +9,7 @@ import {
   computeMultiTaxDocTotals,
   renderDocTotalsBlock,
 } from '../../lib/taxHelper.js';
-import { buildUdmOptionsForRow } from '../../lib/comprobanteFormHelper.js';
+import { buildUdmOptionsForRow, normalizeQtyToPurchaseRule } from '../../lib/comprobanteFormHelper.js';
 import {
   mountViewSchema,
   renderSpreadsheetTable,
@@ -43,12 +44,12 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
   const impList = (impuestos || []).map(i => ({ ...i, alicuota: Number(i.alicuota_defecto ?? i.alicuota ?? 0) }));
   const impMap = new Map(impList.map(i => [Number(i.id), i]));
   const impOptions = impList.map(i => ({ value: String(i.id), label: `${i.nombre} (${i.alicuota}%)` }));
-  const defaultIvaImp = impList.find(i => i.tipo === 'iva' && Number(i.alicuota) === 21) || impList.find(i => i.tipo === 'iva') || null;
+  const defaultIvaImp = impList.find(i => i.tipo === TIPOS_IMPUESTO.IVA && Number(i.alicuota) === 21) || impList.find(i => i.tipo === TIPOS_IMPUESTO.IVA) || null;
 
   const orden = isNew
     ? {
         numero: 'Borrador',
-        estado: 'Borrador',
+        estado: ESTADOS_OC.BORRADOR,
         proveedor_id: proveedores[0]?.id || '',
         proveedor_nombre: proveedores[0]?.nombre || '',
         fecha: new Date().toISOString().slice(0, 10),
@@ -58,7 +59,7 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
     : detalle.orden;
 
   const lineas = isNew ? [] : (detalle.lineas || []);
-  const editable = isNew || !['Facturada', 'Cancelada'].includes(orden.estado);
+  const editable = isNew || ![ESTADOS_OC.FACTURADA, ESTADOS_OC.CANCELADA].includes(orden.estado);
   const totals = computeMultiTaxDocTotals(lineas, impMap);
 
   const cabeceraHtml = `
@@ -131,7 +132,7 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
       href: '/ordenes-compra',
     });
   } else {
-    if (orden.estado === 'Borrador') {
+    if (orden.estado === ESTADOS_OC.BORRADOR) {
       actions.push({
         label: 'Marcar como Enviada',
         className: 'btn btn-secondary',
@@ -154,7 +155,7 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
           try {
             const res = await api(`/api/ordenes-compra/${id}/convertir-compra`, {
               method: 'POST',
-              body: JSON.stringify({ estado: 'Borrador' }),
+              body: JSON.stringify({ estado: ESTADOS_OC.BORRADOR }),
             });
             toast('Factura de Compra generada desde OC');
             navigate(`/compras/${res.compra_id}`);
@@ -181,7 +182,7 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
         href: `/compras/${orden.compra_id}`,
       });
     }
-    if (['Borrador', 'Cancelada'].includes(orden.estado)) {
+    if ([ESTADOS_OC.BORRADOR, ESTADOS_OC.CANCELADA].includes(orden.estado)) {
       actions.push({
         label: 'Eliminar OC',
         className: 'btn btn-danger',
@@ -197,7 +198,7 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
     }
   }
 
-  const ocSteps = orden.estado === 'Cancelada'
+  const ocSteps = orden.estado === ESTADOS_OC.CANCELADA
     ? [{ key: 'Borrador', label: 'Borrador' }, { key: 'Cancelada', label: 'Cancelada' }]
     : [{ key: 'Borrador', label: 'Borrador' }, { key: 'Enviada', label: 'Enviada' }, { key: 'Facturada', label: 'Facturada' }];
 
@@ -205,14 +206,14 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
     entity: 'ordenes_compra',
     breadcrumb: { label: 'Volver a Órdenes de Compra', href: '/ordenes-compra' },
     title: isNew ? 'Nueva Orden de Compra' : orden.numero,
-    badge: isNew ? { text: 'Nuevo', className: 'badge-muted' } : { text: orden.estado, className: orden.estado === 'Facturada' ? 'badge-ok' : (orden.estado === 'Enviada' || orden.estado === 'Recibida Parcial' ? 'badge-parcial' : 'badge-muted') },
+    badge: isNew ? { text: 'Nuevo', className: 'badge-muted' } : { text: orden.estado, className: orden.estado === ESTADOS_OC.FACTURADA ? 'badge-ok' : (orden.estado === ESTADOS_OC.ENVIADA || orden.estado === ESTADOS_OC.RECIBIDA_PARCIAL ? 'badge-parcial' : 'badge-muted') },
     subtitle: isNew
       ? 'Completá los datos del proveedor y cargá los ítems con sus impuestos y descuentos.'
       : `Proveedor: <strong>${esc(orden.proveedor_nombre || '-')}</strong> · Fecha: <strong>${esc(fmtDate(orden.fecha))}</strong>${orden.origen_tipo ? ` · Origen: <strong>${esc(orden.origen_tipo)} #${orden.origen_id || ''}</strong>` : ''}`,
     statusbar: {
       actions,
       steps: ocSteps,
-      currentStep: isNew ? 'Borrador' : (orden.estado === 'Recibida Parcial' ? 'Enviada' : orden.estado),
+      currentStep: isNew ? 'Borrador' : (orden.estado === ESTADOS_OC.RECIBIDA_PARCIAL ? 'Enviada' : orden.estado),
     },
     kpis: [],
     record: orden,
@@ -336,8 +337,18 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
                 let resolvedPrice = Number(p.costo || p.precio || 0);
                 if (provId) {
                   try {
-                    const res = await api(`/api/producto-proveedores/resolver?contacto_id=${provId}&producto_id=${p.id}&cantidad=${Number(l.cantidad || 1)}&precio_base=${resolvedPrice}`);
-                    if (res?.precio_unitario !== undefined) resolvedPrice = Number(res.precio_unitario);
+                    let res = await api(`/api/producto-proveedores/resolver?contacto_id=${provId}&producto_id=${p.id}&cantidad=${Number(l.cantidad || 1)}&precio_base=${resolvedPrice}`);
+                    const minQ = Math.max(1, Number(res?.cantidad_minima || 1));
+                    const mult = Math.max(1, Number(res?.multiplo_compra || 1));
+                    l._min_compra = minQ;
+                    l._multiplo_compra = mult;
+                    const targetQty = normalizeQtyToPurchaseRule(l.cantidad || 1, minQ, mult);
+                    if (targetQty > Number(l.cantidad || 1)) {
+                      l.cantidad = targetQty;
+                      res = await api(`/api/producto-proveedores/resolver?contacto_id=${provId}&producto_id=${p.id}&cantidad=${l.cantidad}&precio_base=${resolvedPrice}`);
+                    }
+                    if (res && res.origen !== 'costo_catalogo' && res.precio_unitario !== undefined) resolvedPrice = Number(res.precio_unitario);
+                    else if (res?.precio_minimo_regla !== null && res?.precio_minimo_regla !== undefined) resolvedPrice = Number(res.precio_minimo_regla);
                   } catch { /* fallback to product cost */ }
                 }
                 l.precio_unitario = resolvedPrice;
@@ -423,23 +434,47 @@ export async function renderOrdenCompraDetalleView({ id } = {}) {
             },
           ],
           onCellChange: async ({ row, key, value }) => {
+            let finalValue = value;
+            if (key === 'cantidad') {
+              const provId = formCabecera?.querySelector('[name="proveedor_id"]')?.value || orden.proveedor_id;
+              if (provId && row.producto_id && (!row._min_compra || !row._multiplo_compra)) {
+                try {
+                  const res = await api(`/api/producto-proveedores/resolver?contacto_id=${provId}&producto_id=${row.producto_id}&cantidad=${Number(value || 1)}`);
+                  row._min_compra = Math.max(1, Number(res?.cantidad_minima || 1));
+                  row._multiplo_compra = Math.max(1, Number(res?.multiplo_compra || 1));
+                } catch {}
+              }
+              const minQ = Math.max(1, Number(row._min_compra || 1));
+              const mult = Math.max(1, Number(row._multiplo_compra || 1));
+              if (minQ > 1 || mult > 1) {
+                const normQty = normalizeQtyToPurchaseRule(value, minQ, mult);
+                if (normQty !== Number(value)) {
+                  finalValue = normQty;
+                  row.cantidad = normQty;
+                  toast(mult > 1
+                    ? `Cantidad ajustada a múltiplo de ${mult} (mínimo ${minQ})`
+                    : `Cantidad ajustada al mínimo del proveedor (${minQ})`);
+                }
+              }
+            }
             if (isNew) {
-              row[key] = key === 'impuestos_ids' ? parseImpuestosIds(value) : value;
+              row[key] = key === 'impuestos_ids' ? parseImpuestosIds(finalValue) : finalValue;
               refreshTotals();
               return;
             }
             try {
               const payload = key === 'impuestos_ids'
-                ? { impuestos_ids: parseImpuestosIds(value) }
+                ? { impuestos_ids: parseImpuestosIds(finalValue) }
                 : key === 'producto_id'
                   ? {
                       producto_id: row.producto_id ? Number(row.producto_id) : null,
                       descripcion: row.descripcion,
+                      cantidad: Number(row.cantidad || 1),
                       udm: row.udm,
                       precio_unitario: Number(row.precio_unitario || 0),
                       impuestos_ids: parseImpuestosIds(row.impuestos_ids),
                     }
-                  : { [key]: value };
+                  : { [key]: finalValue };
               await api(`/api/ordenes-compra/lineas/${row.id}`, {
                 method: 'PUT',
                 body: JSON.stringify(payload),

@@ -219,7 +219,10 @@ stateDiagram-v2
 | **Operación de Stock (`Confirmado`)** | Actualiza `stock_quants` y escribe `movimientos_stock` | Asiento CMV si es `entrega` de `venta` | `anularOperacionStock` genera contra-movimiento + revierte CMV |
 | **Cobro / Pago (`Confirmado`)** | Ninguna | Asiento automático + imputaciones + saldo cuenta | `anularCobro`/`anularPago` genera contra-asiento |
 | **Cheques (transiciones)** | Ninguna | Asiento automático por transición + saldo cuenta | Rechazo / anulación |
-| **Nómina (`Confirmada`)** | Ninguna | Asiento de devengamiento por sector | `anularLiquidacion` genera contra-asiento |
+| **Nómina (`Confirmada`)** | Ninguna | Asiento de devengamiento por sector | `anularLiquidacion` genera contra-asiento; `nomina_entradas_trabajo` liquidadas automáticamente |
+| **RRHH (`CONTRATO_SM` / `LICENCIA_SM`)** | Sincroniza básico/puesto al activar `Vigente` | Ninguno | Valida no solapamiento de fechas y saldo LCT disponible al aprobar |
+| **CRM (`OPORTUNIDAD_SM`)** | Alta en `crm_lista_espera_stock` si pierde por `Stock / Talle` | Encola aviso en `crm_outbox` al ingresar stock | Motivo de pérdida obligatorio; `Ganado` bloquea retrocesos |
+| **Comisiones (`COMISION_SM`)** | Crea `nomina_entradas_trabajo` o `compras` al liquidar | Reversión negativa ante `nota_credito` | Idempotente por venta/plan/cobro; `Liquidada` inmutable |
 
 ### Catálogo de Eventos (`src/services/domainEvents.js`)
 
@@ -238,4 +241,5 @@ stateDiagram-v2
 | `entrega_venta.anulada` | `OperacionStockService` | `entrega_venta.anulada:reversion_cmv` (10) | Revierte asiento de CMV si existía |
 | `nomina.confirmada` | `NominaService` | `nomina.confirmada:asiento` (10) | Genera asiento contable de liquidación de sueldos |
 | `nomina.anulada` | `NominaService` | `nomina.anulada:reversion` (10) | Revierte asiento de nómina |
+| `operacion_stock.confirmada` | `OperacionStockService` | `operacion_stock.confirmada:crm_waitlist` (30) | Notifica lista de espera de stock (`crm_lista_espera_stock` → `crm_interacciones` + `crm_outbox`) |
 | `operacion_stock.confirmada` | `OperacionStockService` | `operacion_stock.confirmada:woo_stock_sync` (90) | Post-commit (`setImmediate` + `runWithDatabase`): sincroniza stock saliente a WooCommerce y Mercado Libre |

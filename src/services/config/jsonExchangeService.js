@@ -1,9 +1,13 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import { TIPOS_PRODUCTO, TIPOS_CONTACTO, TIPOS_PLAN_CUENTA } from '../../core/stateMachine.js';
 import { sanitizeRichHtml } from '../../core/sanitize.js';
+import { getJurisdiccionByProvincia } from '../../../public/lib/jurisdicciones.js';
+import { canonicalizeCondicionIva, normalizeRegimenIibb } from '../afip/fiscalRules.js';
 import { createPlantilla } from '../inventario/productoService.js';
 import { getPlantillasConMovimientos } from '../inventario/inventarioService.js';
 import { createReceta, addRecetaEtapa, addRecetaLinea } from '../produccion/recetaService.js';
+import { createProductoProveedor, updateProductoProveedor } from '../comercial/condicionesComercialesService.js';
 
 const categoriaRepo = new BaseRepository({ model: MODELS.categorias });
 const varianteRepo = new BaseRepository({ model: MODELS.variantes });
@@ -12,6 +16,7 @@ const planCuentaRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });
 const plantillaRepo = new BaseRepository({ model: MODELS.producto_plantillas });
 const productoRepo = new BaseRepository({ model: MODELS.productos });
+const productoProveedorRepo = new BaseRepository({ model: MODELS.producto_proveedores });
 const recetaRepo = new BaseRepository({ model: MODELS.recetas });
 const recetaEtapaRepo = new BaseRepository({ model: MODELS.receta_etapas });
 const recetaLineaRepo = new BaseRepository({ model: MODELS.receta_lineas });
@@ -154,6 +159,52 @@ function findOrCreateUnidad(nombre, ctx) {
   return id;
 }
 
+function syncProductoProveedores(plantillaId, proveedores, ctx) {
+  if (!Array.isArray(proveedores) || proveedores.length === 0) return;
+  const existingRows = productoProveedorRepo.findWhere({ plantilla_id: Number(plantillaId) });
+  for (const pv of proveedores) {
+    const cuitDigits = String(pv.proveedor_cuit || pv.cuit || '').replace(/\D+/g, '');
+    const pvNombre = normStr(pv.proveedor_nombre || pv.proveedor || pv.contacto_nombre);
+    if (!cuitDigits && !pvNombre) throw new Error('Falta proveedor_nombre en línea de proveedor');
+    const contacto = (cuitDigits && ctx.contactosByCuit.get(cuitDigits))
+      || (pvNombre && ctx.contactosByNombre.get(pvNombre.toLowerCase()));
+    if (!contacto) throw new Error(`Proveedor no encontrado: "${pvNombre || pv.proveedor_cuit}"`);
+
+    const skus = Array.isArray(pv.variante_skus) ? pv.variante_skus : [];
+    const productoIds = skus
+      .map(s => ctx.productosBySku.get(normStr(s).toLowerCase())?.id)
+      .filter(Boolean);
+
+    const codigoProv = normStr(pv.codigo_proveedor);
+    const match = existingRows.find(r =>
+      Number(r.contacto_id) === Number(contacto.id)
+      && (!codigoProv || !r.codigo_proveedor || normStr(r.codigo_proveedor) === codigoProv),
+    );
+
+    const payload = {
+      plantilla_id: Number(plantillaId),
+      contacto_id: contacto.id,
+      producto_ids: productoIds,
+      codigo_proveedor: codigoProv,
+      precio: Number(pv.precio ?? 0),
+      moneda: normStr(pv.moneda) || 'ARS',
+      cantidad_minima: Number(pv.cantidad_minima ?? 1),
+      multiplo_compra: Math.max(1, Number(pv.multiplo_compra ?? 1)),
+      lead_time_dias: Number(pv.lead_time_dias ?? 0),
+      prioridad: Number(pv.prioridad ?? 1),
+      activo: pv.activo !== undefined ? (pv.activo ? 1 : 0) : 1,
+    };
+
+    if (match) {
+      updateProductoProveedor(match.id, payload);
+      Object.assign(match, payload);
+    } else {
+      const id = createProductoProveedor(payload);
+      existingRows.push({ id, ...payload });
+    }
+  }
+}
+
 const REGISTRY = {
   categorias: {
     label: 'Categorías',
@@ -232,7 +283,7 @@ const REGISTRY = {
     label: 'Plan de Cuentas',
     description: 'Cuentas contables jerárquicas por código',
     template: [
-      { codigo: '5.1.01', nombre: 'Costo de Mercadería Vendida', tipo: 'egreso', imputable: 1, padre_codigo: '5.1', activa: 1 },
+      { codigo: '5.1.01', nombre: 'Costo de Mercadería Vendida', tipo: TIPOS_PLAN_CUENTA.EGRESO, imputable: 1, padre_codigo: '5.1', activa: 1 },
     ],
     exportItems: () => {
       const all = planCuentaRepo.findAll();
@@ -302,76 +353,160 @@ const REGISTRY = {
         nombre: 'Proveedor Ejemplo SA',
         cuit: '30-12345678-9',
         condicion_iva: 'Responsable Inscripto',
+        iibb_numero: '901-123456-7',
+        regimen_iibb: 'convenio_multilateral',
         email: 'ventas@ejemplo.com',
         telefono: '11-5555-0000',
         direccion: 'Av. Siempreviva 742',
         localidad: 'CABA',
         provincia: 'CABA',
+        banco: 'Galicia',
+        cbu_cvu: '0070012345678901234567',
+        alias: 'PROVEEDOR.EJEMPLO',
+        observaciones: 'Proveedor principal de insumos',
         es_cliente: 0,
         es_proveedor: 1,
         es_taller: 0,
+        categoria: 'Insumos / Productos',
+        tipo_contacto: TIPOS_CONTACTO.PRINCIPAL,
+        subcontactos: [
+          { nombre: 'Administración Ejemplo', tipo_contacto: TIPOS_CONTACTO.FACTURACION, contacto_nombre: 'Administración', email: 'facturacion@ejemplo.com', telefono: '11-5555-0001' },
+        ],
       },
     ],
-    exportItems: () => contactoRepo.findAll().map(c => ({
-      nombre: c.nombre,
-      cuit: c.cuit || '',
-      condicion_iva: c.condicion_iva || 'Consumidor Final',
-      email: c.email || '',
-      telefono: c.telefono || '',
-      direccion: c.direccion || '',
-      localidad: c.localidad || '',
-      provincia: c.provincia || '',
-      codigo_postal: c.codigo_postal || '',
-      es_cliente: Number(c.es_cliente || 0),
-      es_proveedor: Number(c.es_proveedor || 0),
-      es_taller: Number(c.es_taller || 0),
-      es_empleado: Number(c.es_empleado || 0),
-      notas: c.notas || '',
-      custom_fields: parseJsonSafe(c.custom_fields_json, {}),
-    })),
-    importItem: (item, { mode, ctx }) => {
-      const nombre = normStr(item.nombre);
-      if (!nombre) throw new Error('Falta nombre de contacto');
-      const cuit = normStr(item.cuit);
-      const cuitDigits = cuit.replace(/\D+/g, '');
-      const emailNorm = normStr(item.email).toLowerCase();
-      const existing = (cuitDigits && ctx.contactosByCuit.get(cuitDigits))
-        || (emailNorm && ctx.contactosByEmail.get(emailNorm))
-        || ctx.contactosByNombre.get(nombre.toLowerCase());
-      const data = {
-        nombre,
-        cuit,
-        condicion_iva: normStr(item.condicion_iva) || 'Consumidor Final',
-        email: normStr(item.email),
-        telefono: normStr(item.telefono),
-        direccion: normStr(item.direccion),
-        localidad: normStr(item.localidad),
-        provincia: normStr(item.provincia),
-        codigo_postal: normStr(item.codigo_postal),
-        es_cliente: item.es_cliente ? 1 : 0,
-        es_proveedor: item.es_proveedor ? 1 : 0,
-        es_taller: item.es_taller ? 1 : 0,
-        es_empleado: item.es_empleado ? 1 : 0,
-        observaciones: normStr(item.observaciones ?? item.notas),
-        ...(item.custom_fields !== undefined ? { custom_fields: item.custom_fields } : {}),
-      };
-      if (existing) {
-        if (mode === 'skip_existing') return 'skipped';
-        contactoRepo.validate(data, { partial: true });
-        contactoRepo.update(existing.id, data);
-        Object.assign(existing, data);
-        if (cuitDigits) ctx.contactosByCuit.set(cuitDigits, existing);
-        if (emailNorm) ctx.contactosByEmail.set(emailNorm, existing);
-        ctx.contactosByNombre.set(nombre.toLowerCase(), existing);
-        return 'updated';
+    exportItems: () => {
+      const all = contactoRepo.findAll();
+      const childrenByParent = new Map();
+      for (const c of all) {
+        if (c.parent_id) {
+          const pid = Number(c.parent_id);
+          if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+          childrenByParent.get(pid).push(c);
+        }
       }
-      contactoRepo.validate(data);
-      const id = contactoRepo.create(data);
-      const rec = { id, ...data };
-      if (cuitDigits) ctx.contactosByCuit.set(cuitDigits, rec);
-      if (emailNorm) ctx.contactosByEmail.set(emailNorm, rec);
-      ctx.contactosByNombre.set(nombre.toLowerCase(), rec);
-      return 'created';
+      const mapContacto = (c) => ({
+        nombre: c.nombre,
+        cuit: c.cuit || '',
+        condicion_iva: c.condicion_iva || 'Consumidor Final',
+        iibb_numero: c.iibb_numero || '',
+        regimen_iibb: c.regimen_iibb || '',
+        categoria: c.categoria || '',
+        tipo_contacto: c.tipo_contacto || 'principal',
+        contacto_nombre: c.contacto_nombre || '',
+        email: c.email || '',
+        telefono: c.telefono || '',
+        direccion: c.direccion || '',
+        localidad: c.localidad || '',
+        provincia: c.provincia || '',
+        codigo_postal: c.codigo_postal || '',
+        banco: c.banco || '',
+        cbu_cvu: c.cbu_cvu || '',
+        alias: c.alias || '',
+        titular_cuenta: c.titular_cuenta || '',
+        es_cliente: Number(c.es_cliente || 0),
+        es_proveedor: Number(c.es_proveedor || 0),
+        es_taller: Number(c.es_taller || 0),
+        es_empleado: Number(c.es_empleado || 0),
+        observaciones: c.observaciones || c.notas || '',
+        custom_fields: parseJsonSafe(c.custom_fields_json, {}),
+      });
+      return all.filter(c => !c.parent_id).map(c => {
+        const subs = (childrenByParent.get(Number(c.id)) || []).map(mapContacto);
+        return {
+          ...mapContacto(c),
+          ...(subs.length ? { subcontactos: subs } : {}),
+        };
+      });
+    },
+    importItem: (item, { mode, ctx }) => {
+      const upsertSingle = (rec, forcedParentId = null) => {
+        const nombre = normStr(rec.nombre);
+        if (!nombre) throw new Error('Falta nombre de contacto');
+        const cuit = normStr(rec.cuit);
+        const cuitDigits = cuit.replace(/\D+/g, '');
+        const emailNorm = normStr(rec.email).toLowerCase();
+        const existing = (cuitDigits && ctx.contactosByCuit.get(cuitDigits))
+          || (emailNorm && ctx.contactosByEmail.get(emailNorm))
+          || ctx.contactosByNombre.get(nombre.toLowerCase());
+        const rawProvincia = normStr(rec.provincia);
+        const jurisRaw = normStr(rec.jurisdiccion_codigo);
+        const jurMatch = getJurisdiccionByProvincia(rawProvincia || jurisRaw);
+        const tipoRaw = normStr(rec.tipo_contacto).toLowerCase();
+        const tipo_contacto = ['principal', 'contacto', 'entrega', 'facturacion'].includes(tipoRaw)
+          ? tipoRaw
+          : (forcedParentId ? 'contacto' : 'principal');
+
+        let parent_id = forcedParentId;
+        if (!parent_id && rec.contacto_padre) {
+          const pRef = normStr(rec.contacto_padre);
+          const pDigits = pRef.replace(/\D+/g, '');
+          const pRec = (pDigits && ctx.contactosByCuit.get(pDigits)) || ctx.contactosByNombre.get(pRef.toLowerCase());
+          if (pRec) parent_id = pRec.id;
+        }
+
+        const data = {
+          nombre,
+          cuit,
+          condicion_iva: canonicalizeCondicionIva(normStr(rec.condicion_iva)),
+          jurisdiccion_codigo: jurisRaw || jurMatch?.codigo || '',
+          iibb_numero: normStr(rec.iibb_numero),
+          regimen_iibb: normalizeRegimenIibb(normStr(rec.regimen_iibb)),
+          categoria: normStr(rec.categoria || rec.rubro),
+          tipo_contacto,
+          contacto_nombre: normStr(rec.contacto_nombre),
+          ...(parent_id !== null ? { parent_id } : {}),
+          email: normStr(rec.email),
+          telefono: normStr(rec.telefono),
+          direccion: normStr(rec.direccion),
+          localidad: normStr(rec.localidad),
+          provincia: jurMatch ? jurMatch.nombre : rawProvincia,
+          codigo_postal: normStr(rec.codigo_postal),
+          banco: normStr(rec.banco),
+          cbu_cvu: normStr(rec.cbu_cvu),
+          alias: normStr(rec.alias),
+          titular_cuenta: normStr(rec.titular_cuenta),
+          es_cliente: rec.es_cliente ? 1 : 0,
+          es_proveedor: rec.es_proveedor ? 1 : 0,
+          es_taller: rec.es_taller ? 1 : 0,
+          es_empleado: rec.es_empleado ? 1 : 0,
+          observaciones: normStr(rec.observaciones ?? rec.notas),
+          ...(rec.custom_fields !== undefined ? { custom_fields: rec.custom_fields } : {}),
+        };
+        let targetId;
+        let status;
+        if (existing) {
+          if (mode === 'skip_existing') {
+            targetId = existing.id;
+            status = 'skipped';
+          } else {
+            contactoRepo.validate(data, { partial: true });
+            contactoRepo.update(existing.id, data);
+            Object.assign(existing, data);
+            if (cuitDigits) ctx.contactosByCuit.set(cuitDigits, existing);
+            if (emailNorm) ctx.contactosByEmail.set(emailNorm, existing);
+            ctx.contactosByNombre.set(nombre.toLowerCase(), existing);
+            targetId = existing.id;
+            status = 'updated';
+          }
+        } else {
+          contactoRepo.validate(data);
+          targetId = contactoRepo.create(data);
+          const newRec = { id: targetId, ...data };
+          if (cuitDigits) ctx.contactosByCuit.set(cuitDigits, newRec);
+          if (emailNorm) ctx.contactosByEmail.set(emailNorm, newRec);
+          ctx.contactosByNombre.set(nombre.toLowerCase(), newRec);
+          status = 'created';
+        }
+        return { targetId, status };
+      };
+
+      const { targetId, status } = upsertSingle(item, null);
+      if (Array.isArray(item.subcontactos)) {
+        for (const sub of item.subcontactos) {
+          upsertSingle(sub, targetId);
+        }
+      }
+      return status;
     },
   },
 
@@ -393,13 +528,36 @@ const REGISTRY = {
           { sku: 'ZAP-DEMO-38', costo: 22000, precio: 45000, combinacion: { Talle: '38' } },
           { sku: 'ZAP-DEMO-39', costo: 22000, precio: 45000, combinacion: { Talle: '39' } },
         ],
+        proveedores: [
+          {
+            proveedor_nombre: 'Proveedor Ejemplo SA',
+            codigo_proveedor: 'PROV-ZAP-01',
+            precio: 21500,
+            moneda: 'ARS',
+            cantidad_minima: 10,
+            multiplo_compra: 10,
+            lead_time_dias: 7,
+            prioridad: 1,
+            activo: 1,
+          },
+        ],
       },
     ],
     exportItems: () => {
       const cats = new Map(categoriaRepo.findAll().map(c => [c.id, c.nombre]));
       const uoms = new Map(unidadRepo.findAll().map(u => [u.id, u.nombre]));
       const ctas = new Map(planCuentaRepo.findAll().map(c => [c.id, c.codigo]));
+      const contactos = new Map(contactoRepo.findAll().map(c => [c.id, c]));
       const allProds = productoRepo.findAll();
+      const prodById = new Map(allProds.map(p => [Number(p.id), p]));
+      const provsByPlantilla = new Map();
+      const allProdProvs = productoProveedorRepo.findAll();
+      for (const pp of allProdProvs) {
+        const ptId = Number(pp.plantilla_id || prodById.get(Number(pp.producto_id))?.plantilla_id || 0);
+        if (!ptId) continue;
+        if (!provsByPlantilla.has(ptId)) provsByPlantilla.set(ptId, []);
+        provsByPlantilla.get(ptId).push(pp);
+      }
       return plantillaRepo.findAll().map(pt => ({
         nombre: pt.nombre,
         codigo: pt.codigo || '',
@@ -427,6 +585,28 @@ const REGISTRY = {
             combinacion: parseJsonSafe(p.combinacion_json, {}),
             custom_fields: parseJsonSafe(p.custom_fields_json, {}),
           })),
+        proveedores: (provsByPlantilla.get(Number(pt.id)) || []).map(pp => {
+          const ct = contactos.get(pp.contacto_id);
+          const ids = parseJsonSafe(pp.producto_ids_json, []);
+          const allIds = ids.length ? ids : (pp.producto_id ? [pp.producto_id] : []);
+          const varianteSkus = allIds
+            .map(pid => prodById.get(Number(pid)))
+            .map(p => p?.sku || p?.codigo || '')
+            .filter(Boolean);
+          return {
+            proveedor_nombre: ct?.nombre || '',
+            proveedor_cuit: ct?.cuit || '',
+            codigo_proveedor: pp.codigo_proveedor || '',
+            precio: Number(pp.precio || 0),
+            moneda: pp.moneda || 'ARS',
+            cantidad_minima: Number(pp.cantidad_minima ?? 1),
+            multiplo_compra: Math.max(1, Number(pp.multiplo_compra ?? 1)),
+            lead_time_dias: Number(pp.lead_time_dias || 0),
+            prioridad: Number(pp.prioridad || 1),
+            activo: Number(pp.activo ?? 1),
+            ...(varianteSkus.length ? { variante_skus: varianteSkus } : {}),
+          };
+        }),
       }));
     },
     importItem: (item, { mode, ctx }) => {
@@ -500,6 +680,7 @@ const REGISTRY = {
             if (newVarData.sku) ctx.productosBySku.set(newVarData.sku.toLowerCase(), vRec);
           }
         }
+        syncProductoProveedores(existing.id, item.proveedores, ctx);
         return 'updated';
       }
 
@@ -533,7 +714,7 @@ const REGISTRY = {
       });
 
       if (res?.plantilla_id) {
-        const ptRec = { id: res.plantilla_id, nombre, codigo: normStr(item.codigo), tipo: 'almacenable' };
+        const ptRec = { id: res.plantilla_id, nombre, codigo: normStr(item.codigo), tipo: TIPOS_PRODUCTO.ALMACENABLE };
         if (codigoNorm) ctx.plantillasByCodigo.set(codigoNorm, ptRec);
         ctx.plantillasByNombre.set(nombre.toLowerCase(), ptRec);
 
@@ -566,6 +747,7 @@ const REGISTRY = {
             }
           }
         }
+        syncProductoProveedores(res.plantilla_id, item.proveedores, ctx);
       }
       return 'created';
     },

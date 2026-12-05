@@ -167,7 +167,7 @@ export class PresupuestoService {
     const payload = {
       titulo: t,
       fecha: f,
-      estado: 'Confirmado',
+      estado: ESTADOS_PRESUPUESTO.CONFIRMADO,
       total_pares: live.totalPares,
       total_monto: live.totalGeneral,
       observaciones: observaciones || '',

@@ -1,19 +1,29 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_COMPRA, ESTADOS_PAGO, CLASES_DOCUMENTO, MOTIVOS_AJUSTE } from '../../core/stateMachine.js';
+import {
+  createStateMachine,
+  ESTADOS_COMPRA,
+  ESTADOS_PAGO,
+  CLASES_DOCUMENTO,
+  MOTIVOS_AJUSTE,
+  CARACTERES_DOCUMENTO,
+  TIPOS_COMPROBANTE_TESORERIA,
+  DOMINIOS_COMERCIALES,
+} from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
 import { getNextNumeroDocumento, resolveNumeroDocumento } from '../config/configService.js';
 import { crearImputacion, getFacturaImputado } from '../finanzas/imputacionService.js';
 import { calcularFechaVencimiento, getContactoCondiciones, resolverPrecioCompra } from './condicionesComercialesService.js';
-import { sanitizeDocumentoLineas, computeDocumentoTotales } from './documentoComercialHelper.js';
+import { sanitizeDocumentoLineas, computeDocumentoTotales, validateLineasImpuestos } from './documentoComercialHelper.js';
 import { registerDomainSubscribers } from '../domainEvents.js';
 import { getPlantillaForProducto } from './compraEfectosHelper.js';
-import { resolveNotaTipoFromOrigen, extractLetraComprobante } from '../afip/fiscalRules.js';
+import { resolveNotaTipoFromOrigen, extractLetraComprobante, normalizeMoneda } from '../afip/fiscalRules.js';
+import { resolveTipoCambio } from '../finanzas/contabilidadAvanzadaService.js';
 
 export const COMPRA_SM = createStateMachine({
-  Borrador: ['Confirmado', 'Anulada'],
-  Confirmado: ['Anulada'],
-  Anulada: [],
+  [ESTADOS_COMPRA.BORRADOR]: [ESTADOS_COMPRA.CONFIRMADO, ESTADOS_COMPRA.ANULADA],
+  [ESTADOS_COMPRA.CONFIRMADO]: [ESTADOS_COMPRA.ANULADA],
+  [ESTADOS_COMPRA.ANULADA]: [],
 }, { label: 'Compra' });
 
 export const compraRepo = new BaseRepository({
@@ -129,12 +139,12 @@ export class CompraService {
   if (!contactoId) throw new Error('Debe seleccionar un proveedor');
 
   const estado = b.estado || 'Confirmado';
-  const caracter = b.caracter === 'interno' ? 'interno' : 'fiscal';
-  const claseDocumento = ['factura', 'nota_credito', 'nota_debito'].includes(b.clase_documento)
+  const caracter = b.caracter === CARACTERES_DOCUMENTO.INTERNO ? CARACTERES_DOCUMENTO.INTERNO : CARACTERES_DOCUMENTO.FISCAL;
+  const claseDocumento = Object.values(CLASES_DOCUMENTO).includes(b.clase_documento)
     ? b.clase_documento
-    : 'factura';
-  const defaultTipo = claseDocumento === 'nota_credito' ? 'NC-A' : claseDocumento === 'nota_debito' ? 'ND-A' : 'FA-A';
-  let tipoComprobante = caracter === 'interno' ? 'INT' : ((b.tipo_comprobante || defaultTipo).trim() || defaultTipo);
+    : CLASES_DOCUMENTO.FACTURA;
+  const defaultTipo = claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO ? 'NC-A' : claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'ND-A' : 'FA-A';
+  let tipoComprobante = caracter === CARACTERES_DOCUMENTO.INTERNO ? 'INT' : ((b.tipo_comprobante || defaultTipo).trim() || defaultTipo);
   const motivoAjuste = (b.motivo_ajuste || (claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO ? MOTIVOS_AJUSTE.DEVOLUCION_MERCADERIA : claseDocumento === CLASES_DOCUMENTO.NOTA_DEBITO ? MOTIVOS_AJUSTE.DIFERENCIA_PRECIO : '')).trim();
   const revierteStock = claseDocumento === CLASES_DOCUMENTO.NOTA_CREDITO
     ? (b.revierte_stock !== undefined
@@ -207,6 +217,7 @@ export class CompraService {
         return next;
       })
     : [];
+  validateLineasImpuestos(rawLineas, { dominio: DOMINIOS_COMERCIALES.COMPRAS });
   const lineas = sanitizeCompraLineas(rawLineas, caracter, tipoComprobante);
   const { neto, ivaMonto, alicuotaIva, impuestos, otrosImpuestosMonto, total } = computeDocumentoTotales(
     lineas,
@@ -224,7 +235,7 @@ export class CompraService {
   const numero = caracter === 'interno'
     ? resolveNumeroDocumento(seqCode, rawNum, b.punto_venta)
     : rawNum;
-  if (caracter === 'fiscal' && estado === 'Confirmado' && !numero) {
+  if (caracter === 'fiscal' && estado === ESTADOS_COMPRA.CONFIRMADO && !numero) {
     throw new Error('Ingresá el número de comprobante del proveedor');
   }
 
@@ -257,8 +268,8 @@ export class CompraService {
       iva_monto: ivaMonto,
       otros_impuestos_monto: otrosImpuestosMonto,
       total,
-      moneda: (b.moneda || 'ARS').toUpperCase(),
-      tipo_cambio: Number(b.tipo_cambio) > 0 ? Number(b.tipo_cambio) : 1,
+      moneda: normalizeMoneda(b.moneda),
+      tipo_cambio: resolveTipoCambio(normalizeMoneda(b.moneda), fecha, b.tipo_cambio),
       observaciones: (b.observaciones || '').trim(),
     }, user);
 
@@ -290,7 +301,7 @@ export class CompraService {
       });
     }
 
-    if (estado === 'Confirmado') {
+    if (estado === ESTADOS_COMPRA.CONFIRMADO) {
       if (claseDocumento === 'nota_credito' && b.comprobante_origen_id) {
         const facOrig = compraRepo.findById(Number(b.comprobante_origen_id));
         if (facOrig) {
@@ -299,8 +310,8 @@ export class CompraService {
           if (aImputar > 0) {
             crearImputacion({
               fecha,
-              dominio: 'compras',
-              comprobante_tipo: 'nota_credito',
+              dominio: DOMINIOS_COMERCIALES.COMPRAS,
+              comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.NOTA_CREDITO,
               comprobante_id: id,
               factura_id: facOrig.id,
               monto_imputado: aImputar,
@@ -324,6 +335,8 @@ export class CompraService {
           neto,
           iva_monto: ivaMonto,
           total,
+          moneda: normalizeMoneda(b.moneda),
+          tipo_cambio: resolveTipoCambio(normalizeMoneda(b.moneda), fecha, b.tipo_cambio),
         },
         impuestos,
         lineas,
@@ -347,11 +360,11 @@ export class CompraService {
   if (!contactoId) throw new Error('Debe seleccionar un proveedor');
 
   const caracter = b.caracter !== undefined
-    ? (b.caracter === 'interno' ? 'interno' : 'fiscal')
+    ? (b.caracter === CARACTERES_DOCUMENTO.INTERNO ? CARACTERES_DOCUMENTO.INTERNO : CARACTERES_DOCUMENTO.FISCAL)
     : (ex.compra.caracter || 'fiscal');
   const claseDocumento = ['factura', 'nota_credito', 'nota_debito'].includes(b.clase_documento)
     ? b.clase_documento
-    : (ex.compra.clase_documento || 'factura');
+    : (ex.compra.clase_documento || CLASES_DOCUMENTO.FACTURA);
   const defaultTipo = claseDocumento === 'nota_credito' ? 'NC-A' : claseDocumento === 'nota_debito' ? 'ND-A' : 'FA-A';
   const tipoComprobante = caracter === 'interno'
     ? 'INT'
@@ -433,7 +446,7 @@ export class CompraService {
 
   const numero = (b.numero !== undefined ? String(b.numero) : (ex.compra.numero || '')).trim();
   const caracter = ex.compra.caracter || 'fiscal';
-  const seqCode = ex.compra.clase_documento === 'nota_credito' ? 'nc_compra' : ex.compra.clase_documento === 'nota_debito' ? 'nd_compra' : 'compra';
+  const seqCode = ex.compra.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? 'nc_compra' : ex.compra.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO ? 'nd_compra' : 'compra';
   const finalNum = (caracter === 'interno' && (!numero || numero.endsWith('-')))
     ? getNextNumeroDocumento(seqCode, ex.compra.punto_venta).numero
     : numero;
@@ -451,11 +464,11 @@ export class CompraService {
       cae_vto: b.cae_vto !== undefined ? String(b.cae_vto).trim() : ex.compra.cae_vto,
       motivo_ajuste: b.motivo_ajuste !== undefined ? String(b.motivo_ajuste).trim() : (ex.compra.motivo_ajuste || ''),
       revierte_stock: b.revierte_stock !== undefined ? ((Number(b.revierte_stock) === 1 || b.revierte_stock === true) ? 1 : 0) : Number(ex.compra.revierte_stock || 0),
-      estado: 'Confirmado',
+      estado: ESTADOS_COMPRA.CONFIRMADO,
     }, user);
 
     this.registerSubscribers();
-    if (ex.compra.clase_documento === 'nota_credito' && ex.compra.comprobante_origen_id) {
+    if (ex.compra.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO && ex.compra.comprobante_origen_id) {
       const facOrig = compraRepo.findById(Number(ex.compra.comprobante_origen_id));
       if (facOrig) {
         const pend = Math.max(0, Number(facOrig.total || 0) - getFacturaImputado('compras', facOrig.id));
@@ -463,8 +476,8 @@ export class CompraService {
         if (aImputar > 0) {
           crearImputacion({
             fecha: fechaFinal,
-            dominio: 'compras',
-            comprobante_tipo: 'nota_credito',
+            dominio: DOMINIOS_COMERCIALES.COMPRAS,
+            comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.NOTA_CREDITO,
             comprobante_id: Number(id),
             factura_id: facOrig.id,
             monto_imputado: aImputar,
@@ -508,14 +521,14 @@ export class CompraService {
   anularCompra(id, user = null) {
     const ex = this.getCompraById(id);
     if (!ex) return false;
-    COMPRA_SM.assertTransition(ex.compra.estado, 'Anulada');
+    COMPRA_SM.assertTransition(ex.compra.estado, ESTADOS_COMPRA.ANULADA);
     if (getFacturaImputado('compras', Number(id)) > 0) {
       throw new Error('No se puede anular directamente una compra con pagos o notas de crédito imputadas; emití una Nota de Crédito del proveedor.');
     }
     return this.compraRepo.transaction(() => {
       this.registerSubscribers();
       this.domainBus.emit('compra.anulada', { id, asientoId: ex.compra.asiento_id, user });
-      this.compraRepo.update(id, { estado: 'Anulada' }, user);
+      this.compraRepo.update(id, { estado: ESTADOS_COMPRA.ANULADA }, user);
       return true;
     });
   }
@@ -539,7 +552,7 @@ export class CompraService {
   if (orig.estado !== ESTADOS_COMPRA.CONFIRMADO) {
     throw new Error('Solo se puede emitir Nota de Crédito desde una compra Confirmada.');
   }
-  if (orig.clase_documento === 'nota_credito') {
+  if (orig.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO) {
     throw new Error('No se puede emitir una Nota de Crédito sobre otra Nota de Crédito.');
   }
 
@@ -585,7 +598,7 @@ export class CompraService {
     diario_id: b.diario_id ?? orig.diario_id,
     caracter: b.caracter || orig.caracter || 'fiscal',
     tipo_comprobante: b.tipo_comprobante || CompraService.mapTipoComprobanteNcCompra(orig.tipo_comprobante),
-    clase_documento: 'nota_credito',
+    clase_documento: CLASES_DOCUMENTO.NOTA_CREDITO,
     comprobante_origen_id: orig.id,
     numero: b.numero || '',
     punto_venta: b.punto_venta ?? orig.punto_venta,

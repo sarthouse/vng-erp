@@ -1,7 +1,9 @@
 import { db } from '../../db.js';
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { ESTADOS_VENTA, ESTADOS_COMPRA, ESTADOS_PAGO, ESTADOS_COBRO } from '../../core/stateMachine.js';
+import { ESTADOS_VENTA, ESTADOS_COMPRA, ESTADOS_PAGO, ESTADOS_COBRO, CLASES_DOCUMENTO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
+import { getJurisdiccionByProvincia } from '../../../public/lib/jurisdicciones.js';
+import { canonicalizeCondicionIva, normalizeRegimenIibb } from '../afip/fiscalRules.js';
 
 class ContactoRepository extends BaseRepository {
   constructor() {
@@ -12,18 +14,23 @@ class ContactoRepository extends BaseRepository {
 export const contactoRepo = new ContactoRepository();
 
 function normalizeContactoPayload(b, fallback = {}) {
+  const rawProvincia = b.provincia !== undefined ? (b.provincia || '').trim() : (fallback.provincia || '');
+  const rawJuris = b.jurisdiccion_codigo !== undefined ? (b.jurisdiccion_codigo || '').trim() : (fallback.jurisdiccion_codigo || '');
+  const jurMatch = getJurisdiccionByProvincia(rawProvincia || rawJuris);
   return {
     nombre: b.nombre !== undefined ? (b.nombre || '').trim() : fallback.nombre,
     razon_social: b.razon_social !== undefined ? (b.razon_social || '').trim() : (fallback.razon_social || ''),
     tipo_documento: b.tipo_documento !== undefined ? (b.tipo_documento || 'CUIT') : (fallback.tipo_documento || 'CUIT'),
     cuit: b.cuit !== undefined ? (b.cuit || '').trim() : (fallback.cuit || ''),
-    condicion_iva: b.condicion_iva !== undefined ? (b.condicion_iva || 'Consumidor Final') : (fallback.condicion_iva || 'Consumidor Final'),
+    condicion_iva: canonicalizeCondicionIva(b.condicion_iva !== undefined ? b.condicion_iva : (fallback.condicion_iva || 'Consumidor Final')),
+    jurisdiccion_codigo: rawJuris || jurMatch?.codigo || '',
     iibb_numero: b.iibb_numero !== undefined ? (b.iibb_numero || '').trim() : (fallback.iibb_numero || ''),
-    regimen_iibb: b.regimen_iibb !== undefined ? (b.regimen_iibb || '').trim() : (fallback.regimen_iibb || ''),
+    regimen_iibb: normalizeRegimenIibb(b.regimen_iibb !== undefined ? b.regimen_iibb : (fallback.regimen_iibb || '')),
     direccion: b.direccion !== undefined ? (b.direccion || '').trim() : (fallback.direccion || ''),
     direccion_fiscal: b.direccion_fiscal !== undefined ? (b.direccion_fiscal || '').trim() : (fallback.direccion_fiscal || ''),
     localidad: b.localidad !== undefined ? (b.localidad || '').trim() : (fallback.localidad || ''),
-    provincia: b.provincia !== undefined ? (b.provincia || '').trim() : (fallback.provincia || ''),
+    provincia: jurMatch ? jurMatch.nombre : rawProvincia,
+    codigo_postal: b.codigo_postal !== undefined ? (b.codigo_postal || '').trim() : (fallback.codigo_postal || ''),
     pais: b.pais !== undefined ? (b.pais || 'Argentina').trim() : (fallback.pais || 'Argentina'),
     contacto_nombre: b.contacto_nombre !== undefined ? (b.contacto_nombre || '').trim() : (fallback.contacto_nombre || ''),
     telefono: b.telefono !== undefined ? (b.telefono || '').trim() : (fallback.telefono || ''),
@@ -36,6 +43,9 @@ function normalizeContactoPayload(b, fallback = {}) {
     es_proveedor: b.es_proveedor !== undefined ? (b.es_proveedor ? 1 : 0) : (fallback.es_proveedor ?? 0),
     es_cliente: b.es_cliente !== undefined ? (b.es_cliente ? 1 : 0) : (fallback.es_cliente ?? 0),
     es_taller: b.es_taller !== undefined ? (b.es_taller ? 1 : 0) : (fallback.es_taller ?? 0),
+    parent_id: b.parent_id !== undefined ? (b.parent_id ? Number(b.parent_id) : null) : (fallback.parent_id ?? null),
+    tipo_contacto: b.tipo_contacto !== undefined ? (b.tipo_contacto || 'principal') : (fallback.tipo_contacto || 'principal'),
+    categoria: b.categoria !== undefined ? (b.categoria || '').trim() : (fallback.categoria || ''),
     termino_pago_id: b.termino_pago_id !== undefined ? (b.termino_pago_id ? Number(b.termino_pago_id) : null) : (fallback.termino_pago_id ?? null),
     termino_pago_compra_id: b.termino_pago_compra_id !== undefined ? (b.termino_pago_compra_id ? Number(b.termino_pago_compra_id) : null) : (fallback.termino_pago_compra_id ?? null),
     metodo_pago_id: b.metodo_pago_id !== undefined ? (b.metodo_pago_id ? Number(b.metodo_pago_id) : null) : (fallback.metodo_pago_id ?? null),
@@ -44,6 +54,8 @@ function normalizeContactoPayload(b, fallback = {}) {
     exento_retenciones: b.exento_retenciones !== undefined ? (b.exento_retenciones ? 1 : 0) : (fallback.exento_retenciones ?? 0),
     exento_retenciones_vto: b.exento_retenciones_vto !== undefined ? (b.exento_retenciones_vto || '').trim() : (fallback.exento_retenciones_vto || ''),
     observaciones: b.observaciones !== undefined ? (b.observaciones || '').trim() : (fallback.observaciones || ''),
+    woo_id: b.woo_id !== undefined ? (b.woo_id ? Number(b.woo_id) : null) : (fallback.woo_id ?? null),
+    meli_buyer_id: b.meli_buyer_id !== undefined ? (b.meli_buyer_id ? Number(b.meli_buyer_id) : null) : (fallback.meli_buyer_id ?? null),
     activo: b.activo !== undefined ? (b.activo ? 1 : 0) : (fallback.activo ?? 1),
   };
 }
@@ -53,7 +65,8 @@ function sumByContacto(rows, field, predicate = () => true, signFn = () => 1) {
   for (const row of rows) {
     if (!predicate(row)) continue;
     const key = Number(row.contacto_id);
-    const val = (Number(row[field]) || 0) * signFn(row);
+    const tc = Number(row.tipo_cambio || 1) > 0 ? Number(row.tipo_cambio || 1) : 1;
+    const val = (Number(row[field]) || 0) * tc * signFn(row);
     totals.set(key, (totals.get(key) || 0) + val);
   }
   return totals;
@@ -81,8 +94,11 @@ export class ContactoService {
     this.remitoRepo = remitoRepo;
   }
 
-  listContactos({ es_proveedor, es_cliente, es_taller, search } = {}) {
+  listContactos({ es_proveedor, es_cliente, es_taller, search, include_subcontactos = false } = {}) {
     let rows = this.contactoRepo.findAll();
+    if (!include_subcontactos || include_subcontactos === '0' || include_subcontactos === false) {
+      rows = rows.filter(c => !c.parent_id);
+    }
 
     if (es_proveedor === '1' || es_proveedor === true) {
       rows = rows.filter(c => Number(c.es_proveedor) === 1 || Number(c.es_taller) === 1);
@@ -98,21 +114,23 @@ export class ContactoService {
       rows = rows.filter(c =>
         String(c.nombre || '').toLowerCase().includes(q) ||
         String(c.razon_social || '').toLowerCase().includes(q) ||
-        String(c.cuit || '').toLowerCase().includes(q)
+        String(c.cuit || '').toLowerCase().includes(q) ||
+        String(c.categoria || '').toLowerCase().includes(q)
       );
     }
 
-    const docSign = (r) => (r.clase_documento === 'nota_credito' ? -1 : 1);
-    const comprasMap = sumByContacto(this.compraRepo.findWhere({ estado: 'Confirmado' }), 'total', () => true, docSign);
-    const pagosMap = sumByContacto(this.pagoRepo.findWhere({ estado: 'Confirmado' }), 'monto');
+    const docSign = (r) => (r.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? -1 : 1);
+    const comprasMap = sumByContacto(this.compraRepo.findWhere({ estado: ESTADOS_COMPRA.CONFIRMADO }), 'total', () => true, docSign);
+    const pagosMap = sumByContacto(this.pagoRepo.findWhere({ estado: ESTADOS_PAGO.CONFIRMADO }), 'monto');
     const ventasMap = sumByContacto(
       this.ventaRepo.findAll(),
       'total',
       v => v.estado === ESTADOS_VENTA.CONFIRMADA || v.estado === ESTADOS_VENTA.ENTREGADA,
       docSign
     );
-    const cobrosMap = sumByContacto(this.cobroRepo.findWhere({ estado: 'Confirmado' }), 'monto');
+    const cobrosMap = sumByContacto(this.cobroRepo.findWhere({ estado: ESTADOS_COBRO.CONFIRMADO }), 'monto');
 
+    const byId = new Map(this.contactoRepo.findAll().map(c => [Number(c.id), c.nombre]));
     return rows.map(c => {
       const id = Number(c.id);
       const total_compras = comprasMap.get(id) || 0;
@@ -121,6 +139,7 @@ export class ContactoService {
       const total_cobros = cobrosMap.get(id) || 0;
       return {
         ...c,
+        parent_nombre: c.parent_id ? (byId.get(Number(c.parent_id)) || '') : '',
         total_compras,
         total_pagos,
         total_ventas,
@@ -138,19 +157,37 @@ export class ContactoService {
     const pagos = this.pagoRepo.findWhere({ contacto_id: c.id }, { orderBy: 'fecha DESC, id DESC' });
     const ventas = this.ventaRepo.findWhere({ contacto_id: c.id }, { orderBy: 'fecha DESC, id DESC' });
     const cobros = this.cobroRepo.findWhere({ contacto_id: c.id }, { orderBy: 'fecha DESC, id DESC' });
-    const docSign = (x) => (x.clase_documento === 'nota_credito' ? -1 : 1);
-    const totalCompras = compras.filter(x => x.estado === ESTADOS_COMPRA.CONFIRMADO).reduce((s, x) => s + Number(x.total || 0) * docSign(x), 0);
-    const totalPagos = pagos.filter(x => x.estado === ESTADOS_PAGO.CONFIRMADO).reduce((s, x) => s + Number(x.monto || 0), 0);
-    const totalVentas = ventas.filter(x => [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(x.estado)).reduce((s, x) => s + Number(x.total || 0) * docSign(x), 0);
-    const totalCobros = cobros.filter(x => x.estado === ESTADOS_COBRO.CONFIRMADO).reduce((s, x) => s + Number(x.monto || 0), 0);
+    const docSign = (x) => (x.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO ? -1 : 1);
+    const getTc = (x) => (Number(x.tipo_cambio || 1) > 0 ? Number(x.tipo_cambio || 1) : 1);
+    const totalCompras = compras.filter(x => x.estado === ESTADOS_COMPRA.CONFIRMADO).reduce((s, x) => s + Number(x.total || 0) * getTc(x) * docSign(x), 0);
+    const totalPagos = pagos.filter(x => x.estado === ESTADOS_PAGO.CONFIRMADO).reduce((s, x) => s + Number(x.monto || 0) * getTc(x), 0);
+    const totalVentas = ventas.filter(x => [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(x.estado)).reduce((s, x) => s + Number(x.total || 0) * getTc(x) * docSign(x), 0);
+    const totalCobros = cobros.filter(x => x.estado === ESTADOS_COBRO.CONFIRMADO).reduce((s, x) => s + Number(x.monto || 0) * getTc(x), 0);
+
+    const saldosPorMoneda = {};
+    const addMoneda = (mon, tipo, delta) => {
+      const m = String(mon || 'ARS').toUpperCase();
+      if (!saldosPorMoneda[m]) saldosPorMoneda[m] = { saldo_cliente: 0, saldo_proveedor: 0 };
+      saldosPorMoneda[m][tipo] = Number((saldosPorMoneda[m][tipo] + delta).toFixed(2));
+    };
+    for (const x of ventas) if ([ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(x.estado)) addMoneda(x.moneda, 'saldo_cliente', Number(x.total || 0) * docSign(x));
+    for (const x of cobros) if (x.estado === ESTADOS_COBRO.CONFIRMADO) addMoneda(x.moneda, 'saldo_cliente', -Number(x.monto || 0));
+    for (const x of compras) if (x.estado === ESTADOS_COMPRA.CONFIRMADO) addMoneda(x.moneda, 'saldo_proveedor', Number(x.total || 0) * docSign(x));
+    for (const x of pagos) if (x.estado === ESTADOS_PAGO.CONFIRMADO) addMoneda(x.moneda, 'saldo_proveedor', -Number(x.monto || 0));
+
+    const subcontactos = this.contactoRepo.findWhere({ parent_id: c.id });
+    const parent = c.parent_id ? this.contactoRepo.findById(c.parent_id) : null;
     return {
       contacto: c,
+      parent,
+      subcontactos,
       compras,
       pagos,
       ventas,
       cobros,
       saldo_proveedor: Number((totalCompras - totalPagos).toFixed(2)),
       saldo_cliente: Number((totalVentas - totalCobros).toFixed(2)),
+      saldos_por_moneda: saldosPorMoneda,
     };
   }
 

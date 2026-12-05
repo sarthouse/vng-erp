@@ -2,6 +2,8 @@ import { json, parseBody } from './http.js';
 import {
   getMeliConfig,
   saveMeliConfig,
+  listMeliTiendas,
+  deleteMeliTienda,
   getMeliOAuthUrl,
   exchangeMeliOAuthCode,
   testMeliConnection,
@@ -23,8 +25,20 @@ export async function handleMeliRoutes(req, res, pathname, user) {
   };
 
   try {
+    const urlObj = new URL(req.url, 'http://localhost');
+    if (pathname === '/api/meli/tiendas' && req.method === 'GET') {
+      return send(200, listMeliTiendas());
+    }
+    if (pathname === '/api/meli/tiendas' && req.method === 'POST') {
+      return send(201, saveMeliConfig({ ...(await parseBody(req)), crear_tienda: true }, user));
+    }
+    if (pathname.startsWith('/api/meli/tiendas/') && req.method === 'DELETE') {
+      const tiendaId = Number(pathname.split('/').pop());
+      return send(200, deleteMeliTienda(tiendaId, user));
+    }
     if (pathname === '/api/meli/config' && req.method === 'GET') {
-      return send(200, getMeliConfig({ unmask: false }));
+      const tiendaId = Number(urlObj.searchParams.get('tienda_id')) || null;
+      return send(200, getMeliConfig({ unmask: false, tienda_id: tiendaId }));
     }
     if (pathname === '/api/meli/config' && req.method === 'PUT') {
       return send(200, saveMeliConfig(await parseBody(req), user));

@@ -1,16 +1,18 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_PAGO } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_PAGO, TIPOS_COMPROBANTE_TESORERIA, DOMINIOS_COMERCIALES } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 
 const PAGO_SM = createStateMachine({
-  Borrador: ['Confirmado'],
-  Confirmado: ['Anulado'],
-  Anulado: [],
+  [ESTADOS_PAGO.BORRADOR]: [ESTADOS_PAGO.CONFIRMADO],
+  [ESTADOS_PAGO.CONFIRMADO]: [ESTADOS_PAGO.ANULADO],
+  [ESTADOS_PAGO.ANULADO]: [],
 }, { label: 'Pago' });
 import { getNextNumeroDocumento, resolveNumeroDocumento } from '../config/configService.js';
 import { defaultChequeService } from './chequeService.js';
 import { defaultAsientoService } from './asientoService.js';
 import { crearImputacion, getFacturaImputado } from './imputacionService.js';
+import { normalizeMoneda } from '../afip/fiscalRules.js';
+import { resolveTipoCambio } from './contabilidadAvanzadaService.js';
 import {
   asientoRepo,
   cuentaRepo,
@@ -147,8 +149,8 @@ export class PagosService {
     for (const imp of imputaciones) {
       crearImputacion({
         fecha,
-        dominio: 'compras',
-        comprobante_tipo: 'pago',
+        dominio: DOMINIOS_COMERCIALES.COMPRAS,
+        comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.PAGO,
         comprobante_id: pagoId,
         factura_id: imp.factura_id,
         monto_imputado: imp.monto_imputado,
@@ -162,8 +164,8 @@ export class PagosService {
       if (aImputar > 0) {
         crearImputacion({
           fecha,
-          dominio: 'compras',
-          comprobante_tipo: 'pago',
+          dominio: DOMINIOS_COMERCIALES.COMPRAS,
+          comprobante_tipo: TIPOS_COMPROBANTE_TESORERIA.PAGO,
           comprobante_id: pagoId,
           factura_id: cmp.id,
           monto_imputado: aImputar,
@@ -231,9 +233,9 @@ export class PagosService {
       monto,
       total_retenciones: totalRetenciones,
       total_bruto: totalBruto,
-      moneda: (b.moneda || 'ARS').toUpperCase(),
-      tipo_cambio: Number(b.tipo_cambio) > 0 ? Number(b.tipo_cambio) : 1,
-      estado: b.estado || 'Confirmado',
+      moneda: normalizeMoneda(b.moneda),
+      tipo_cambio: resolveTipoCambio(normalizeMoneda(b.moneda), fecha, b.tipo_cambio),
+      estado: b.estado || ESTADOS_PAGO.CONFIRMADO,
       observaciones: (b.observaciones || '').trim(),
     }, user);
 
@@ -325,7 +327,7 @@ export class PagosService {
       }
     }
 
-    if ((b.estado || 'Confirmado') === 'Confirmado') {
+    if ((b.estado || ESTADOS_PAGO.CONFIRMADO) === ESTADOS_PAGO.CONFIRMADO) {
       this._aplicarAsientoEImputacionesPago(pagoId, {
         fecha,
         contactoId,
@@ -348,7 +350,7 @@ export class PagosService {
   confirmarPago(id, b = {}, user = null) {
     const ex = this.pagoRepo.findById(id);
   if (!ex) return false;
-  PAGO_SM.assertTransition(ex.estado, 'Confirmado');
+  PAGO_SM.assertTransition(ex.estado, ESTADOS_PAGO.CONFIRMADO);
   const lineas = pagoLineaRepo.findWhere({ pago_id: Number(id) });
   const retenciones = pagoRetencionRepo.findWhere({ pago_id: Number(id) });
   const asientoLineas = [];
@@ -392,7 +394,7 @@ export class PagosService {
   }
 
   return pagoRepo.transaction(() => {
-    pagoRepo.update(id, { estado: 'Confirmado' }, user);
+    pagoRepo.update(id, { estado: ESTADOS_PAGO.CONFIRMADO }, user);
     this._aplicarAsientoEImputacionesPago(Number(id), {
       fecha: b.fecha || ex.fecha,
       contactoId: ex.contacto_id,
@@ -421,7 +423,7 @@ export class PagosService {
     const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
     if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
     this.pagoRepo.transaction(() => {
-      this.imputacionRepo.query().where('dominio', 'compras').where('comprobante_tipo', 'pago').where('comprobante_id', Number(id)).delete();
+      this.imputacionRepo.query().where('dominio', DOMINIOS_COMERCIALES.COMPRAS).where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.PAGO).where('comprobante_id', Number(id)).delete();
       this.pagoRepo.delete(id);
       for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
     });
@@ -431,7 +433,7 @@ export class PagosService {
   anularPago(id, user = null) {
     const ex = this.pagoRepo.findById(id);
     if (!ex) return false;
-    PAGO_SM.assertTransition(ex.estado || 'Confirmado', 'Anulado');
+    PAGO_SM.assertTransition(ex.estado || ESTADOS_PAGO.CONFIRMADO, ESTADOS_PAGO.ANULADO);
     const lineas = this.pagoLineaRepo.findWhere({ pago_id: Number(id) });
     const cuentasAfectadas = new Set(lineas.map(l => l.cuenta_id).filter(Boolean));
     if (ex.cuenta_id) cuentasAfectadas.add(ex.cuenta_id);
@@ -439,14 +441,14 @@ export class PagosService {
       const asientos = this.asientoRepo.query()
         .where('tipo_origen', 'pago')
         .where('origen_id', Number(id))
-        .where('estado', 'Confirmado')
+        .where('estado', ESTADOS_PAGO.CONFIRMADO)
         .all();
       for (const a of asientos) {
         try { this.asientoService.revertirAsiento(a.id, { motivo: 'Anulación de pago' }); }
         catch { /* ignore */ }
       }
-      this.imputacionRepo.query().where('dominio', 'compras').where('comprobante_tipo', 'pago').where('comprobante_id', Number(id)).delete();
-      this.pagoRepo.update(id, { estado: 'Anulado' }, user);
+      this.imputacionRepo.query().where('dominio', DOMINIOS_COMERCIALES.COMPRAS).where('comprobante_tipo', TIPOS_COMPROBANTE_TESORERIA.PAGO).where('comprobante_id', Number(id)).delete();
+      this.pagoRepo.update(id, { estado: ESTADOS_PAGO.ANULADO }, user);
       for (const cid of cuentasAfectadas) recalcCuentaSaldo(cid);
       return true;
     });

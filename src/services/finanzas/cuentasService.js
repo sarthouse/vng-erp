@@ -1,5 +1,6 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import { ESTADOS_COBRO, ESTADOS_PAGO, ESTADOS_ASIENTO, TIPOS_CUENTA_TESORERIA } from '../../core/stateMachine.js';
 import { defaultAsientoService } from './asientoService.js';
 
 export const asientoRepo = new BaseRepository({ model: MODELS.asientos });
@@ -15,13 +16,13 @@ function resolveCuentaPlanContable(cuenta) {
     const explicit = defaultAsientoService.resolvePlanCuenta(Number(cuenta.cuenta_contable_id));
     if (explicit) return explicit;
   }
-  const isBanco = cuenta?.tipo === 'banco' || cuenta?.tipo === 'billetera';
+  const isBanco = cuenta?.tipo === TIPOS_CUENTA_TESORERIA.BANCO || cuenta?.tipo === TIPOS_CUENTA_TESORERIA.BILLETERA;
   const cod = isBanco ? '1.1.02' : '1.1.01';
   return defaultAsientoService.resolvePlanCuenta(cod);
 }
 
 function resolveDiarioCuenta(cuenta) {
-  const isBanco = cuenta?.tipo === 'banco' || cuenta?.tipo === 'billetera';
+  const isBanco = cuenta?.tipo === TIPOS_CUENTA_TESORERIA.BANCO || cuenta?.tipo === TIPOS_CUENTA_TESORERIA.BILLETERA;
   return defaultAsientoService.resolveDiario({ tipo: isBanco ? 'banco' : 'caja' })
     || defaultAsientoService.resolveDiario({ tipo: 'general' });
 }
@@ -113,13 +114,13 @@ export class CuentasService {
   const ingresosLineas = cobroLineaRepo.query('cl')
     .innerJoin('cobros', 'co', 'co.id', 'cl.cobro_id')
     .where('cl.cuenta_id', cuenta.id)
-    .where('co.estado', 'Confirmado')
+    .where('co.estado', ESTADOS_COBRO.CONFIRMADO)
     .whereNull('cl.cheque_id')
     .sum('cl.monto');
   const cobrosCta = cobroRepo.query()
     .select('id, monto')
     .where('cuenta_id', cuenta.id)
-    .where('estado', 'Confirmado')
+    .where('estado', ESTADOS_COBRO.CONFIRMADO)
     .all();
   const cobroIdsWithLines = cobrosCta.length
     ? new Set(cobroLineaRepo.query().select('cobro_id').whereIn('cobro_id', cobrosCta.map(c => c.id)).all().map(r => r.cobro_id))
@@ -131,13 +132,13 @@ export class CuentasService {
   const egresosLineas = pagoLineaRepo.query('pl')
     .innerJoin('pagos', 'p', 'p.id', 'pl.pago_id')
     .where('pl.cuenta_id', cuenta.id)
-    .where('p.estado', 'Confirmado')
+    .where('p.estado', ESTADOS_PAGO.CONFIRMADO)
     .whereNull('pl.cheque_id')
     .sum('pl.monto');
   const pagosCta = pagoRepo.query()
     .select('id, monto')
     .where('cuenta_id', cuenta.id)
-    .where('estado', 'Confirmado')
+    .where('estado', ESTADOS_PAGO.CONFIRMADO)
     .all();
   const pagoIdsWithLines = pagosCta.length
     ? new Set(pagoLineaRepo.query().select('pago_id').whereIn('pago_id', pagosCta.map(p => p.id)).all().map(r => r.pago_id))
@@ -150,7 +151,7 @@ export class CuentasService {
     .select('al.debe, al.haber')
     .innerJoin('asientos', 'a', 'a.id', 'al.asiento_id')
     .where('al.cuenta_id', cuenta.id)
-    .where('a.estado', 'Confirmado')
+    .where('a.estado', ESTADOS_ASIENTO.CONFIRMADO)
     .whereIn('a.tipo_origen', ['transferencia', 'ajuste_saldo', 'cheque_deposito', 'cheque_acreditacion', 'cheque_debito', 'cheque_rechazo'])
     .all()
     .reduce((s, al) => s + Number(al.debe || 0) - Number(al.haber || 0), 0);
@@ -242,7 +243,7 @@ export class CuentasService {
 
   const fecha = b.fecha || new Date().toISOString().slice(0, 10);
   const motivo = (b.motivo || `Ajuste / Arqueo de saldo: ${cuenta.nombre}`).trim();
-  const isBanco = cuenta.tipo === 'banco' || cuenta.tipo === 'billetera';
+  const isBanco = cuenta.tipo === TIPOS_CUENTA_TESORERIA.BANCO || cuenta.tipo === TIPOS_CUENTA_TESORERIA.BILLETERA;
   const planCuenta = resolveCuentaPlanContable(cuenta);
   const defaultContraCode = diferencia < 0 ? (isBanco ? '5.2.04' : '5.2.07') : '4.1.01';
   const planContra = b.plan_cuenta_contrapartida_id
@@ -318,9 +319,9 @@ export class CuentasService {
   const concepto = (b.concepto || `Transferencia ${ori.nombre} → ${des.nombre}`).trim();
   const planOri = resolveCuentaPlanContable(ori);
   const planDes = resolveCuentaPlanContable(des);
-  const diario = (ori.tipo === 'banco' || des.tipo === 'banco')
-    ? resolveDiarioCuenta({ tipo: 'banco' })
-    : resolveDiarioCuenta({ tipo: 'efectivo' });
+  const diario = (ori.tipo === TIPOS_CUENTA_TESORERIA.BANCO || des.tipo === TIPOS_CUENTA_TESORERIA.BANCO)
+    ? resolveDiarioCuenta({ tipo: TIPOS_CUENTA_TESORERIA.BANCO })
+    : resolveDiarioCuenta({ tipo: TIPOS_CUENTA_TESORERIA.EFECTIVO });
 
   return cuentaRepo.transaction(() => {
     const asientoId = defaultAsientoService.createAsiento({

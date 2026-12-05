@@ -95,10 +95,14 @@ function renderRemitoSheetPage(service, doc, data, emp, copyLabel, fmt) {
   }
   const notasText = notasList.join(' | ');
 
-  const envioText = String(data.envio || '').trim();
+  const envioText = String(data.envio || data.metodo_envio_nombre || '').trim();
+  const transpText = String(data.transportista_nombre || '').trim();
   const segText = String(data.codigo_seguimiento || '').trim();
   const dispatchParts = [];
   if (envioText) dispatchParts.push(`Envío: ${envioText}`);
+  if (transpText && transpText.toLowerCase() !== envioText.toLowerCase()) {
+    dispatchParts.push(`Transporte: ${transpText}`);
+  }
   if (segText) dispatchParts.push(`Seguimiento: ${segText}`);
   const dispatchText = dispatchParts.join('   |   ');
 
@@ -279,9 +283,12 @@ function renderRemitoTicketPage(doc, data, emp, copyLabel, fmt) {
   y += 2;
   doc.line(m, y, m + cw, y, { dashed: true, lineWidth: 0.5 });
   y += 3;
-  if (data.envio) y = doc.textBlock(`Envío: ${data.envio}`, m, y, cw, { size: sz - 0.5, bold: true, lineHeight: 1.2 });
+  const envioTkt = String(data.envio || data.metodo_envio_nombre || '').trim();
+  const transpTkt = String(data.transportista_nombre || '').trim();
+  if (envioTkt) y = doc.textBlock(`Envío: ${envioTkt}`, m, y, cw, { size: sz - 0.5, bold: true, lineHeight: 1.2 });
+  if (transpTkt && transpTkt.toLowerCase() !== envioTkt.toLowerCase()) y = doc.textBlock(`Transporte: ${transpTkt}`, m, y, cw, { size: sz - 0.5, bold: true, lineHeight: 1.2 });
   if (data.codigo_seguimiento) y = doc.textBlock(`Seguimiento: ${data.codigo_seguimiento}`, m, y, cw, { size: sz - 0.5, bold: true, lineHeight: 1.2 });
-  if (data.envio || data.codigo_seguimiento) y += 1.5;
+  if (envioTkt || transpTkt || data.codigo_seguimiento) y += 1.5;
   doc.text('RECIBÍ CONFORME', m, y, { size: sz, bold: true });
   y += 5;
   doc.text('Firma: ________________________', m, y, { size: sz - 0.5 });

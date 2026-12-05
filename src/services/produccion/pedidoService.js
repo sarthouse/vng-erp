@@ -1,5 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { createStateMachine, ESTADOS_PEDIDO, ESTADOS_ORDEN } from '../../core/stateMachine.js';
+import { createStateMachine, ESTADOS_PEDIDO, ESTADOS_ORDEN, TIPOS_PRODUCTO } from '../../core/stateMachine.js';
 
 export const PEDIDO_SM = createStateMachine({
   [ESTADOS_PEDIDO.BORRADOR]: [ESTADOS_PEDIDO.CONFIRMADO, ESTADOS_PEDIDO.CANCELADO],
@@ -167,7 +167,7 @@ export class PedidoService {
           proveedor_nombre: r.proveedor_nombre,
           udm: r.udm,
           precio: r.precio,
-          minimo_compra: r.tipo === 'servicio' ? 0 : Number(r.minimo_compra || 0),
+          minimo_compra: r.tipo === TIPOS_PRODUCTO.SERVICIO ? 0 : Number(r.minimo_compra || 0),
           cantReq: 0,
         });
       }
@@ -559,7 +559,7 @@ export class PedidoService {
 
     if (pend.total <= 0 && pend.pedido_total > 0) {
       this.pedidoRepo.update(pedidoRow.id, {
-        estado: 'Entregado',
+        estado: ESTADOS_PEDIDO.ENTREGADO,
         compl: pedidoRow.compl ?? (fallbackFecha || new Date().toISOString().slice(0, 10)),
       });
     } else if (pend.entregado_total > 0) {

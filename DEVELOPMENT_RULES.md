@@ -3,7 +3,12 @@
 ## 1. SSOT (Single Source of Truth)
 - **Esquema de base de datos**: Todo modelo, columna, restricción, índice y vista se define exclusivamente en `src/db/models.js` (`MODELS` y `VIEWS`).
 - `src/core/schemaBuilder.js` genera los `CREATE TABLE`, `ALTER TABLE` y validaciones a partir de `MODELS`. Prohibido duplicar DDL manualmente en servicios.
-- **Reglas fiscales y constantes**: Centralizar en `src/services/afip/fiscalRules.js` y `public/lib/comprobantesAr.js`.
+- **Reglas fiscales y constantes compartidas (Backend + Frontend)**:
+  - Reglas fiscales y catálogos regionales en `src/services/afip/fiscalRules.js`, `public/lib/comprobantesAr.js` y `public/lib/jurisdicciones.js`.
+  - **Diccionarios SSOT puros (`public/lib/ssotConstants.js`)**: todos los estados (`ESTADOS_*`), clases de documento (`CLASES_DOCUMENTO`), dominios (`DOMINIOS_COMERCIALES`), tipos de operación/movimiento/referencia (`TIPOS_OPERACION_STOCK`, `TIPOS_MOVIMIENTO_STOCK`, `REFERENCIAS_TIPO`), tipos contables/tesorería/impuestos/RRHH/impresión (`TIPOS_PLAN_CUENTA`, `NATURALEZAS_CUENTA`, `TIPOS_CUENTA_TESORERIA`, `TIPOS_COMPROBANTE_TESORERIA`, `TIPOS_FLUJO_CAJA`, `ORIGENES_FLUJO_CAJA`, `FRECUENCIAS_FLUJO`, `TIPOS_IMPUESTO`, `CARACTERES_DOCUMENTO`, `ORIGENES_CHEQUE`, `MODALIDADES_CHEQUE`, `TIPOS_PRODUCTO`, `TIPOS_CONTACTO`, `CONDICIONES_IVA`, `TIPOS_DOCUMENTO_IDENTIDAD`, `ENTORNOS_AFIP`, `TIPOS_AUSENCIA`, `TIPOS_CONCEPTO_NOMINA`, `LENGUAJES_IMPRESION`, `DRIVERS_IMPRESORA`, `ROLES_IMPRESORA`) viven en `public/lib/ssotConstants.js` (cero dependencias Node) y se re-exportan desde `src/core/stateMachine.js` (backend) y `public/lib/stateMachine.js` (frontend).
+  - **Prohibido el manejo por strings sueltos** tanto en `src/services/**` como en `public/views/**` (validado automáticamente por **Reglas 7, 7b y 7c** en `scripts/auditRules.mjs`).
+- **Stock Disponible vs Stock Futuro (`v_productos`)**: `stock_disponible` (`cantidad - cantidad_reservada`) es la única fuente de verdad para entregas físicas, bloqueo de stock negativo y sincronización con canales externos; `stock_futuro` (`stock_fisico + stock_entrante - stock_saliente`) es exclusivamente de visualización/planificación.
+- **Ruteo de Abastecimiento (`se_fabrica` vs `se_compra`)**: ante faltantes en ventas confirmadas, los productos fabricables (`se_fabrica = 1`) deben emitir alerta/evento de producción (`venta.abastecimiento_produccion`) sin disparar órdenes de compra.
 
 ## 2. ORM Obligatorio (`BaseRepository` y `QueryBuilder`)
 - **Prohibido `db.prepare(...)` fuera de `src/core/` (`BaseRepository.js`, `QueryBuilder.js`, `schemaBuilder.js`) y `src/db/schema.js`**.
@@ -85,6 +90,9 @@
 - **Auditoría integrada en pestaña (`meta`)**: Cuando una vista de detalle tenga pestañas (`tabs`), **prohibido** renderizar bloques sueltos de `renderMetaPanel` debajo del notebook (`sidebarPosition: 'bottom'`). Debe usarse la opción `meta` de `mountDetailView` / `mountViewSchema` para inyectar automáticamente la pestaña final **"Auditoría y Notas"**.
 - **Reutilización estricta de motores y CSS modular**: **Prohibido** escribir etiquetas `<table>` manuales o inputs de búsqueda/filtro artesanales en `public/views/**` (usar `renderDataTable`, `renderSpreadsheetTable` y `renderFilterBar`/`mountPageView`). **Prohibido** usar `style="..."` inline en template literals o colores hardcodeados fuera de `public/styles/tokens.css`; usar clases utilitarias de `public/styles/utilities.css` y tokens `var(--...)`.
 - **UX defensiva (doble envío y errores)**: Todo botón de acción transaccional debe deshabilitarse (`disabled` + estado de carga) mientras espera respuesta de `api.js` (p. ej. vía `withButtonLock` en `comprobanteFormHelper.js`), y todo fallo HTTP debe mostrarse al usuario vía `toast()` o `modalEngine.js`, nunca silenciarse en consola.
+- **Atajos de teclado y `Enter` en formularios (`public/app.js` + `public/lib/shortcuts.js`)**:
+  - Todo atajo de teclado en vistas debe registrarse mediante `registerViewShortcuts()` (`public/lib/shortcuts.js`) o atributos `data-shortcut="..."` para que `router.js` limpie los bindings al cambiar de ruta y se pausen automáticamente sobre modales/paleta (`Ctrl+K`).
+  - El bloqueo de `Enter` en formularios complejos evita envíos accidentales en carga multi-línea o lecturas de escáner HID; los formularios simples de autenticación, registro, recuperación, clave maestra y modales cortos deben permitir envío con `Enter` (`ALLOW_ENTER_SUBMIT_FORMS` o `data-allow-enter="true"`).
 
 ### Estándar de Vistas ABM (Catálogos y Maestros)
 1. **ABM Simple / Catálogo Plano** (`categorias`, `unidades`, `variantes`, `etapas`, `impuestos`, `terminos_pago`, `metodos_pago`, `ubicaciones`): debe implementarse exclusivamente con `renderSpreadsheetTable` (`sheetEngine.js`) usando `defaultNewRow` + `onCreateRow` (fila vacía al pie, edición inline en celda y acción de desactivar/eliminar en la fila). **Prohibido** agregar `<form>` superior, botón `+ Agregar` externo o modales de alta/edición.
@@ -112,9 +120,18 @@
 - **Batching de Eventos (`domainBus`)**: Prohibido disparar eventos individuales hacia workers externos (WooCommerce / Mercado Libre) por cada fila importada; emitir un único evento agregado por lote tras el commit o marcar sincronización diferida.
 
 ## 10. Integraciones Externas (`wooService.js` / `meliService.js`)
-- **Workers salientes post-commit (fuera de transacción)**: Toda sincronización saliente ante eventos de dominio debe ejecutarse de forma asíncrona tras el commit (`setImmediate` + `runWithDatabase(dbId, ...)`), **nunca** dentro de `repo.transaction(...)` ni de un `SAVEPOINT`, de modo que un fallo HTTP externo no revierta operaciones locales.
+- **Desacoplamiento unidireccional y cero bypass al dominio core**:
+  - Los servicios/vistas nativos (`productoService.js`, `contactoService.js`, `ventaService.js`, `plantillaFormView.js`) **nunca** deben importar módulos de integraciones (`wooService.js`, `meliService.js`); como máximo pueden consultar endpoints de canal de forma opcional en runtime.
+  - Ninguna integración externa puede llamar directo a `contactoRepo.create/update`, `plantillaRepo.create` o `ventaRepo.create`; debe delegar en `createContacto()`, `updateContacto()`, `createPlantilla()` y `createVenta()` para heredar normalización, validaciones y eventos.
+- **Workers salientes post-commit con debounce (fuera de transacción)**: Toda sincronización saliente ante eventos de dominio debe ejecutarse de forma asíncrona tras el commit (`setImmediate` + `runWithDatabase(dbId, ...)`), **nunca** dentro de `repo.transaction(...)` ni de un `SAVEPOINT`, agrupando ráfagas mediante debounce por DB/entidad para no saturar APIs externas.
+- **Pulling incremental con reintento de errores**: Todo ciclo de polling con cursor temporal (`ultimo_sync_*`) debe incluir reproceso automático de registros en `sync_estado = 'error'` para evitar que queden perdidos al avanzar el cursor.
+- **Corte histórico y Modo Mock ACID**: Toda integración de pedidos debe soportar `fecha_corte_historico` (`es_historico = 1`) y modo de pruebas (`es_mock = 1` / `dryRun`), persistiendo espejos para analítica sin crear `ventas`, `cobros`, `asientos` ni reservas en `operaciones_stock`.
+- **Higiene de entidades y máquina de estados externa**:
+  - Usar máquina de estados propia en `src/core/stateMachine.js` (ej. `WOO_PEDIDO_SM` / `ESTADOS_WOO_PEDIDO`).
+  - Excluir cuentas no compradoras (`is_paying_customer: false` sin datos de facturación/DNI) y omitir pedidos en estados terminales inválidos (`cancelled`, `failed`, `trash`, `auto-draft`) antes de crear contactos o ventas.
+- **Criterio unificado de impuestos externos**: en ventas `interno` forzar `alicuota_iva: 0`; en ventas `fiscal`, respetar `total_tax`/`subtotal_tax` cuando exista impuesto discriminado, mantener `0` en líneas exentas cuando el pedido ya tenga impuestos, o desglosar neto cuando `prices_include_tax = true` y `total_tax = 0`, garantizando `neto + IVA === total_externo === cobro`.
 - **Idempotencia por ID externo**: Toda importación de catálogo, cliente, pedido o pago debe resolver y deduplicar por su identificador externo (`woo_id` / `meli_id`) antes de crear registros locales.
-- **Normalización territorial AR**: El mapeo de provincias recibidas desde plataformas externas debe resolverse contra `JURISDICCIONES_AR` (`src/core/fiscalRules.js`).
+- **Normalización territorial AR**: El mapeo de provincias recibidas desde plataformas externas debe resolverse contra `JURISDICCIONES_AR` (`public/lib/jurisdicciones.js` / `src/services/afip/fiscalRules.js`).
 - **Enmascaramiento obligatorio de credenciales**: Todo endpoint `GET` de configuración de integraciones debe enmascarar secretos, tokens y claves privadas (`****` / últimos 4 caracteres), preservando el valor almacenado si el cliente reenvía el valor enmascarado en `PUT`/`POST`.
 
 ## 11. Motor de Impresión y Generadores PDF (`src/services/print/`)
@@ -126,3 +143,13 @@
   - `ReciboNominaPdf` (recibos de sueldo LCT, listados de liquidación de nómina)
 - **DI, Singleton y Formateo Unificado**: Cada `*PdfService` debe recibir dependencias en `constructor(deps = {})`, exportar su instancia `default<Nombre>PdfService` y mantener wrappers funcionales retrocompatibles para rutas y tests. Todo formateo debe usar `this.fmtMoney()`, `this.fmtDate()` y `this.fmtNum()` (prohibido declarar `fmtMoney` locales).
 - **Primitives compartidas y SRP**: Reutilizar `createPageContext()`, `createReportSession()` (`drawRows()`), `drawTopBand()`, `drawFiscalHeader()`, `drawTicketHeader()`, `drawEmpresa()`, `drawSignatureLine()` y `stampFooter()`. Prohibido importar `BaseRepository`, `MODELS` o ejecutar queries dentro de `src/services/print/` (validado por **Regla 12** en `scripts/auditRules.mjs`).
+
+## 12. Multiempresa, Multi-tienda, POS, Etiquetas y Spool
+- **Multiempresa verdadero (`empresaContext.js`)**:
+  - Toda tabla transaccional, contable, de tesorería, producción, RRHH, POS, etiquetas, spool e integraciones (`woo_*`, `meli_*`) debe estar en `SCOPED_BY_EMPRESA_MODELS` (`src/db/models.js`) para aislamiento automático por `empresa_id` en `BaseRepository`.
+  - El stock por empresa se consulta vía `v_producto_stock_empresa` (`productoService.js`), y todo worker post-commit (`domainEvents.js`) o polling (`wooService.js`, `meliService.js`) debe propagar `runWithEmpresa(empresaId, ...)`.
+  - WooCommerce y Mercado Libre operan en modo **multi-tienda** por empresa (`nombre_tienda`, `es_default`, `tienda_id` en espejos y claves únicas compuestas `(empresa_id, tienda_id, ...)`).
+- **Punto de Venta (`PosService` + `/pos`)**:
+  - Las sesiones de caja (`caja_sesiones`) se rigen por `CAJA_SESION_SM` (`Abierta` → `Cerrada`) y registran ventas confirmadas/entregadas + cobros multipago + `caja_movimientos` dentro de una única transacción ACID (emitiendo CAE AFIP post-commit si aplica).
+- **Motor de Etiquetas (`LabelService` + `labelExporters.js`) y Spool (`PrintSpoolService` + `printerAdapters.js`)**:
+  - Separación estricta SRP: los exportadores puros (`ZplExporter`, `TsplExporter`, `LabelPdfExporter extends BasePrintDocument`) y adaptadores de transporte (`TcpRawAdapter`, `WindowsRawAdapter`, `BrowserPdfAdapter`) residen en `src/services/print/` sin acceso a DB/repositorios; la gestión de `etiqueta_plantillas`, `impresoras_config` y cola `print_jobs` (`PRINT_JOB_SM` + lock por `impresora_id`) reside en `src/services/config/`.

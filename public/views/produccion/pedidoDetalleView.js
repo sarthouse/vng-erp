@@ -2,7 +2,7 @@ import { api, toast, refreshKPIs } from '../../lib/api.js';
 import { esc, fmtMoney, fmtNum, badgeForEstado, badgeForTipo, downloadCSV } from '../../lib/format.js';
 import { mountViewSchema, renderSpreadsheetTable, showConfirmModal, renderDataTable } from '../../lib/engine/index.js';
 import { navigate } from '../../router.js';
-import { ESTADOS_PEDIDO } from '../../lib/stateMachine.js';
+import { ESTADOS_PEDIDO, TIPOS_PRODUCTO } from '../../lib/ssotConstants.js';
 
 export async function renderPedidoDetalleView({ id }) {
   const root = document.getElementById('app-view');
@@ -28,7 +28,6 @@ export async function renderPedidoDetalleView({ id }) {
           <h2>Insumos a Comprar</h2>
           <p class="muted">Snapshot congelado al registrar el pedido con proveedor, mínimo de compra y estado.</p>
         </div>
-        ${snapshot.length > 0 ? `<button type="button" id="btn-export-snapshot" class="btn btn-sm">Exportar CSV</button>` : ''}
       </div>
       <div id="pedido-snapshot-sheet"></div>
     </div>
@@ -38,7 +37,7 @@ export async function renderPedidoDetalleView({ id }) {
     <div class="card">
       <div class="card-header">
         <h2>Entregas del Pedido</h2>
-        <a href="/entregas/nueva?lote=${pedido.pedido}" data-link class="btn btn-sm">+ Nueva Entrega</a>
+        <a href="/entregas/nueva?lote=${pedido.pedido}" data-link class="btn">+ Nueva Entrega</a>
       </div>
       <div id="pedido-entregas-table"></div>
     </div>
@@ -57,7 +56,7 @@ export async function renderPedidoDetalleView({ id }) {
     <div class="card mb-md">
       <div class="card-header"><h3>Documentos Vinculados</h3></div>
       <div class="actions sx-3a4c1e">
-        ${ordenes.map(o => `<a href="/ordenes/${o.id}" data-link class="btn btn-sm">Orden: ${esc(o.codigo)} (${esc(o.estado)})</a>`).join('')}
+        ${ordenes.map(o => `<a href="/ordenes/${o.id}" data-link class="btn">Orden: ${esc(o.codigo)} (${esc(o.estado)})</a>`).join('')}
       </div>
     </div>
   ` : '';
@@ -271,7 +270,7 @@ export async function renderPedidoDetalleView({ id }) {
           { key: 'categoria', label: 'Categoría', type: 'readonly', render: (item) => `<span class="badge badge-muted">${esc(item.categoria)}</span>` },
           { key: 'proveedor_nombre', label: 'Proveedor', type: 'readonly', render: (item) => esc(item.proveedor_nombre || '-') },
           { key: 'cantidad_requerida', label: 'Req. Exacto', type: 'readonly', align: 'right', nowrap: true, render: (item) => fmtNum(item.cantidad_requerida) },
-          { key: 'minimo_compra', label: 'Mín. Compra', type: 'readonly', align: 'right', nowrap: true, render: (item) => item.tipo === 'servicio' ? '-' : fmtNum(item.minimo_compra) },
+          { key: 'minimo_compra', label: 'Mín. Compra', type: 'readonly', align: 'right', nowrap: true, render: (item) => item.tipo === TIPOS_PRODUCTO.SERVICIO ? '-' : fmtNum(item.minimo_compra) },
           { key: 'cantidad_a_comprar', label: 'A Comprar', type: 'readonly', align: 'right', nowrap: true, render: (item) => `<strong>${fmtNum(item.cantidad_a_comprar)}</strong>` },
           { key: 'udm', label: 'UdM', type: 'readonly', nowrap: true },
           { key: 'precio_unitario', label: 'Precio Unit.', type: 'readonly', align: 'right', nowrap: true, render: (item) => fmtMoney(item.precio_unitario) },
@@ -308,7 +307,7 @@ export async function renderPedidoDetalleView({ id }) {
           { label: 'Fecha', render: e => esc(e.fecha || '-') },
           { label: 'Total', align: 'right', render: e => `<strong>${esc(e.total)}</strong>` },
           { label: 'Observaciones', render: e => `<span class="muted">${esc(e.observaciones || '-')}</span>` },
-          { label: 'Acciones', render: e => `<a href="/entregas/${e.id}/editar" data-link class="btn btn-sm">Editar</a>` },
+          { label: 'Acciones', render: e => `<a href="/entregas/${e.id}/editar" data-link class="btn">Editar</a>` },
         ],
       });
 

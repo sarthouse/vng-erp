@@ -224,6 +224,18 @@ export function seedBase(db) {
     const planCuentasBase = (PLAN_CUENTAS_TEMPLATES.ri_pyme?.cuentas || []).map(c => ({ ...c, activo: 1 }));
     const planRepo = repoFor(MODELS.plan_cuentas);
     seedMissingByKey(planRepo, 'codigo', planCuentasBase);
+    const legacyPlanNames = [
+      ['1.1.03', 'Deudores por Ventas (Clientes)', 'Deudores por Ventas'],
+      ['1.1.06', 'Bienes de Cambio (Inventario)', 'Bienes de Cambio'],
+      ['1.1.07', 'Valores a Depositar (Cheques de Terceros)', 'Valores a Depositar'],
+      ['1.2.01', 'Bienes de Uso (Maquinaria y Equipos)', 'Bienes de Uso'],
+      ['2.1.05', 'IVA a Pagar (Posición Mensual)', 'IVA a Pagar'],
+      ['5.2.01', 'Servicios Públicos (Luz, Agua, Gas, Internet)', 'Servicios Públicos'],
+    ];
+    for (const [codigo, oldName, newName] of legacyPlanNames) {
+      const ex = planRepo.query().select('id, nombre').where('codigo', codigo).get();
+      if (ex && ex.nombre === oldName) planRepo.update(ex.id, { nombre: newName });
+    }
 
     const jurRepo = repoFor(MODELS.jurisdicciones);
     const defaultJurisdicciones = JURISDICCIONES_AR.map(j => ({ ...j, activo: 1 }));

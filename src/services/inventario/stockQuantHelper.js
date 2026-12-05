@@ -1,4 +1,12 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import {
+  TIPOS_OPERACION_STOCK,
+  REFERENCIAS_TIPO,
+  TIPOS_PRODUCTO,
+  ESTADOS_OP_STOCK,
+  ESTADOS_COMPRA,
+  ESTADOS_ORDEN,
+} from '../../core/stateMachine.js';
 import { convertUnitFromDb } from '../config/configService.js';
 import { applicableQtyForLine, getActiveRecetaForPlantilla } from '../produccion/recetaService.js';
 
@@ -194,7 +202,7 @@ export function registrarMovimientoStock({
         .where('p.id', Number(producto_id))
         .get()
     : null;
-  if (!prod || prod.tipo === 'servicio') return null;
+  if (!prod || prod.tipo === TIPOS_PRODUCTO.SERVICIO) return null;
 
   const rawQty = Number(cantidad) || 0;
   if (rawQty === 0) return null;
@@ -252,7 +260,7 @@ export function computeStockReservadoPorOrdenes(repos = null) {
 
   const ordenes = oRepo.query('op')
     .select('op.*')
-    .whereIn('op.estado', ['Planificada', 'En Proceso'])
+    .whereIn('op.estado', [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO])
     .all();
 
   const reservado = new Map();
@@ -330,8 +338,8 @@ export function reconciliarReservasStock(productoId = null, targetDb = null) {
     const opsQuery = osRepo.query('os')
       .select('os.id, os.tipo, os.referencia_tipo, os.referencia_id, os.ubicacion_origen_id, osl.producto_id, osl.cantidad, osl.lote, osl.lote_id')
       .innerJoin('operacion_stock_lineas', 'osl', 'osl.operacion_id', 'os.id')
-      .where('os.estado', 'Borrador')
-      .whereIn('os.tipo', ['entrega', 'remito_taller', 'traslado']);
+      .where('os.estado', ESTADOS_OP_STOCK.BORRADOR)
+      .whereIn('os.tipo', [TIPOS_OPERACION_STOCK.ENTREGA, TIPOS_OPERACION_STOCK.REMITO_TALLER, TIPOS_OPERACION_STOCK.TRASLADO]);
     if (targetProdId) opsQuery.where('osl.producto_id', targetProdId);
     const opsBorrador = opsQuery.all();
 
@@ -349,7 +357,7 @@ export function reconciliarReservasStock(productoId = null, targetDb = null) {
       const qKey = `${pid}::${uid}::${cleanLote}`;
       desiredByQuantKey.set(qKey, (desiredByQuantKey.get(qKey) || 0) + qty);
 
-      if (row.tipo === 'remito_taller' && row.referencia_tipo === 'orden' && row.referencia_id) {
+      if (row.tipo === TIPOS_OPERACION_STOCK.REMITO_TALLER && row.referencia_tipo === REFERENCIAS_TIPO.ORDEN && row.referencia_id) {
         const cKey = `${row.referencia_id}::${pid}`;
         coveredByRemitoOrden.set(cKey, (coveredByRemitoOrden.get(cKey) || 0) + qty);
       }
@@ -419,19 +427,19 @@ function computeEntradasSalidasPrevistasMap() {
   const opsBorrador = opStockRepo.query('os')
     .select('os.id, os.tipo, os.referencia_tipo, os.referencia_id, osl.producto_id, osl.cantidad')
     .innerJoin('operacion_stock_lineas', 'osl', 'osl.operacion_id', 'os.id')
-    .where('os.estado', 'Borrador')
-    .whereIn('os.tipo', ['recepcion', 'recepcion_compra', 'entrega', 'entrega_venta'])
+    .where('os.estado', ESTADOS_OP_STOCK.BORRADOR)
+    .whereIn('os.tipo', [TIPOS_OPERACION_STOCK.RECEPCION, TIPOS_OPERACION_STOCK.RECEPCION_COMPRA, TIPOS_OPERACION_STOCK.ENTREGA, 'entrega_venta'])
     .all();
 
   const comprasConRecBorrador = new Set();
   for (const op of opsBorrador) {
-    if (op.referencia_tipo === 'compra' && op.referencia_id) {
+    if (op.referencia_tipo === REFERENCIAS_TIPO.COMPRA && op.referencia_id) {
       comprasConRecBorrador.add(Number(op.referencia_id));
     }
     const pid = Number(op.producto_id);
     const qty = Number(op.cantidad || 0);
     if (!pid || !(qty > 0)) continue;
-    if (op.tipo === 'recepcion' || op.tipo === 'recepcion_compra') {
+    if (op.tipo === TIPOS_OPERACION_STOCK.RECEPCION || op.tipo === TIPOS_OPERACION_STOCK.RECEPCION_COMPRA) {
       entradas.set(pid, (entradas.get(pid) || 0) + qty);
     } else {
       salidas.set(pid, (salidas.get(pid) || 0) + qty);
@@ -442,7 +450,7 @@ function computeEntradasSalidasPrevistasMap() {
   const compras = compraRepo.query('c')
     .select('c.id, cl.producto_id, cl.cantidad')
     .innerJoin('compra_lineas', 'cl', 'cl.compra_id', 'c.id')
-    .whereIn('c.estado', ['Borrador', 'Confirmado'])
+    .whereIn('c.estado', [ESTADOS_COMPRA.BORRADOR, ESTADOS_COMPRA.CONFIRMADO])
     .where('c.clase_documento', '!=', 'nota_credito')
     .all();
   for (const c of compras) {
@@ -456,7 +464,7 @@ function computeEntradasSalidasPrevistasMap() {
   const opLines = ordenLineaRepo.query('ol')
     .select('ol.producto_id, ol.cantidad')
     .innerJoin('ordenes_produccion', 'op', 'op.id', 'ol.orden_id')
-    .whereIn('op.estado', ['Planificada', 'En Proceso'])
+    .whereIn('op.estado', [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO])
     .all();
   for (const ol of opLines) {
     const pid = Number(ol.producto_id);

@@ -1,26 +1,25 @@
 import { api, toast } from '../../lib/api.js';
-import { esc, fmtMoney, formatDocumento, renderActionBtn } from '../../lib/format.js';
+import { CANALES_COMUNICACION } from '../../lib/ssotConstants.js';
+import { esc, fmtMoney, fmtDate, formatDocumento, renderActionBtn } from '../../lib/format.js';
 import { navigate } from '../../router.js';
-import { renderKpiStrip, renderFilterBar, renderDataTable, mountViewSchema, mountFormFields, showConfirmModal } from '../../lib/engine/index.js';
+import { renderKpiStrip, renderFilterBar, renderDataTable, mountViewSchema, mountFormFields, showConfirmModal, showFormModal } from '../../lib/engine/index.js';
 import { printCuentaCorriente, buildCuentaCorrienteMovimientos } from '../../lib/print/index.js';
-import { fetchCustomFieldDefs } from '../../lib/customFieldsHelper.js';
+import { fetchCustomFieldDefs, withCustomFieldColumns, renderCustomFieldsSection } from '../../lib/customFieldsHelper.js';
 import { JURISDICCIONES_AR } from '../../lib/jurisdicciones.js';
 
-function buildContactoFormConfig({ contacto = null, terminosPago = [], metodosPago = [], listasPrecios = [], contactoCfDefs = [] } = {}) {
+function buildContactoFormConfig({ contacto = null, terminosPago = [], metodosPago = [], listasPrecios = [], principales = [], usuarios = [] } = {}) {
   const c = contacto || {};
   const isEdit = Boolean(c.id);
-  const customInitial = {};
-  for (const def of contactoCfDefs || []) {
-    const val = c.custom_fields?.[def.clave];
-    customInitial[`cf__${def.clave}`] = def.tipo === 'boolean' ? Boolean(val) : (val ?? '');
-  }
 
   const initialState = {
-    tipo_persona: c.tipo_persona || ((c.razon_social || c.tipo_documento === 'CUIT') ? 'empresa' : 'persona'),
     imagen_url: c.imagen_url || '',
     es_cliente: isEdit ? Boolean(c.es_cliente) : true,
     es_proveedor: Boolean(c.es_proveedor),
     es_taller: Boolean(c.es_taller),
+    parent_id: c.parent_id ? String(c.parent_id) : '',
+    tipo_contacto: c.tipo_contacto || 'principal',
+    categoria: c.categoria || '',
+    contacto_nombre: c.contacto_nombre || '',
     nombre: c.nombre || '',
     razon_social: c.razon_social || '',
     tipo_documento: c.tipo_documento || 'CUIT',
@@ -39,13 +38,14 @@ function buildContactoFormConfig({ contacto = null, terminosPago = [], metodosPa
     termino_pago_compra_id: c.termino_pago_compra_id ? String(c.termino_pago_compra_id) : '',
     metodo_pago_id: c.metodo_pago_id ? String(c.metodo_pago_id) : '',
     lista_precio_id: c.lista_precio_id ? String(c.lista_precio_id) : '',
+    vendedor_usuario_id: c.vendedor_usuario_id ? String(c.vendedor_usuario_id) : '',
+    comisionista_contacto_id: c.comisionista_contacto_id ? String(c.comisionista_contacto_id) : '',
     iibb_numero: c.iibb_numero || '',
     regimen_iibb: c.regimen_iibb || '',
     limite_credito: Number(c.limite_credito || 0),
     exento_retenciones_vto: c.exento_retenciones_vto || '',
     exento_retenciones: Boolean(c.exento_retenciones),
     observaciones: c.observaciones || '',
-    ...customInitial,
   };
 
   const fields = [
@@ -119,23 +119,57 @@ function buildContactoFormConfig({ contacto = null, terminosPago = [], metodosPa
       ],
     },
     { name: 'limite_credito', label: 'Límite de Crédito', type: 'number', step: '0.01', min: '0' },
+    {
+      name: 'vendedor_usuario_id',
+      label: 'Vendedor Asignado',
+      type: 'select',
+      options: [
+        { value: '', label: '-- Sin vendedor --' },
+        ...(usuarios || []).map(u => ({ value: String(u.id), label: u.nombre || u.username })),
+      ],
+    },
+    {
+      name: 'comisionista_contacto_id',
+      label: 'Comisionista / Referente Externo',
+      type: 'select',
+      options: [
+        { value: '', label: '-- Ninguno --' },
+        ...(principales || [])
+          .filter(p => Number(p.id) !== Number(c.id) && Number(p.es_proveedor))
+          .map(p => ({ value: String(p.id), label: p.nombre })),
+      ],
+    },
     { name: 'exento_retenciones_vto', label: 'Vto. Certificado No Retención', type: 'date' },
     { name: 'exento_retenciones', label: 'Exento de Retenciones', type: 'checkbox' },
+    {
+      name: 'parent_id',
+      label: 'Empresa Padre (si es subcontacto)',
+      type: 'select',
+      options: [
+        { value: '', label: '-- Ninguna (Contacto Principal / Empresa) --' },
+        ...(principales || [])
+          .filter(p => Number(p.id) !== Number(c.id))
+          .map(p => ({ value: String(p.id), label: `${p.nombre}${p.cuit ? ` (${p.cuit})` : ''}` })),
+      ],
+    },
+    {
+      name: 'tipo_contacto',
+      label: 'Tipo de Contacto',
+      type: 'select',
+      options: [
+        { value: 'principal', label: 'Principal / Empresa' },
+        { value: 'contacto', label: 'Contacto / Sector' },
+        { value: 'facturacion', label: 'Facturación / Administración' },
+        { value: 'entrega', label: 'Dirección de Entrega / Depósito' },
+      ],
+    },
+    { name: 'contacto_nombre', label: 'Sector / Cargo / Referente', type: 'text', placeholder: 'Ej: Administración, Ventas, Juan Pérez' },
+    { name: 'categoria', label: 'Categoría / Rubro', type: 'text', placeholder: 'Ej: Insumos / Productos, Servicios, Logística, Mayorista' },
     { name: 'observaciones', label: 'Observaciones', type: 'text', full: true },
-    ...(contactoCfDefs || []).map(def => ({
-      name: `cf__${def.clave}`,
-      label: def.etiqueta || def.clave,
-      type: def.tipo === 'boolean' ? 'checkbox' : (def.tipo === 'numero' ? 'number' : (def.tipo === 'fecha' ? 'date' : 'text')),
-      required: Boolean(def.requerido),
-    })),
   ];
 
   const toPayload = (data) => {
     const tipoDoc = data.tipo_documento || 'CUIT';
-    const custom_fields = {};
-    for (const def of contactoCfDefs || []) {
-      custom_fields[def.clave] = data[`cf__${def.clave}`];
-    }
     return {
       nombre: data.nombre,
       razon_social: data.razon_social,
@@ -156,17 +190,22 @@ function buildContactoFormConfig({ contacto = null, terminosPago = [], metodosPa
       termino_pago_compra_id: data.termino_pago_compra_id ? Number(data.termino_pago_compra_id) : null,
       metodo_pago_id: data.metodo_pago_id ? Number(data.metodo_pago_id) : null,
       lista_precio_id: data.lista_precio_id ? Number(data.lista_precio_id) : null,
+      vendedor_usuario_id: data.vendedor_usuario_id ? Number(data.vendedor_usuario_id) : null,
+      comisionista_contacto_id: data.comisionista_contacto_id ? Number(data.comisionista_contacto_id) : null,
       iibb_numero: data.iibb_numero || '',
       regimen_iibb: data.regimen_iibb || '',
       limite_credito: Math.max(0, Number(data.limite_credito) || 0),
       exento_retenciones: Boolean(data.exento_retenciones),
       exento_retenciones_vto: data.exento_retenciones_vto || '',
+      parent_id: data.parent_id ? Number(data.parent_id) : null,
+      tipo_contacto: data.tipo_contacto || (data.parent_id ? 'contacto' : 'principal'),
+      categoria: (data.categoria || '').trim(),
+      contacto_nombre: data.contacto_nombre || '',
       observaciones: data.observaciones,
       imagen_url: data.imagen_url || '',
       es_proveedor: Boolean(data.es_proveedor),
       es_taller: Boolean(data.es_taller),
       es_cliente: Boolean(data.es_cliente),
-      custom_fields,
     };
   };
 
@@ -175,10 +214,19 @@ function buildContactoFormConfig({ contacto = null, terminosPago = [], metodosPa
 
 export async function renderContactosView() {
   const root = document.getElementById('app-view');
-  const contactos = await api('/api/contactos');
+  const [contactos, contactoCfDefs] = await Promise.all([
+    api('/api/contactos'),
+    fetchCustomFieldDefs('contactos'),
+  ]);
   let filterRole = 'all';
+  let filterOrigen = '';
+  let filterCategoria = '';
   let filterSaldo = '';
   let search = '';
+
+  const categoriasPresentes = [...new Set(
+    contactos.map(c => String(c.categoria || '').trim()).filter(Boolean),
+  )].sort((a, b) => a.localeCompare(b));
 
   const getFiltered = () => {
     const q = search.trim().toLowerCase();
@@ -186,9 +234,13 @@ export async function renderContactosView() {
       if (filterRole === 'prov' && !c.es_proveedor) return false;
       if (filterRole === 'taller' && !c.es_taller) return false;
       if (filterRole === 'cli' && !c.es_cliente) return false;
+      if (filterOrigen === 'woo' && !c.woo_id) return false;
+      if (filterOrigen === 'meli' && !c.meli_buyer_id) return false;
+      if (filterOrigen === 'directo' && (c.woo_id || c.meli_buyer_id)) return false;
+      if (filterCategoria && String(c.categoria || '').trim() !== filterCategoria) return false;
       if (filterSaldo === 'con_saldo' && Number(c.saldo_proveedor || 0) <= 0 && Number(c.saldo_cliente || 0) <= 0) return false;
       if (q) {
-        const hay = `${c.nombre || ''} ${c.razon_social || ''} ${c.cuit || ''} ${c.localidad || ''} ${c.email || ''}`.toLowerCase();
+        const hay = `${c.nombre || ''} ${c.razon_social || ''} ${c.categoria || ''} ${c.contacto_nombre || ''} ${c.cuit || ''} ${c.direccion || ''} ${c.localidad || ''} ${c.provincia || ''} ${c.email || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -227,6 +279,7 @@ export async function renderContactosView() {
     const filtered = getFiltered();
     renderDataTable(root.querySelector('#con-table-wrap'), {
       rows: filtered,
+      tableKey: 'contactos_v2',
       emptyText: 'No hay contactos para mostrar.',
       exportFilename: `contactos_${new Date().toISOString().slice(0, 10)}.csv`,
       bulkActions: [
@@ -247,25 +300,45 @@ export async function renderContactosView() {
         },
       ],
       columns: [
-        {
-          label: 'Nombre',
-          render: c => `<a href="/contactos/${c.id}" data-link class="link-primary"><strong>${esc(c.nombre)}</strong></a>${c.razon_social ? `<div class="muted text-2xs">${esc(c.razon_social)}</div>` : ''}`,
-        },
-        {
-          label: 'Roles',
-          render: c => `
-            <div class="actions sx-e5491b">
-              ${c.es_proveedor ? '<span class="badge badge-confirmado">Proveedor</span>' : ''}
-              ${c.es_taller ? '<span class="badge badge-parcial">Taller</span>' : ''}
-              ${c.es_cliente ? '<span class="badge badge-ok">Cliente</span>' : ''}
-            </div>
-          `,
-        },
-        { label: 'Documento', render: c => c.cuit ? `<span class="badge badge-muted">${esc(c.tipo_documento || 'CUIT')}</span> ${esc(c.cuit)}` : '-' },
-        { label: 'Cond. IVA', render: c => esc(c.condicion_iva || '-') },
-        { label: 'Teléfono / Email', render: c => esc(c.telefono || c.email || '-') },
-        { label: 'Saldo Prov.', align: 'right', render: c => c.es_proveedor ? fmtMoney(c.saldo_proveedor) : '—' },
-        { label: 'Saldo Cli.', align: 'right', render: c => c.es_cliente ? fmtMoney(c.saldo_cliente) : '—' },
+        ...withCustomFieldColumns('contactos', [
+          {
+            label: 'Nombre',
+            render: c => `
+              <a href="/contactos/${c.id}" data-link class="link-primary"><strong>${esc(c.nombre)}</strong></a>
+              ${c.razon_social ? `<div class="muted text-2xs">${esc(c.razon_social)}</div>` : ''}
+            `,
+          },
+          {
+            label: 'Roles',
+            render: c => `
+              <div class="actions sx-e5491b">
+                ${c.es_proveedor ? '<span class="badge badge-confirmado">Proveedor</span>' : ''}
+                ${c.es_taller ? '<span class="badge badge-parcial">Taller</span>' : ''}
+                ${c.es_cliente ? '<span class="badge badge-ok">Cliente</span>' : ''}
+              </div>
+            `,
+          },
+          { key: 'categoria', label: 'Categoría', render: c => c.categoria ? `<span class="badge badge-muted">${esc(c.categoria)}</span>` : '<span class="muted">-</span>' },
+          { key: 'tipo_documento', label: 'Tipo Doc.', defaultHidden: true, render: c => c.cuit ? `<span class="badge badge-muted">${esc(c.tipo_documento || 'CUIT')}</span>` : '<span class="muted">-</span>' },
+          { key: 'cuit', label: 'Documento', render: c => esc(c.cuit || '-') },
+          { key: 'condicion_iva', label: 'Cond. IVA', render: c => esc(c.condicion_iva || '-') },
+          { key: 'telefono', label: 'Teléfono', render: c => esc(c.telefono || '-') },
+          { key: 'email', label: 'Email', render: c => esc(c.email || '-') },
+          {
+            key: 'direccion',
+            label: 'Dirección',
+            render: c => {
+              const parts = [
+                c.direccion || c.direccion_fiscal || '',
+                [c.localidad, c.provincia].filter(Boolean).join(', '),
+                c.codigo_postal ? `(${c.codigo_postal})` : '',
+              ].filter(Boolean);
+              return parts.length ? esc(parts.join(' · ')) : '<span class="muted">-</span>';
+            },
+          },
+          { key: 'saldo_proveedor', label: 'Saldo Prov.', align: 'right', defaultHidden: true, render: c => c.es_proveedor ? fmtMoney(c.saldo_proveedor) : '—' },
+          { key: 'saldo_cliente', label: 'Saldo Cli.', align: 'right', defaultHidden: true, render: c => c.es_cliente ? fmtMoney(c.saldo_cliente) : '—' },
+        ], contactoCfDefs),
         {
           label: 'Acciones',
           render: c => {
@@ -311,6 +384,24 @@ export async function renderContactosView() {
           { value: 'taller', label: 'Talleres' },
         ],
       },
+      ...(categoriasPresentes.length ? [{
+        name: 'categoria',
+        value: filterCategoria,
+        options: [
+          { value: '', label: 'Todas las categorías' },
+          ...categoriasPresentes.map(cat => ({ value: cat, label: cat })),
+        ],
+      }] : []),
+      {
+        name: 'origen',
+        value: filterOrigen,
+        options: [
+          { value: '', label: 'Todos los orígenes' },
+          { value: 'directo', label: 'Carga directa' },
+          { value: 'woo', label: 'WooCommerce' },
+          { value: 'meli', label: 'Mercado Libre' },
+        ],
+      },
       {
         name: 'saldo',
         value: filterSaldo,
@@ -323,6 +414,8 @@ export async function renderContactosView() {
     onChange: (st) => {
       search = st.search;
       filterRole = st.rol || 'all';
+      filterOrigen = st.origen || '';
+      filterCategoria = st.categoria || '';
       filterSaldo = st.saldo || '';
       drawTable();
     },
@@ -334,11 +427,13 @@ export async function renderContactosView() {
 export async function renderContactoFormView({ id } = {}) {
   const root = document.getElementById('app-view');
   const isEdit = Boolean(id);
-  const [existing, terminosPago, metodosPago, listasPrecios, contactoCfDefs] = await Promise.all([
+  const [existing, allContactos, terminosPago, metodosPago, listasPrecios, usuarios, contactoCfDefs] = await Promise.all([
     isEdit ? api(`/api/contactos/${id}`) : Promise.resolve(null),
+    api('/api/contactos').catch(() => []),
     api('/api/terminos-pago?solo_activos=1').catch(() => []),
     api('/api/metodos-pago?solo_activos=1').catch(() => []),
     api('/api/listas-precios?solo_activos=1').catch(() => []),
+    api('/api/tareas/responsables').catch(() => []),
     fetchCustomFieldDefs('contactos'),
   ]);
   const c = existing?.contacto || null;
@@ -347,21 +442,27 @@ export async function renderContactoFormView({ id } = {}) {
     return;
   }
 
+  const principales = (allContactos || []).filter(x => !x.parent_id);
   const { initialState, fields, toPayload } = buildContactoFormConfig({
     contacto: c,
     terminosPago,
     metodosPago,
     listasPrecios,
-    contactoCfDefs,
+    principales,
+    usuarios,
   });
   const state = { ...initialState };
+  let getConCustomFields = () => (c?.custom_fields || {});
 
   const saveContacto = async () => {
     if (!String(state.nombre || '').trim()) {
       toast('El nombre del contacto es obligatorio', true);
       return;
     }
-    const payload = toPayload(state);
+    const payload = {
+      ...toPayload(state),
+      custom_fields: getConCustomFields(),
+    };
     try {
       if (isEdit) {
         await api(`/api/contactos/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
@@ -381,9 +482,11 @@ export async function renderContactoFormView({ id } = {}) {
     'banco', 'cbu_cvu', 'alias',
     'termino_pago_id', 'termino_pago_compra_id', 'metodo_pago_id', 'lista_precio_id',
     'iibb_numero', 'regimen_iibb', 'limite_credito',
-    'exento_retenciones_vto', 'exento_retenciones', 'observaciones',
+    'vendedor_usuario_id', 'comisionista_contacto_id',
+    'exento_retenciones_vto', 'exento_retenciones',
+    'contacto_nombre', 'observaciones',
   ]);
-  const facturacionFields = fields.filter(f => facturacionFieldNames.has(f.name) || f.name.startsWith('cf__'));
+  const facturacionFields = fields.filter(f => facturacionFieldNames.has(f.name));
 
   const syncHeaderDomFromState = () => {
     const setVal = (sel, v) => { const el = root.querySelector(sel); if (el) el.value = v ?? ''; };
@@ -398,15 +501,95 @@ export async function renderContactoFormView({ id } = {}) {
     setVal('input[name="razon_social"]', state.razon_social);
   };
 
+  const subcontactos = existing?.subcontactos || [];
   const tabs = [
     ...(isEdit ? [
       { id: 'cc', label: 'Cuenta Corriente', html: '<div id="con-cc-section"></div>' },
       { id: 'imputaciones', label: 'Imputaciones', html: '<div id="con-imputaciones-section"></div>' },
+      {
+        id: 'crm_timeline',
+        label: 'Historial CRM',
+        html: '<div id="con-crm-timeline-host"></div>',
+        onMount: async (panelEl) => {
+          const host = panelEl?.querySelector('#con-crm-timeline-host') || panelEl;
+          if (!host) return;
+          const drawTimeline = async () => {
+            const rows = await api(`/api/crm/contactos/${id}/timeline`).catch(() => []);
+            host.innerHTML = `
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Línea de Tiempo Omnicanal</h2>
+                    <span class="muted text-sm">Interacciones, oportunidades, presupuestos y ventas del contacto.</span>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-primary" id="btn-con-crm-int">+ Registrar Interacción</button>
+                </div>
+                <div id="con-crm-timeline-table"></div>
+              </div>
+            `;
+            host.querySelector('#btn-con-crm-int')?.addEventListener('click', async () => {
+              const vals = await showFormModal({
+                title: `Nueva Interacción — ${c.nombre}`,
+                submitLabel: 'Guardar',
+                fields: [
+                  { name: 'canal', label: 'Canal', type: 'select', value: CANALES_COMUNICACION.NOTA_INTERNA, options: Object.values(CANALES_COMUNICACION).map((ch) => ({ value: ch, label: ch })) },
+                  { name: 'asunto', label: 'Asunto', placeholder: 'Ej. Consulta por talle / Seguimiento' },
+                  { name: 'mensaje', label: 'Mensaje / Detalle *', type: 'textarea', rows: 3, full: true, required: true },
+                ],
+              });
+              if (!vals) return;
+              try {
+                await api('/api/crm/interacciones', {
+                  method: 'POST',
+                  body: JSON.stringify({ ...vals, contacto_id: Number(id) }),
+                });
+                toast('Interacción registrada');
+                await drawTimeline();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            });
+            renderDataTable(host.querySelector('#con-crm-timeline-table'), {
+              rows: rows || [],
+              emptyText: 'Sin actividad comercial ni interacciones registradas.',
+              columns: [
+                { key: 'fecha', label: 'Fecha', render: (r) => fmtDate(r.fecha) },
+                { key: 'tipo', label: 'Tipo', render: (r) => `<code>${esc(r.tipo)}</code>` },
+                { key: 'canal', label: 'Canal', render: (r) => esc(r.canal || '-') },
+                { key: 'titulo', label: 'Evento', render: (r) => `<strong>${esc(r.titulo)}</strong><div class="muted text-sm">${esc(r.detalle || '')}</div>` },
+                { key: 'estado', label: 'Estado', render: (r) => `<span class="badge badge-muted">${esc(r.estado || '')}</span>` },
+              ],
+            });
+          };
+          await drawTimeline();
+        },
+      },
+      ...(!c.parent_id ? [{
+        id: 'subcontactos',
+        label: 'Subcontactos',
+        badge: subcontactos.length,
+        html: `
+          <div class="card">
+            <div class="card-header">
+              <h2>Personas y Sedes de Contacto</h2>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-subcontacto">+ Agregar Subcontacto</button>
+            </div>
+            <div id="con-subcontactos-table"></div>
+          </div>
+        `,
+      }] : []),
     ] : []),
     {
       id: 'facturacion',
       label: 'Facturación y Bancos',
-      html: '<div class="card"><div class="card-body"><div id="con-facturacion-fields" class="form-grid"></div></div></div>',
+      html: `
+        <div class="card">
+          <div class="card-body">
+            <div id="con-facturacion-fields" class="form-grid"></div>
+            <div id="con-custom-fields" class="mt-md"></div>
+          </div>
+        </div>
+      `,
     },
   ];
 
@@ -421,29 +604,12 @@ export async function renderContactoFormView({ id } = {}) {
     hero: {
       render: (host, st, { avatarCtrl }) => {
         host.innerHTML = `
-          <div class="ve-hero-tipo-group" role="group" aria-label="Tipo de contacto">
-            <button type="button" class="ve-hero-tipo-btn ${st.tipo_persona === 'persona' ? 'active' : ''}" data-tipo="persona">Persona Física</button>
-            <button type="button" class="ve-hero-tipo-btn ${st.tipo_persona === 'empresa' ? 'active' : ''}" data-tipo="empresa">Empresa</button>
-          </div>
           <input type="text" id="con-hero-nombre" class="ve-hero-title-input" value="${esc(st.nombre)}" placeholder="Nombre o Razón Comercial *" required />
         `;
         const nombreInput = host.querySelector('#con-hero-nombre');
         nombreInput?.addEventListener('input', () => {
           st.nombre = nombreInput.value;
           avatarCtrl?.setFallbackText(st.nombre || 'Contacto');
-        });
-        host.querySelectorAll('.ve-hero-tipo-btn').forEach(btn => {
-          btn.addEventListener('click', () => {
-            st.tipo_persona = btn.dataset.tipo;
-            host.querySelectorAll('.ve-hero-tipo-btn').forEach(b => b.classList.toggle('active', b === btn));
-            if (st.tipo_persona === 'persona' && !String(st.cuit || '').trim()) {
-              st.tipo_documento = 'DNI';
-              syncHeaderDomFromState();
-            } else if (st.tipo_persona === 'empresa' && !String(st.cuit || '').trim()) {
-              st.tipo_documento = 'CUIT';
-              syncHeaderDomFromState();
-            }
-          });
         });
       },
     },
@@ -476,6 +642,7 @@ export async function renderContactoFormView({ id } = {}) {
             },
           },
           { label: 'Imprimir Cta. Cte. / PDF', id: 'btn-con-print-cc', onClick: () => printCuentaCorriente(existing) },
+          { label: '+ Nuevo Contacto', id: 'btn-con-nuevo', onClick: () => navigate('/contactos/nuevo') },
         ] : []),
         { label: isEdit ? 'Guardar Cambios' : 'Crear Contacto', primary: true, onClick: saveContacto },
       ],
@@ -485,31 +652,7 @@ export async function renderContactoFormView({ id } = {}) {
       groups: [
         {
           fields: [
-            {
-              name: '_domicilio',
-              label: 'Domicilio',
-              type: 'custom',
-              render: (host, st) => {
-                host.innerHTML = `
-                  <div class="stack-xs">
-                    <input type="text" id="con-dom-dir" value="${esc(st.direccion)}" placeholder="Calle y altura" />
-                    <div class="form-row-2">
-                      <input type="text" id="con-dom-loc" value="${esc(st.localidad)}" placeholder="Localidad" />
-                      <input type="text" id="con-dom-cp" value="${esc(st.codigo_postal)}" placeholder="CP" />
-                    </div>
-                    <select id="con-dom-prov">
-                      <option value="">-- Provincia --</option>
-                      ${JURISDICCIONES_AR.map(j => `<option value="${esc(j.nombre)}" ${j.nombre === st.provincia ? 'selected' : ''}>${esc(j.nombre)}</option>`).join('')}
-                    </select>
-                  </div>
-                `;
-                host.querySelector('#con-dom-dir')?.addEventListener('input', e => { st.direccion = e.target.value; });
-                host.querySelector('#con-dom-loc')?.addEventListener('input', e => { st.localidad = e.target.value; });
-                host.querySelector('#con-dom-cp')?.addEventListener('input', e => { st.codigo_postal = e.target.value; });
-                host.querySelector('#con-dom-prov')?.addEventListener('change', e => { st.provincia = e.target.value; });
-              },
-            },
-            { name: 'telefono', label: 'Teléfono', type: 'text', placeholder: 'Ej: +54 11 4000-0000' },
+            { name: 'razon_social', label: 'Razón Social', type: 'text', placeholder: 'Razón social fiscal' },
             {
               name: '_documento',
               label: 'Identificación',
@@ -528,14 +671,42 @@ export async function renderContactoFormView({ id } = {}) {
                 host.querySelector('#con-doc-nro')?.addEventListener('input', e => { st.cuit = e.target.value; });
               },
             },
-            { name: 'email', label: 'Email', type: 'email', placeholder: 'correo@empresa.com' },
             {
               name: 'condicion_iva',
               label: 'Condición IVA',
               type: 'select',
               options: ['Consumidor Final', 'Responsable Inscripto', 'Monotributo', 'Exento'].map(v => ({ value: v, label: v })),
             },
-            { name: 'razon_social', label: 'Razón Social', type: 'text', placeholder: 'Razón social fiscal' },
+            { name: 'telefono', label: 'Teléfono', type: 'text', placeholder: 'Ej: +54 11 4000-0000' },
+            { name: 'email', label: 'Email', type: 'email', placeholder: 'correo@empresa.com' },
+            { name: 'categoria', label: 'Categoría / Rubro', type: 'text', placeholder: 'Ej: Insumos, Servicios, Logística, Mayorista' },
+            {
+              name: '_domicilio',
+              label: 'Dirección',
+              type: 'custom',
+              full: true,
+              render: (host, st) => {
+                host.innerHTML = `
+                  <div class="stack-xs">
+                    <div class="form-row-2">
+                      <input type="text" id="con-dom-dir" value="${esc(st.direccion)}" placeholder="Calle y altura" />
+                      <input type="text" id="con-dom-loc" value="${esc(st.localidad)}" placeholder="Localidad" />
+                    </div>
+                    <div class="form-row-2">
+                      <select id="con-dom-prov">
+                        <option value="">-- Provincia --</option>
+                        ${JURISDICCIONES_AR.map(j => `<option value="${esc(j.nombre)}" ${j.nombre === st.provincia ? 'selected' : ''}>${esc(j.nombre)}</option>`).join('')}
+                      </select>
+                      <input type="text" id="con-dom-cp" value="${esc(st.codigo_postal)}" placeholder="Código Postal (CP)" />
+                    </div>
+                  </div>
+                `;
+                host.querySelector('#con-dom-dir')?.addEventListener('input', e => { st.direccion = e.target.value; });
+                host.querySelector('#con-dom-loc')?.addEventListener('input', e => { st.localidad = e.target.value; });
+                host.querySelector('#con-dom-cp')?.addEventListener('input', e => { st.codigo_postal = e.target.value; });
+                host.querySelector('#con-dom-prov')?.addEventListener('change', e => { st.provincia = e.target.value; });
+              },
+            },
             {
               name: '_roles',
               label: 'Roles',
@@ -577,6 +748,109 @@ export async function renderContactoFormView({ id } = {}) {
   });
 
   mountFormFields(root.querySelector('#con-facturacion-fields'), facturacionFields, state);
+  getConCustomFields = renderCustomFieldsSection(
+    root.querySelector('#con-custom-fields'),
+    contactoCfDefs,
+    c?.custom_fields || {},
+  );
+
+  if (isEdit && !c.parent_id) {
+    const openSubcontactoModal = async (sub = null) => {
+      const isEditSub = Boolean(sub?.id);
+      const res = await showFormModal({
+        title: isEditSub ? `Editar Subcontacto: ${sub.nombre}` : `Nuevo Subcontacto de ${c.nombre}`,
+        submitLabel: isEditSub ? 'Guardar Cambios' : 'Agregar Subcontacto',
+        fields: [
+          { name: 'nombre', label: 'Nombre / Referente *', type: 'text', required: true, value: sub?.nombre || '', placeholder: 'Ej: María López' },
+          {
+            name: 'tipo_contacto',
+            label: 'Tipo',
+            type: 'select',
+            value: sub?.tipo_contacto || 'contacto',
+            options: [
+              { value: 'contacto', label: 'Contacto / Sector' },
+              { value: 'facturacion', label: 'Facturación / Administración' },
+              { value: 'entrega', label: 'Dirección de Entrega / Depósito' },
+            ],
+          },
+          { name: 'contacto_nombre', label: 'Sector / Cargo', type: 'text', value: sub?.contacto_nombre || '', placeholder: 'Ej: Administración, Ventas' },
+          { name: 'email', label: 'Email', type: 'email', value: sub?.email || '' },
+          { name: 'telefono', label: 'Teléfono', type: 'text', value: sub?.telefono || '' },
+          { name: 'direccion', label: 'Dirección (si difiere)', type: 'text', value: sub?.direccion || '' },
+          { name: 'observaciones', label: 'Notas / Horarios', type: 'text', value: sub?.observaciones || '', placeholder: 'Ej: Retiro Lun a Vie 8 a 16hs' },
+        ],
+      });
+      if (!res) return;
+      try {
+        const body = {
+          nombre: res.nombre,
+          parent_id: Number(id),
+          tipo_contacto: res.tipo_contacto || 'contacto',
+          contacto_nombre: res.contacto_nombre || '',
+          email: res.email || '',
+          telefono: res.telefono || '',
+          direccion: res.direccion || '',
+          observaciones: res.observaciones || '',
+          es_cliente: Boolean(c.es_cliente),
+          es_proveedor: Boolean(c.es_proveedor),
+          es_taller: Boolean(c.es_taller),
+        };
+        if (isEditSub) {
+          await api(`/api/contactos/${sub.id}`, { method: 'PUT', body: JSON.stringify(body) });
+          toast('Subcontacto actualizado');
+        } else {
+          await api('/api/contactos', { method: 'POST', body: JSON.stringify(body) });
+          toast('Subcontacto agregado');
+        }
+        await renderContactoFormView({ id });
+      } catch (err) { toast(err.message, true); }
+    };
+
+    const subWrap = root.querySelector('#con-subcontactos-table');
+    if (subWrap) {
+      renderDataTable(subWrap, {
+        rows: subcontactos,
+        selectable: false,
+        paginate: false,
+        emptyText: 'Sin subcontactos vinculados (ej. Administración, Facturación, Ventas).',
+        columns: [
+          { label: 'Nombre', render: s => `<strong>${esc(s.nombre)}</strong>` },
+          { label: 'Tipo', render: s => `<span class="badge badge-muted">${esc(s.tipo_contacto || 'contacto')}</span>` },
+          { label: 'Sector / Cargo', render: s => esc(s.contacto_nombre || '-') },
+          { label: 'Email', render: s => esc(s.email || '-') },
+          { label: 'Teléfono', render: s => esc(s.telefono || '-') },
+          { label: 'Notas / Horario', render: s => esc(s.observaciones || '-') },
+          {
+            label: 'Acciones',
+            align: 'right',
+            render: s => `
+              <div class="actions">
+                ${renderActionBtn({ icon: 'edit', title: 'Editar subcontacto', attrs: { 'data-edit-sub': s.id } })}
+                ${renderActionBtn({ icon: 'delete', title: 'Eliminar subcontacto', variant: 'danger', attrs: { 'data-del-sub': s.id } })}
+              </div>
+            `,
+          },
+        ],
+      });
+      subWrap.querySelectorAll('[data-edit-sub]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const sub = subcontactos.find(s => String(s.id) === String(btn.dataset.editSub));
+          if (sub) openSubcontactoModal(sub);
+        });
+      });
+      subWrap.querySelectorAll('[data-del-sub]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          if (!(await showConfirmModal('¿Eliminar este subcontacto?'))) return;
+          try {
+            await api(`/api/contactos/${btn.dataset.delSub}`, { method: 'DELETE' });
+            toast('Subcontacto eliminado');
+            await renderContactoFormView({ id });
+          } catch (err) { toast(err.message, true); }
+        });
+      });
+    }
+    root.querySelector('#btn-add-subcontacto')?.addEventListener('click', () => openSubcontactoModal(null));
+  }
 
   if (isEdit && existing) {
     root.querySelector('#btn-con-print-cc')?.addEventListener('click', async () => {

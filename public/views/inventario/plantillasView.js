@@ -1,14 +1,17 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_PRODUCTO } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtNum, badgeForTipo, exportRowsToCSV, renderActionBtn } from '../../lib/format.js';
 import { renderDataTable, renderKpiStrip, renderFilterBar } from '../../lib/engine/index.js';
 import { showConfirmModal } from '../../lib/engine/index.js';
 import { openAjusteStockModal } from '../../lib/ajusteStockModal.js';
+import { fetchCustomFieldDefs, withCustomFieldColumns } from '../../lib/customFieldsHelper.js';
 
 export async function renderPlantillasView() {
   const root = document.getElementById('app-view');
-  const [plantillas, config] = await Promise.all([
+  const [plantillas, config, pltCfDefs] = await Promise.all([
     api('/api/plantillas'),
     api('/api/config'),
+    fetchCustomFieldDefs('producto_plantillas'),
   ]);
 
   let filterRol = '';
@@ -91,62 +94,64 @@ export async function renderPlantillasView() {
         },
       ],
       columns: [
-        {
-          label: 'Plantilla',
-          render: p => `
-            <a href="/plantillas/${p.id}" data-link class="link-primary"><strong>${esc(p.nombre)}</strong></a>
-            ${p.codigo ? `<div class="muted sx-978ebc">Cód: ${esc(p.codigo)}</div>` : ''}
-          `,
-        },
-        {
-          label: 'Rol',
-          render: p => `
-            ${p.se_fabrica ? '<span class="badge badge-confirmado">Fabrica</span> ' : ''}
-            ${p.se_compra ? '<span class="badge badge-muted">Compra</span> ' : ''}
-            ${p.se_vende ? '<span class="badge badge-ok">Vende</span>' : ''}
-          `,
-        },
-        { label: 'Tipo', render: p => badgeForTipo(p.tipo) },
-        { label: 'Categoría', render: p => `<span class="badge badge-muted">${esc(p.categoria)}</span>` },
-        {
-          label: 'Proveedor',
-          render: p => p.proveedor_id
-            ? `<a href="/contactos/${p.proveedor_id}" data-link class="link-primary">${esc(p.proveedor_nombre)}</a>`
-            : '<span class="muted">-</span>',
-        },
-        { label: 'Variantes', align: 'right', render: p => `<span class="badge badge-muted">${p.variantes_count}</span>` },
-        {
-          label: 'Costo',
-          align: 'right',
-          render: p => p.costo_min === p.costo_max
-            ? fmtMoney(p.costo_min)
-            : `${fmtMoney(p.costo_min)} – ${fmtMoney(p.costo_max)}`,
-        },
-        {
-          label: 'Precio',
-          align: 'right',
-          render: p => p.precio_min === p.precio_max
-            ? fmtMoney(p.precio_min)
-            : `${fmtMoney(p.precio_min)} – ${fmtMoney(p.precio_max)}`,
-        },
-        {
-          label: 'Margen',
-          align: 'right',
-          render: p => {
-            const pr = Number(p.precio_min || 0);
-            const ct = Number(p.costo_min || 0);
-            if (pr <= 0) return '<span class="muted">-</span>';
-            const pct = ((pr - ct) / pr) * 100;
-            return `<span class="badge ${pct >= 20 ? 'badge-ok' : pct > 0 ? 'badge-muted' : 'badge-cancelado'}">${pct.toFixed(0)}%</span>`;
+        ...withCustomFieldColumns('producto_plantillas', [
+          {
+            label: 'Plantilla',
+            render: p => `
+              <a href="/plantillas/${p.id}" data-link class="link-primary"><strong>${esc(p.nombre)}</strong></a>
+              ${p.codigo ? `<div class="muted sx-978ebc">Cód: ${esc(p.codigo)}</div>` : ''}
+            `,
           },
-        },
-        {
-          label: 'Stock Total',
-          align: 'right',
-          render: p => p.tipo === 'servicio'
-            ? '<span class="muted">-</span>'
-            : `<strong>${fmtNum(p.stock_total)}</strong> <span class="muted">${esc(p.udm)}</span>`,
-        },
+          {
+            label: 'Rol',
+            render: p => `
+              ${p.se_fabrica ? '<span class="badge badge-confirmado">Fabrica</span> ' : ''}
+              ${p.se_compra ? '<span class="badge badge-muted">Compra</span> ' : ''}
+              ${p.se_vende ? '<span class="badge badge-ok">Vende</span>' : ''}
+            `,
+          },
+          { label: 'Tipo', render: p => badgeForTipo(p.tipo) },
+          { label: 'Categoría', render: p => `<span class="badge badge-muted">${esc(p.categoria)}</span>` },
+          {
+            label: 'Proveedor',
+            render: p => p.proveedor_id
+              ? `<a href="/contactos/${p.proveedor_id}" data-link class="link-primary">${esc(p.proveedor_nombre)}</a>`
+              : '<span class="muted">-</span>',
+          },
+          { label: 'Variantes', align: 'right', render: p => `<span class="badge badge-muted">${p.variantes_count}</span>` },
+          {
+            label: 'Costo',
+            align: 'right',
+            render: p => p.costo_min === p.costo_max
+              ? fmtMoney(p.costo_min)
+              : `${fmtMoney(p.costo_min)} – ${fmtMoney(p.costo_max)}`,
+          },
+          {
+            label: 'Precio',
+            align: 'right',
+            render: p => p.precio_min === p.precio_max
+              ? fmtMoney(p.precio_min)
+              : `${fmtMoney(p.precio_min)} – ${fmtMoney(p.precio_max)}`,
+          },
+          {
+            label: 'Margen',
+            align: 'right',
+            render: p => {
+              const pr = Number(p.precio_min || 0);
+              const ct = Number(p.costo_min || 0);
+              if (pr <= 0) return '<span class="muted">-</span>';
+              const pct = ((pr - ct) / pr) * 100;
+              return `<span class="badge ${pct >= 20 ? 'badge-ok' : pct > 0 ? 'badge-muted' : 'badge-cancelado'}">${pct.toFixed(0)}%</span>`;
+            },
+          },
+          {
+            label: 'Stock Total',
+            align: 'right',
+            render: p => p.tipo === TIPOS_PRODUCTO.SERVICIO
+              ? '<span class="muted">-</span>'
+              : `<strong>${fmtNum(p.stock_total)}</strong> <span class="muted">${esc(p.udm)}</span>`,
+          },
+        ], pltCfDefs),
         {
           label: 'Acciones',
           render: p => `

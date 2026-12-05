@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { ESTADOS_ASIENTO, NATURALEZAS_CUENTA, CARACTERES_DOCUMENTO, TIPOS_PLAN_CUENTA } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, renderActionBtn } from '../../lib/format.js';
 import { mountDetailView, mountFormFields, renderDataTable, renderKpiStrip, renderFilterBar, renderSpreadsheetTable } from '../../lib/engine/index.js';
 import { showConfirmModal, createModal } from '../../lib/engine/index.js';
@@ -35,8 +36,8 @@ export async function renderLibroDiarioView() {
         )
       : allAsientos;
 
-    const totalDebe = asientos.filter(a => a.estado === 'Confirmado').reduce((s, a) => s + a.lineas.reduce((sl, l) => sl + (Number(l.debe) || 0), 0), 0);
-    const confirmados = asientos.filter(a => a.estado === 'Confirmado').length;
+    const totalDebe = asientos.filter(a => a.estado === ESTADOS_ASIENTO.CONFIRMADO).reduce((s, a) => s + a.lineas.reduce((sl, l) => sl + (Number(l.debe) || 0), 0), 0);
+    const confirmados = asientos.filter(a => a.estado === ESTADOS_ASIENTO.CONFIRMADO).length;
 
     root.innerHTML = `
       <div class="page-header">
@@ -179,7 +180,7 @@ export async function renderLibroDiarioView() {
             },
             {
               label: 'Estado',
-              render: a => `<span class="badge ${a.estado === 'Confirmado' ? 'badge-ok' : 'badge-warn'}">${esc(a.estado)}</span>`,
+              render: a => `<span class="badge ${a.estado === ESTADOS_ASIENTO.CONFIRMADO ? 'badge-ok' : 'badge-warn'}">${esc(a.estado)}</span>`,
             },
             {
               label: '',
@@ -187,7 +188,7 @@ export async function renderLibroDiarioView() {
               render: a => `
                 <div class="actions justify-end">
                   ${renderActionBtn({ icon: 'view', title: 'Ver detalle del asiento', attrs: { 'data-ld-det': a.id } })}
-                  ${a.estado === 'Confirmado' ? renderActionBtn({ icon: 'cancel', title: 'Revertir asiento', variant: 'danger', attrs: { 'data-ld-rev': a.id } }) : ''}
+                  ${a.estado === ESTADOS_ASIENTO.CONFIRMADO ? renderActionBtn({ icon: 'cancel', title: 'Revertir asiento', variant: 'danger', attrs: { 'data-ld-rev': a.id } }) : ''}
                 </div>
               `,
             },
@@ -206,7 +207,7 @@ export async function renderLibroDiarioView() {
             {
               label: 'Número / Diario',
               render: r => (r._first
-                ? `<strong>${esc(r._asiento.numero || `#${r._asiento.id}`)}</strong> <span class="badge badge-muted">${esc(r._asiento.diario_codigo || r._asiento.tipo_origen)}</span>${r._asiento.estado === 'Revertido' ? ' <span class="badge badge-warn">Revertido</span>' : ''}`
+                ? `<strong>${esc(r._asiento.numero || `#${r._asiento.id}`)}</strong> <span class="badge badge-muted">${esc(r._asiento.diario_codigo || r._asiento.tipo_origen)}</span>${r._asiento.estado === ESTADOS_ASIENTO.REVERTIDO ? ' <span class="badge badge-warn">Revertido</span>' : ''}`
                 : ''),
             },
             { label: 'Concepto', render: r => (r._first ? esc(r._asiento.concepto) : '') },
@@ -216,7 +217,7 @@ export async function renderLibroDiarioView() {
             {
               label: '',
               align: 'right',
-              render: r => (r._first && r._asiento.estado === 'Confirmado'
+              render: r => (r._first && r._asiento.estado === ESTADOS_ASIENTO.CONFIRMADO
                 ? renderActionBtn({ icon: 'cancel', title: 'Revertir asiento', variant: 'danger', attrs: { 'data-ld-rev': r._asiento.id } })
                 : ''),
             },
@@ -680,7 +681,7 @@ export async function renderPlanCuentasView() {
     renderKpiStrip(root.querySelector('#pc-kpis'), [
       { label: 'Total Cuentas', value: String(planCuentas.length) },
       { label: 'Activas', value: String(planCuentas.filter(p => p.activo !== 0).length), tone: 'success' },
-      { label: 'Cuentas de Egreso', value: String(planCuentas.filter(p => p.tipo === 'egreso').length) },
+      { label: 'Cuentas de Egreso', value: String(planCuentas.filter(p => p.tipo === TIPOS_PLAN_CUENTA.EGRESO).length) },
       { label: 'Diarios Configurados', value: String(diarios.length) },
     ]);
 
@@ -691,8 +692,8 @@ export async function renderPlanCuentasView() {
       defaultNewRow: () => ({
         codigo: '',
         nombre: '',
-        tipo: 'egreso',
-        naturaleza: 'deudora',
+        tipo: TIPOS_PLAN_CUENTA.EGRESO,
+        naturaleza: NATURALEZAS_CUENTA.DEUDORA,
         imputable: 1,
         activo: 1,
       }),
@@ -745,7 +746,18 @@ export async function renderPlanCuentasView() {
             { value: 'pasivo', label: 'Pasivo' },
             { value: 'patrimonio', label: 'Patrimonio' },
           ],
-          render: r => `<span class="badge badge-muted">${esc(r.tipo || 'egreso')}</span>`,
+          render: (r) => {
+            const tipo = String(r.tipo || 'egreso').toLowerCase();
+            const badgeMap = {
+              activo: { cls: 'badge-info', label: 'Activo' },
+              pasivo: { cls: 'badge-warn', label: 'Pasivo' },
+              patrimonio: { cls: 'badge-patrimonio', label: 'Patrimonio' },
+              ingreso: { cls: 'badge-ok', label: 'Ingreso' },
+              egreso: { cls: 'badge-danger', label: 'Egreso' },
+            };
+            const cfg = badgeMap[tipo] || { cls: 'badge-muted', label: tipo };
+            return `<span class="badge ${cfg.cls}">${esc(cfg.label)}</span>`;
+          },
         },
         {
           key: 'naturaleza',
@@ -800,7 +812,7 @@ export async function renderPlanCuentasView() {
         codigo: '',
         nombre: '',
         tipo: 'ventas',
-        caracter: 'fiscal',
+        caracter: CARACTERES_DOCUMENTO.FISCAL,
         es_fiscal: 1,
         punto_venta_id: '',
         cuenta_contable_id: '',

@@ -302,6 +302,11 @@ export async function handleConfigRoutes(req, res, pathname, user = null) {
     json(res, 200, importSvc.importProductos(b.rows || [], { dryRun: Boolean(b.dryRun) }));
     return true;
   }
+  if (pathname === '/api/importar/recetas' && req.method === 'POST') {
+    const b = await parseBody(req, 5e6);
+    json(res, 200, importSvc.importRecetas(b.rows || [], { dryRun: Boolean(b.dryRun) }));
+    return true;
+  }
   if (pathname === '/api/importar/clientes' && req.method === 'POST') {
     const b = await parseBody(req, 5e6);
     json(res, 200, importSvc.importContactos(b.rows || [], { es_cliente: true }, { dryRun: Boolean(b.dryRun) }));
@@ -412,6 +417,13 @@ export async function handleConfigRoutes(req, res, pathname, user = null) {
       entidad_id: qs.get('entidad_id') || undefined,
       entorno: qs.get('entorno') || undefined,
     }));
+    return true;
+  }
+  const xmlDetMatch = pathname.match(/^\/api\/afip\/xml\/(\d+)$/);
+  if (xmlDetMatch && req.method === 'GET') {
+    const log = afipSvc.getAfipXmlLogById(Number(xmlDetMatch[1]));
+    if (!log) json(res, 404, { error: 'Registro XML no encontrado' });
+    else json(res, 200, log);
     return true;
   }
   const xmlDlMatch = pathname.match(/^\/api\/afip\/xml\/(\d+)\/download$/);

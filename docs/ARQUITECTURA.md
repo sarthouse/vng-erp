@@ -106,3 +106,19 @@ El frontend es una Single Page Application en **Vanilla ESM** sin bundler ni fra
 5. `views.css` — Ajustes específicos de pantallas.
 6. `utilities.css` — Clases utilitarias (`mb-sm`, alineaciones, etc.).
 7. `responsive.css` — Breakpoints móviles y tablet.
+
+---
+
+## 4. Módulos Transversales Recientes (SSOT, Shortcuts, POS, Etiquetas y Spool)
+
+- **SSOT Compartido (`public/lib/ssotConstants.js`)**: diccionarios puros (`ESTADOS_*`, `CLASES_DOCUMENTO`, `DOMINIOS_COMERCIALES`, `TIPOS_*`, `CONDICIONES_IVA`, `CARACTERES_DOCUMENTO`, etc.) consumidos tanto por `public/views/**` como por el backend vía re-export en `src/core/stateMachine.js`.
+- **Atajos de Teclado (`public/lib/shortcuts.js`)**: registro centralizado con limpieza automática por ruta en `public/router.js`, prioridad sobre modales/paleta (`Ctrl+K`) y soporte declarativo `data-shortcut="..."`.
+- **Punto de Venta (`src/services/comercial/posService.js` + `public/views/comercial/posView.js`)**: sesiones de caja (`caja_sesiones`, `caja_movimientos`, `CAJA_SESION_SM`), búsqueda por código de barras/SKU, cobro multipago atómico y ticket `ticket80`.
+- **Etiquetas y Spool (`src/services/print/labelExporters.js`, `printerAdapters.js` + `src/services/config/labelService.js`, `printSpoolService.js`)**: exportadores puros ZPL, TSPL y PDF (`BasePrintDocument`) compatibles con `utils/btw`, presets con/sin precio, listas de precios, entidades `ubicacion`, `stock_quant`, `venta` y `activo_fijo`, adaptadores TCP/IP (9100), Windows RAW (`winspool.Drv`) y navegador, y cola persistente `print_jobs` (`PRINT_JOB_SM`).
+- **Lector de Barras y Tareas Contextuales (`public/lib/barcodeScanner.js`, `public/lib/engine/contextTasksTab.js`)**: captura unificada HID/input con generación EAN-13 e impresión rápida, y pestaña automática de tareas vinculadas (`referencia_tipo`/`referencia_id`) en `mountDetailView`.
+- **CRM Omnicanal, Comunicaciones, Analíticas y Comisiones (`src/services/crm/`, `src/services/comercial/comisionService.js`)**:
+  - `CrmPipelineService` (`OPORTUNIDAD_SM`), motivos de pérdida y lista de espera automática por reposición de stock.
+  - `CrmComunicacionesService` + `crmChannelAdapters.js` (Outbox idempotente con `FluentCRM`, `Mailchimp`, `WhatsApp`, `Telegram` y supresión `opt-out`).
+  - `CrmAnalyticsService` (embudo, Pareto de pérdidas, ventas por canal, RFM y campañas de reactivación).
+  - `ComisionService` (`COMISION_SM`), vínculo unificado `Contacto ↔ Usuario ↔ Empleado`, cálculo por producto/categoría y liquidación dual a Nómina o Proveedores.
+- **Cobertura de Arquitectura:** 45 servicios POO+DI (`0` pendientes procedurales en `scripts/auditRules.mjs`) y 132 tests automatizados.

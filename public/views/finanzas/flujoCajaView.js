@@ -1,4 +1,5 @@
 import { api, toast } from '../../lib/api.js';
+import { TIPOS_PLAN_CUENTA, TIPOS_FLUJO_CAJA, FRECUENCIAS_FLUJO } from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, renderActionBtn } from '../../lib/format.js';
 import {
   mountPageView,
@@ -31,7 +32,7 @@ export async function renderFlujoCajaView() {
       api('/api/tesoreria/plan-cuentas').catch(() => []),
     ]);
 
-    const cuentasResultado = planCuentas.filter(pc => pc.activo !== 0 && pc.imputable !== 0 && (pc.tipo === 'egreso' || pc.tipo === 'ingreso'));
+    const cuentasResultado = planCuentas.filter(pc => pc.activo !== 0 && pc.imputable !== 0 && (pc.tipo === TIPOS_PLAN_CUENTA.EGRESO || pc.tipo === TIPOS_PLAN_CUENTA.INGRESO));
     const rowIngTotal = matriz.rows.find(r => r.id === 'ingresos_total');
     const rowEgrTotal = matriz.rows.find(r => r.id === 'egresos_total');
     const rowNeto = matriz.rows.find(r => r.id === 'flujo_neto');
@@ -57,9 +58,9 @@ export async function renderFlujoCajaView() {
         submitText: '+ Agregar Proyección',
         initialState: {
           concepto: '',
-          tipo: 'egreso',
+          tipo: TIPOS_FLUJO_CAJA.EGRESO,
           plan_cuenta_id: '',
-          frecuencia: 'mensual',
+          frecuencia: FRECUENCIAS_FLUJO.MENSUAL,
           fecha_inicio: hoy,
           fecha_fin: '',
           monto: '',
@@ -248,7 +249,7 @@ export async function renderFlujoCajaView() {
                 { label: 'Concepto', render: p => `<strong>${esc(p.concepto)}</strong>` },
                 {
                   label: 'Tipo',
-                  render: p => `<span class="badge ${p.tipo === 'ingreso' ? 'badge-ok' : 'badge-warn'}">${p.tipo === 'ingreso' ? 'Ingreso' : 'Egreso'}</span>`,
+                  render: p => `<span class="badge ${p.tipo === TIPOS_FLUJO_CAJA.INGRESO ? 'badge-ok' : 'badge-warn'}">${p.tipo === TIPOS_FLUJO_CAJA.INGRESO ? 'Ingreso' : 'Egreso'}</span>`,
                 },
                 { label: 'Cuenta Contable', render: p => esc(p.plan_cuenta_nombre || p.categoria || '-') },
                 { label: 'Frecuencia', render: p => esc(p.frecuencia) },

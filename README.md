@@ -1,6 +1,8 @@
 <div align="center">
   <img src=".github/assets/logo.svg" alt="Vanguard — ERP & MES Industrial" width="560" />
 
+  <p><strong>Idioma / Language:</strong> 🇪🇸 Español | <a href="README.en.md">🇺🇸 English</a></p>
+
   <h3>Sistema integral de gestión empresarial (ERP) y control de producción (MES) para PyMEs argentinas</h3>
 
   <p>
@@ -55,8 +57,10 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 - **Multi-Depósito:** Depósitos físicos (`DEP-CENTRAL`, `TALLER-EXT`, `PROD-TERM`) y ubicaciones virtuales para trazabilidad completa.
 - **Lotes y Backorders:** Trazabilidad por lote, recepciones parciales con generación automática de backorders y proyección de flujo de stock.
 
-### 3. 🛒 Circuito Comercial y E-Commerce (WooCommerce & Mercado Libre)
+### 3. 🛒 Circuito Comercial, POS, CRM y E-Commerce
+- **Punto de Venta (`/pos`) y Código de Barras:** Sesiones de caja, arqueo, lectura HID/input de códigos de barras (`barcodeScanner.js`), atajos de teclado (`F2–F12`), cobros multipago y tickets `ESC/POS` o `PDF`.
 - **Ventas y Compras:** Presupuestos, Órdenes de Compra, Facturas, Remitos (`R` con CAI y `X`) y Notas de Crédito vinculadas con devolución automática de stock e imputación en cuenta corriente.
+- **CRM Omnicanal, Comunicaciones y Comisiones:** Embudo de oportunidades (`/crm/pipeline`), motivos de pérdida con lista de espera automática por reposición de stock, historial omnicanal en contactos, Outbox con adaptadores (`FluentCRM`, `WhatsApp`, `Telegram`, `Mailchimp`), analíticas RFM (`/crm/analiticas`) y comisiones por venta (`/crm/comisiones`) liquidables a Nómina o Proveedores.
 - **Costo de Mercadería Vendida (CMV):** Asientos automáticos de CMV al confirmar o anular entregas de venta.
 - **Listas de Precios y Condiciones:** Tarifas por cliente/proveedor, términos de pago, descuentos, recargos, cupones y fletes.
 - **Integración WooCommerce y Mercado Libre:** Sincronización saliente bidireccional (sin exponer el servidor) de catálogo, órdenes, clientes, precios y actualización automática de stock post-commit.
@@ -65,15 +69,16 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 - **Contabilidad de Partida Doble:** Plan de cuentas configurable (RI, Monotributo, Exento), asientos desacoplados por eventos de dominio, imputaciones N-a-N, diferencia de cambio multimoneda, conciliación bancaria y cierre de ejercicio.
 - **Tesorería y Cartera de Cheques:** Cajas, bancos, billeteras, transferencias, cobros/pagos multimétodo y ciclo completo de cheques físicos/eCheqs (en cartera, depositados, endosados, rechazados y propios diferidos) con flujo de caja proyectado.
 - **Activos Fijos (Bienes de Uso):** Alta patrimonial, cálculo y asiento consolidado de amortizaciones mensuales y baja de bienes.
-- **Nómina y Sueldos (Argentina):** Padrón de empleados, licencias, liquidación mensual con topes previsionales, devengamiento contable por sector, recibos legales (Art. 140 LCT) y exportación TXT para **Libro de Sueldos Digital (ARCA)** y **F.931**.
+- **Nómina y Sueldos (Argentina):** Padrón de empleados, contratos laborales, feriados nacionales, saldos de vacaciones LCT, flujo de aprobación y calendario mensual de ausencias, entradas de trabajo (horas extras 50%/100%, feriados trabajados, premios), liquidación con topes previsionales, devengamiento contable por sector, recibos legales (Art. 140 LCT) y exportación TXT para **Libro de Sueldos Digital (ARCA)** y **F.931**.
 
 ### 5. 🧾 Localización Fiscal Argentina (ARCA / AFIP)
 - **Facturación Electrónica (`WSAA` / `WSFEv1` / `WSCDC`):** Firma criptográfica CMS/PKCS#7, caché de tickets de acceso, solicitud de CAE, validación Emisor × Receptor (`fiscalRules.js`), leyendas RG 5003/21 y código QR fiscal.
 - **Impuestos y Libros Digitales:** Cálculo de retenciones y percepciones (IIBB / Ganancias / IVA), certificados de retención en PDF y exportación para **Libro IVA Digital**, **SICORE** y **SIFERE**.
 
-### 6. 📄 Motor PDF Nativo e Intercambio de Datos
+### 6. 📄 Motor PDF Nativo, Etiquetas, Spool e Intercambio de Datos
 - **Generación PDF sin librerías externas:** Motor propio (`PdfDocument` + arquitectura POO sobre `BasePrintDocument` y `PdfTheme`) con soporte `A4`/`A5`/`ticket80`/`ticket58`, paginación multipágina, códigos QR y encabezados institucionales unificados.
-- **Importación y Exportación:** Carga masiva atómica desde CSV, intercambio JSON round-trip entre bases (`jsonExchangeService`) y exportación CSV desde grillas.
+- **Etiquetas y Spool de Impresión:** Exportación `ZPL`, `TSPL` y `PDF` multi-columna (presets con/sin precio, listas de precios, lotes, ubicaciones y quants), generación de EAN-13 y gestión de impresoras y cola `print_jobs` en `/config`.
+- **Importación y Exportación:** Carga masiva atómica desde CSV, intercambio JSON round-trip entre bases (`jsonExchangeService`), exportación CSV desde grillas y tareas contextuales en fichas de detalle.
 
 ---
 

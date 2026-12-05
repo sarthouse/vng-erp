@@ -6,11 +6,17 @@ export async function renderComercialReglasView({ embedded = false, container = 
   const root = container || document.getElementById('app-view');
 
   const draw = async () => {
-    const [envios, cupones, recargos] = await Promise.all([
+    const [envios, cupones, recargos, proveedores] = await Promise.all([
       api('/api/ventas/envios').catch(() => []),
       api('/api/ventas/cupones').catch(() => []),
       api('/api/ventas/recargos').catch(() => []),
+      api('/api/contactos?es_proveedor=1').catch(() => []),
     ]);
+    const provOpts = [
+      { value: '', label: '-- Sin proveedor --' },
+      ...(proveedores || []).map(p => ({ value: String(p.id), label: p.nombre })),
+    ];
+    const provNameById = new Map((proveedores || []).map(p => [String(p.id), p.nombre]));
 
     root.innerHTML = `
       ${embedded ? '' : `
@@ -42,7 +48,7 @@ export async function renderComercialReglasView({ embedded = false, container = 
     renderSpreadsheetTable(root.querySelector('#reglas-envios-sheet'), {
       rows: envios,
       compact: true,
-      defaultNewRow: () => ({ nombre: '', tipo_tarifa: 'fijo', precio: 0, monto_minimo_gratis: 0, alicuota_iva: 21, activo: 1 }),
+      defaultNewRow: () => ({ nombre: '', tipo_tarifa: 'fijo', precio: 0, monto_minimo_gratis: 0, alicuota_iva: 21, proveedor_id: '', activo: 1 }),
       onCreateRow: async ({ row }) => {
         if (!String(row.nombre || '').trim()) return false;
         const res = await api('/api/ventas/envios', {
@@ -53,6 +59,7 @@ export async function renderComercialReglasView({ embedded = false, container = 
             precio: Number(row.precio) || 0,
             monto_minimo_gratis: Number(row.monto_minimo_gratis) || 0,
             alicuota_iva: Number(row.alicuota_iva ?? 21),
+            proveedor_id: row.proveedor_id ? Number(row.proveedor_id) : null,
             activo: 1,
           }),
         });
@@ -62,6 +69,15 @@ export async function renderComercialReglasView({ embedded = false, container = 
       },
       columns: [
         { key: 'nombre', label: 'Nombre', type: 'text', parse: (v) => String(v || '').trim(), render: (e) => e.nombre ? `<strong>${esc(e.nombre)}</strong>` : '<span class="muted">Nuevo envío...</span>' },
+        {
+          key: 'proveedor_id',
+          label: 'Proveedor (Transporte)',
+          type: 'select',
+          options: provOpts,
+          getValue: (e) => (e.proveedor_id ? String(e.proveedor_id) : ''),
+          parse: (v) => (v ? Number(v) : null),
+          render: (e) => e.proveedor_id ? esc(provNameById.get(String(e.proveedor_id)) || `#${e.proveedor_id}`) : '<span class="muted">-</span>',
+        },
         {
           key: 'tipo_tarifa',
           label: 'Modalidad',
@@ -91,6 +107,7 @@ export async function renderComercialReglasView({ embedded = false, container = 
             precio: key === 'precio' ? value : Number(row.precio || 0),
             monto_minimo_gratis: key === 'monto_minimo_gratis' ? value : Number(row.monto_minimo_gratis || 0),
             alicuota_iva: key === 'alicuota_iva' ? value : Number(row.alicuota_iva ?? 21),
+            proveedor_id: key === 'proveedor_id' ? (value ? Number(value) : null) : (row.proveedor_id ? Number(row.proveedor_id) : null),
             activo: key === 'activo' ? Number(value) : (row.activo ? 1 : 0),
           }),
         });
@@ -214,6 +231,7 @@ export async function renderComercialReglasView({ embedded = false, container = 
             tipo: key === 'tipo' ? value : row.tipo,
             valor: key === 'valor' ? value : Number(row.valor || 0),
             alicuota_iva: key === 'alicuota_iva' ? value : Number(row.alicuota_iva ?? 21),
+            proveedor_id: key === 'proveedor_id' ? (value ? Number(value) : null) : (row.proveedor_id ? Number(row.proveedor_id) : null),
             activo: key === 'activo' ? Number(value) : (row.activo ? 1 : 0),
           }),
         });

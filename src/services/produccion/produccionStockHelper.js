@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { ESTADOS_OP_STOCK, ESTADOS_OC, REFERENCIAS_TIPO, TIPOS_OPERACION_STOCK } from '../../core/stateMachine.js';
 import { convertUnitFromDb } from '../config/configService.js';
 import { resolveVariantForPlantilla } from './presupuestoService.js';
 import { applicableQtyForLine, getActiveRecetaForPlantilla } from './recetaService.js';
@@ -136,10 +137,10 @@ export function planificarDocumentosOrden({ ordenId, codigo, fechaInicio, insumo
   if (remitoLineas.length > 0) {
     createOperacionStock({
       fecha: fechaInicio,
-      tipo: 'remito_taller',
-      referencia_tipo: 'orden',
+      tipo: TIPOS_OPERACION_STOCK.REMITO_TALLER,
+      referencia_tipo: REFERENCIAS_TIPO.ORDEN,
       referencia_id: ordenId,
-      estado: 'Borrador',
+      estado: ESTADOS_OP_STOCK.BORRADOR,
       motivo: `Entrega materiales ${codigo}`,
       lineas: remitoLineas,
     }, user);
@@ -151,7 +152,7 @@ export function planificarDocumentosOrden({ ordenId, codigo, fechaInicio, insumo
       origen_tipo: 'orden',
       origen_id: ordenId,
       fecha: fechaInicio,
-      estado: 'Borrador',
+      estado: ESTADOS_OC.BORRADOR,
       observaciones: `Generado automáticamente por faltante en ${codigo}`,
       lineas: cLineas,
     }, user);
@@ -164,10 +165,10 @@ export function planificarDocumentosOrden({ ordenId, codigo, fechaInicio, insumo
 export function reconciliarRemitosTallerBorrador(ordenId, depItems) {
   if (!depItems || depItems.length === 0) return;
   const remitos = operacionStockRepo.query()
-    .where('referencia_tipo', 'orden')
+    .where('referencia_tipo', REFERENCIAS_TIPO.ORDEN)
     .where('referencia_id', Number(ordenId))
-    .where('tipo', 'remito_taller')
-    .where('estado', 'Borrador')
+    .where('tipo', TIPOS_OPERACION_STOCK.REMITO_TALLER)
+    .where('estado', ESTADOS_OP_STOCK.BORRADOR)
     .all();
   if (remitos.length === 0) return;
 
@@ -268,12 +269,12 @@ export function consumirInsumosEtapa({ orden, etapa, ordenLineas, fecha, user = 
   if (tallerItems.length > 0 && tallerExtId && virtProdId) {
     createOperacionStock({
       fecha,
-      tipo: 'entrega',
+      tipo: TIPOS_OPERACION_STOCK.ENTREGA,
       ubicacion_origen_id: tallerExtId,
       ubicacion_destino_id: virtProdId,
-      referencia_tipo: 'orden',
+      referencia_tipo: REFERENCIAS_TIPO.ORDEN,
       referencia_id: orden.id,
-      estado: 'Confirmado',
+      estado: ESTADOS_OP_STOCK.CONFIRMADO,
       motivo: `Consumo ${orden.codigo} · Etapa ${etapa.nombre} (Taller)`,
       lineas: tallerItems,
     }, user);
@@ -282,12 +283,12 @@ export function consumirInsumosEtapa({ orden, etapa, ordenLineas, fecha, user = 
   if (depItems.length > 0 && depCentralId && virtProdId) {
     createOperacionStock({
       fecha,
-      tipo: 'entrega',
+      tipo: TIPOS_OPERACION_STOCK.ENTREGA,
       ubicacion_origen_id: depCentralId,
       ubicacion_destino_id: virtProdId,
-      referencia_tipo: 'orden',
+      referencia_tipo: REFERENCIAS_TIPO.ORDEN,
       referencia_id: orden.id,
-      estado: 'Confirmado',
+      estado: ESTADOS_OP_STOCK.CONFIRMADO,
       motivo: `Consumo ${orden.codigo} · Etapa ${etapa.nombre}`,
       lineas: depItems,
     }, user);
@@ -314,12 +315,12 @@ export function registrarMermaEtapa({ orden, etapa, ordenLineas, cantidadMerma, 
 
   return createOperacionStock({
     fecha,
-    tipo: 'ajuste',
+    tipo: TIPOS_OPERACION_STOCK.AJUSTE,
     ubicacion_origen_id: virtProdId,
     ubicacion_destino_id: virtAjusteId,
-    referencia_tipo: 'orden',
+    referencia_tipo: REFERENCIAS_TIPO.ORDEN,
     referencia_id: orden.id,
-    estado: 'Confirmado',
+    estado: ESTADOS_OP_STOCK.CONFIRMADO,
     motivo: `Merma ${orden.codigo} · Etapa ${etapa.nombre}`,
     lineas: mermaLineas,
   }, user);

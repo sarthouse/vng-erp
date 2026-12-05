@@ -1,0 +1,293 @@
+import { api, toast } from '../../lib/api.js';
+import { ETAPAS_OPORTUNIDAD, MOTIVOS_PERDIDA_CRM, ESTADOS_OUTBOX_CRM } from '../../lib/ssotConstants.js';
+import { esc, fmtMoney, fmtDate } from '../../lib/format.js';
+import { mountPageView, renderDataTable, showFormModal } from '../../lib/engine/index.js';
+
+function etapaBadge(etapa) {
+  if (etapa === ETAPAS_OPORTUNIDAD.GANADO) return '<span class="badge badge-ok">Ganado</span>';
+  if (etapa === ETAPAS_OPORTUNIDAD.PERDIDO) return '<span class="badge badge-danger">Perdido</span>';
+  if (etapa === ETAPAS_OPORTUNIDAD.PRESUPUESTO || etapa === ETAPAS_OPORTUNIDAD.SEGUIMIENTO) {
+    return `<span class="badge badge-accent">${esc(etapa)}</span>`;
+  }
+  return `<span class="badge badge-parcial">${esc(etapa)}</span>`;
+}
+
+export async function renderCrmPipelineView() {
+  const root = document.getElementById('app-view');
+  let filtroEtapa = '';
+  let activeSubTab = 'pipeline';
+
+  const draw = async () => {
+    const [oportunidades, waitlist, outbox, canales, contactos, productos] = await Promise.all([
+      api(`/api/crm/oportunidades${filtroEtapa ? `?etapa=${encodeURIComponent(filtroEtapa)}` : ''}`).catch(() => []),
+      api('/api/crm/lista-espera').catch(() => []),
+      api('/api/crm/outbox?limit=80').catch(() => []),
+      api('/api/crm/canales').catch(() => []),
+      api('/api/contactos?limit=200').catch(() => []),
+      api('/api/productos').catch(() => []),
+    ]);
+
+    const abiertas = (oportunidades || []).filter((o) => ![ETAPAS_OPORTUNIDAD.GANADO, ETAPAS_OPORTUNIDAD.PERDIDO].includes(o.etapa));
+    const valorPipeline = abiertas.reduce((s, o) => s + Number(o.valor_estimado || 0), 0);
+    const ganadas = (oportunidades || []).filter((o) => o.etapa === ETAPAS_OPORTUNIDAD.GANADO).length;
+    const pendientesStock = (waitlist || []).filter((w) => Number(w.notificado) === 0).length;
+
+    const ctoOpts = (contactos || []).map((c) => ({ value: String(c.id), label: c.nombre }));
+    const prodOpts = [{ value: '', label: '-- Ninguno --' }, ...(productos || []).map((p) => ({ value: String(p.id), label: `${p.nombre}${p.sku ? ` (${p.sku})` : ''}` }))];
+
+    mountPageView(root, {
+      title: 'Pipeline CRM y Oportunidades',
+      subtitle: 'Embudo comercial, motivos de pérdida y lista de espera automática por reposición de stock.',
+      kpis: [
+        { label: 'Oportunidades Abiertas', value: String(abiertas.length) },
+        { label: 'Valor en Pipeline', value: fmtMoney(valorPipeline), tone: 'accent' },
+        { label: 'Ganadas', value: String(ganadas), tone: 'ok' },
+        { label: 'Esperando Stock', value: String(pendientesStock) },
+      ],
+      actions: [
+        {
+          label: '+ Nueva Oportunidad',
+          primary: true,
+          onClick: async () => {
+            if (!ctoOpts.length) {
+              toast('Creá al menos un contacto primero', true);
+              return;
+            }
+            const vals = await showFormModal({
+              title: 'Nueva Oportunidad CRM',
+              submitLabel: 'Crear Oportunidad',
+              fields: [
+                { name: 'contacto_id', label: 'Contacto *', type: 'select', value: ctoOpts[0]?.value || '', options: ctoOpts },
+                { name: 'titulo', label: 'Título *', required: true, placeholder: 'Ej. Pedido mayorista temporada' },
+                { name: 'etapa', label: 'Etapa Inicial', type: 'select', value: ETAPAS_OPORTUNIDAD.LEAD, options: Object.values(ETAPAS_OPORTUNIDAD).map((e) => ({ value: e, label: e })) },
+                { name: 'valor_estimado', label: 'Valor Estimado ($)', type: 'number', value: 0, min: 0, step: 0.01 },
+                { name: 'origen_canal', label: 'Canal de Origen', value: 'directo', placeholder: 'directo / whatsapp / instagram / woo' },
+                { name: 'producto_esperado_id', label: 'Producto de interés (opcional)', type: 'select', value: '', options: prodOpts },
+                { name: 'fecha_cierre_estimada', label: 'Cierre Estimado', type: 'date' },
+                { name: 'notas', label: 'Notas', type: 'textarea', rows: 2, full: true },
+              ],
+            });
+            if (!vals) return;
+            try {
+              await api('/api/crm/oportunidades', {
+                method: 'POST',
+                body: JSON.stringify({
+                  ...vals,
+                  contacto_id: Number(vals.contacto_id),
+                  producto_esperado_id: vals.producto_esperado_id ? Number(vals.producto_esperado_id) : null,
+                }),
+              });
+              toast('Oportunidad creada');
+              await draw();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          },
+        },
+      ],
+      bodyHtml: `
+        <div class="card">
+          <div class="card-header">
+            <div class="flex gap-sm flex-wrap">
+              <button type="button" class="btn btn-sm ${activeSubTab === 'pipeline' ? 'btn-primary' : ''}" data-crm-tab="pipeline">Oportunidades (${oportunidades.length})</button>
+              <button type="button" class="btn btn-sm ${activeSubTab === 'waitlist' ? 'btn-primary' : ''}" data-crm-tab="waitlist">Lista de Espera Stock (${waitlist.length})</button>
+              <button type="button" class="btn btn-sm ${activeSubTab === 'outbox' ? 'btn-primary' : ''}" data-crm-tab="outbox">Outbox (${outbox.length})</button>
+              <button type="button" class="btn btn-sm ${activeSubTab === 'canales' ? 'btn-primary' : ''}" data-crm-tab="canales">Canales</button>
+            </div>
+            ${activeSubTab === 'pipeline' ? `
+              <select id="crm-filter-etapa" class="input input-sm">
+                <option value="">Todas las etapas</option>
+                ${Object.values(ETAPAS_OPORTUNIDAD).map((e) => `<option value="${esc(e)}" ${filtroEtapa === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}
+              </select>
+            ` : activeSubTab === 'outbox' ? `
+              <button type="button" class="btn btn-sm btn-primary" id="btn-crm-dispatch-outbox">Despachar Cola</button>
+            ` : ''}
+          </div>
+          <div id="crm-main-table"></div>
+        </div>
+      `,
+      onAfterMount: () => {
+        root.querySelectorAll('[data-crm-tab]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            activeSubTab = btn.dataset.crmTab;
+            draw();
+          });
+        });
+        root.querySelector('#crm-filter-etapa')?.addEventListener('change', (ev) => {
+          filtroEtapa = ev.target.value || '';
+          draw();
+        });
+        root.querySelector('#btn-crm-dispatch-outbox')?.addEventListener('click', async () => {
+          try {
+            const res = await api('/api/crm/outbox/despachar', { method: 'POST', body: '{}' });
+            toast(`Outbox procesado: ${res.procesados || 0} mensaje(s)`);
+            await draw();
+          } catch (err) {
+            toast(err.message, true);
+          }
+        });
+
+        if (activeSubTab === 'outbox') {
+          renderDataTable(root.querySelector('#crm-main-table'), {
+            rows: outbox || [],
+            emptyText: 'No hay mensajes en cola de Outbox.',
+            columns: [
+              { label: '#', render: (r) => `<code>#${r.id}</code>` },
+              { label: 'Contacto', render: (r) => r.contacto_id ? `<a href="/contactos/${r.contacto_id}" data-link class="link-primary">${esc(r.contacto_nombre || '')}</a>` : '<span class="muted">Sistema</span>' },
+              { label: 'Canal', render: (r) => `<code>${esc(r.canal)}</code>` },
+              { label: 'Evento / Asunto', render: (r) => `<strong>${esc(r.evento)}</strong><div class="muted text-sm">${esc(r.asunto || r.mensaje)}</div>` },
+              {
+                label: 'Estado',
+                render: (r) => {
+                  const cls = r.estado === ESTADOS_OUTBOX_CRM.ACCEPTED
+                    ? 'badge-ok'
+                    : (r.estado === ESTADOS_OUTBOX_CRM.FAILED || r.estado === ESTADOS_OUTBOX_CRM.SUPPRESSED ? 'badge-danger' : 'badge-parcial');
+                  return `<span class="badge ${cls}">${esc(r.estado)}</span>`;
+                },
+              },
+              { label: 'Detalle', render: (r) => r.error_msg ? `<span class="text-danger text-sm">${esc(r.error_msg)}</span>` : `<code>${esc(r.external_message_id || '-')}</code>` },
+            ],
+            actions: [
+              {
+                label: 'Reintentar',
+                className: 'btn btn-sm',
+                show: (r) => r.estado !== ESTADOS_OUTBOX_CRM.ACCEPTED,
+                onClick: async (r) => {
+                  try {
+                    await api(`/api/crm/outbox/${r.id}/reintentar`, { method: 'POST', body: '{}' });
+                    toast(`Mensaje #${r.id} reintentado`);
+                    await draw();
+                  } catch (err) {
+                    toast(err.message, true);
+                  }
+                },
+              },
+            ],
+          });
+          return;
+        }
+
+        if (activeSubTab === 'canales') {
+          renderDataTable(root.querySelector('#crm-main-table'), {
+            rows: canales || [],
+            emptyText: 'Sin canales CRM.',
+            columns: [
+              { label: 'Canal', render: (r) => `<code>${esc(r.canal)}</code>` },
+              { label: 'Estado', render: (r) => Number(r.activo) ? '<span class="badge badge-ok">Activo</span>' : '<span class="badge badge-muted">Inactivo</span>' },
+              { label: 'Endpoint URL', render: (r) => r.endpoint_url ? `<code>${esc(r.endpoint_url)}</code>` : '<span class="muted">-</span>' },
+              { label: 'Sender / ID', render: (r) => r.sender_id ? `<code>${esc(r.sender_id)}</code>` : '<span class="muted">-</span>' },
+              { label: 'API Key', render: (r) => r.has_api_key ? '<code>********</code>' : '<span class="muted">Sin configurar</span>' },
+            ],
+            actions: [
+              {
+                label: 'Configurar',
+                className: 'btn btn-sm btn-primary',
+                onClick: async (r) => {
+                  const vals = await showFormModal({
+                    title: `Configurar Canal: ${r.canal}`,
+                    submitLabel: 'Guardar',
+                    fields: [
+                      { name: 'activo', label: 'Canal Activo', type: 'checkbox', value: Number(r.activo) === 1 },
+                      { name: 'endpoint_url', label: 'Endpoint URL / Webhook', value: r.endpoint_url || '' },
+                      { name: 'sender_id', label: 'Sender / Phone ID / Chat ID / List ID', value: r.sender_id || '' },
+                      { name: 'api_key_enc', label: 'API Key / Token (dejar ******** para conservar)', value: r.api_key_enc || '' },
+                      { name: 'api_secret_enc', label: 'API Secret (dejar ******** para conservar)', value: r.api_secret_enc || '' },
+                    ],
+                  });
+                  if (!vals) return;
+                  try {
+                    await api('/api/crm/canales', {
+                      method: 'PUT',
+                      body: JSON.stringify({ ...vals, canal: r.canal }),
+                    });
+                    toast(`Canal ${r.canal} actualizado`);
+                    await draw();
+                  } catch (err) {
+                    toast(err.message, true);
+                  }
+                },
+              },
+            ],
+          });
+          return;
+        }
+
+        if (activeSubTab === 'waitlist') {
+          renderDataTable(root.querySelector('#crm-main-table'), {
+            rows: waitlist || [],
+            emptyText: 'No hay contactos esperando reposición de stock.',
+            columns: [
+              { label: 'Contacto', render: (r) => `<a href="/contactos/${r.contacto_id}" data-link class="link-primary"><strong>${esc(r.contacto_nombre)}</strong></a>` },
+              { label: 'Producto', render: (r) => `${esc(r.producto_nombre)}${r.producto_sku ? ` <code>${esc(r.producto_sku)}</code>` : ''}` },
+              { label: 'Canal Preferido', render: (r) => esc(r.canal_preferido) },
+              { label: 'Estado', render: (r) => Number(r.notificado) ? '<span class="badge badge-ok">Notificado</span>' : '<span class="badge badge-parcial">Esperando Stock</span>' },
+              { label: 'Fecha Aviso', render: (r) => r.fecha_notificacion ? fmtDate(r.fecha_notificacion) : '<span class="muted">-</span>' },
+            ],
+          });
+          return;
+        }
+
+        renderDataTable(root.querySelector('#crm-main-table'), {
+          rows: oportunidades || [],
+          emptyText: 'No hay oportunidades registradas.',
+          columns: [
+            { label: 'Oportunidad', render: (r) => `<strong>${esc(r.titulo)}</strong><div class="muted text-sm">${esc(r.origen_canal || 'directo')}</div>` },
+            { label: 'Contacto', render: (r) => `<a href="/contactos/${r.contacto_id}" data-link class="link-primary">${esc(r.contacto_nombre)}</a>` },
+            { label: 'Etapa', render: (r) => etapaBadge(r.etapa) },
+            { label: 'Valor', align: 'right', render: (r) => fmtMoney(r.valor_estimado || 0) },
+            { label: 'Motivo / Producto', render: (r) => r.motivo_perdida ? `<span class="text-danger text-sm">${esc(r.motivo_perdida)}</span>${r.producto_esperado_nombre ? ` · ${esc(r.producto_esperado_nombre)}` : ''}` : (r.producto_esperado_nombre ? esc(r.producto_esperado_nombre) : '<span class="muted">-</span>') },
+            { label: 'Presupuesto', render: (r) => r.presupuesto_id ? `<a href="/presupuestos/${r.presupuesto_id}" data-link class="badge badge-ok">#${r.presupuesto_id}</a>` : '<span class="muted">-</span>' },
+          ],
+          actions: [
+            {
+              label: 'Mover Etapa',
+              className: 'btn btn-sm',
+              show: (r) => r.etapa !== ETAPAS_OPORTUNIDAD.GANADO,
+              onClick: async (r) => {
+                const vals = await showFormModal({
+                  title: `Mover Etapa — ${r.titulo}`,
+                  submitLabel: 'Actualizar Etapa',
+                  fields: [
+                    { name: 'etapa', label: 'Nueva Etapa *', type: 'select', value: r.etapa, options: Object.values(ETAPAS_OPORTUNIDAD).map((e) => ({ value: e, label: e })) },
+                    { name: 'motivo_perdida', label: 'Motivo (obligatorio si pasa a Perdido)', type: 'select', value: r.motivo_perdida || '', options: [{ value: '', label: '-- Seleccionar --' }, ...Object.values(MOTIVOS_PERDIDA_CRM).map((m) => ({ value: m, label: m }))] },
+                    { name: 'producto_esperado_id', label: 'Producto esperado (si faltó stock)', type: 'select', value: r.producto_esperado_id ? String(r.producto_esperado_id) : '', options: prodOpts },
+                  ],
+                });
+                if (!vals) return;
+                try {
+                  await api(`/api/crm/oportunidades/${r.id}/etapa`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      ...vals,
+                      producto_esperado_id: vals.producto_esperado_id ? Number(vals.producto_esperado_id) : null,
+                    }),
+                  });
+                  toast('Etapa actualizada');
+                  await draw();
+                } catch (err) {
+                  toast(err.message, true);
+                }
+              },
+            },
+            {
+              label: 'A Presupuesto',
+              className: 'btn btn-sm btn-primary',
+              show: (r) => !r.presupuesto_id && r.etapa !== ETAPAS_OPORTUNIDAD.PERDIDO,
+              onClick: async (r) => {
+                try {
+                  const res = await api(`/api/crm/oportunidades/${r.id}/convertir-presupuesto`, { method: 'POST', body: '{}' });
+                  toast(`Presupuesto #${res.presupuesto_id} creado`);
+                  await draw();
+                } catch (err) {
+                  toast(err.message, true);
+                }
+              },
+            },
+          ],
+        });
+      },
+    });
+  };
+
+  await draw();
+}

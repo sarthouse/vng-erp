@@ -1,5 +1,18 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
-import { ESTADOS_COBRO, ESTADOS_PAGO, ESTADOS_ORDEN, ESTADOS_CHEQUE } from '../../core/stateMachine.js';
+import {
+  ESTADOS_COBRO,
+  ESTADOS_PAGO,
+  ESTADOS_ORDEN,
+  ESTADOS_CHEQUE,
+  ESTADOS_COMPRA,
+  ESTADOS_VENTA,
+  ESTADOS_OP_STOCK,
+  ORIGENES_CHEQUE,
+  TIPOS_FLUJO_CAJA,
+  TIPOS_OPERACION_STOCK,
+  ORIGENES_FLUJO_CAJA,
+  FRECUENCIAS_FLUJO,
+} from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { listProductos } from '../inventario/productoService.js';
 import { listOrdenes } from '../produccion/produccionService.js';
@@ -91,7 +104,7 @@ export function getFlujoCaja({ desde, hasta, cuenta_id, granularidad = 'semana' 
 
   const allMovs = [
     ...cobros.map(c => ({
-      tipo: 'ingreso',
+      tipo: TIPOS_FLUJO_CAJA.INGRESO,
       id: c.id,
       fecha: c.fecha,
       numero: c.numero,
@@ -103,7 +116,7 @@ export function getFlujoCaja({ desde, hasta, cuenta_id, granularidad = 'semana' 
       monto: Number(c.monto) || 0,
     })),
     ...pagos.map(p => ({
-      tipo: 'egreso',
+      tipo: TIPOS_FLUJO_CAJA.EGRESO,
       id: p.id,
       fecha: p.fecha,
       numero: p.numero,
@@ -154,8 +167,8 @@ export function getFlujoCaja({ desde, hasta, cuenta_id, granularidad = 'semana' 
       porPeriodoMap.set(key, { periodo: key, periodo_label: label, ingresos: 0, egresos: 0, transferencias_neto: 0, flujo_neto: 0, saldo_cierre: m.saldo_acumulado });
     }
     const row = porPeriodoMap.get(key);
-    if (m.tipo === 'ingreso') row.ingresos += m.monto;
-    else if (m.tipo === 'egreso') row.egresos += Math.abs(m.monto);
+    if (m.tipo === TIPOS_FLUJO_CAJA.INGRESO) row.ingresos += m.monto;
+    else if (m.tipo === TIPOS_FLUJO_CAJA.EGRESO) row.egresos += Math.abs(m.monto);
     else if (m.tipo === 'transferencia') row.transferencias_neto += m.monto;
     row.flujo_neto = Number((row.ingresos - row.egresos + row.transferencias_neto).toFixed(2));
     row.saldo_cierre = m.saldo_acumulado;
@@ -171,8 +184,8 @@ export function getFlujoCaja({ desde, hasta, cuenta_id, granularidad = 'semana' 
 
   const timelineDesc = [...timeline].reverse();
 
-  const totalIngresos = movs.filter(m => m.tipo === 'ingreso').reduce((s, m) => s + m.monto, 0);
-  const totalEgresos = movs.filter(m => m.tipo === 'egreso').reduce((s, m) => s + Math.abs(m.monto), 0);
+  const totalIngresos = movs.filter(m => m.tipo === TIPOS_FLUJO_CAJA.INGRESO).reduce((s, m) => s + m.monto, 0);
+  const totalEgresos = movs.filter(m => m.tipo === TIPOS_FLUJO_CAJA.EGRESO).reduce((s, m) => s + Math.abs(m.monto), 0);
   const saldoTotalCuentas = cuentas.reduce((s, c) => s + Number(c.saldo_actual || 0), 0);
 
   return {
@@ -195,15 +208,15 @@ export function getFlujoOperativo() {
   const cuentas = listCuentas();
   const cajaTotal = cuentas.reduce((s, c) => s + Number(c.saldo_actual || 0), 0);
 
-  const comprasTotal = compraRepo.query().where('estado', 'Confirmado').sum('total');
-  const pagosProveedores = pagoRepo.query().where('estado', 'Confirmado').whereNotNull('contacto_id').sum('monto');
-  const pagosOtros = pagoRepo.query().where('estado', 'Confirmado').whereNull('contacto_id').sum('monto');
+  const comprasTotal = compraRepo.query().where('estado', ESTADOS_COMPRA.CONFIRMADO).sum('total');
+  const pagosProveedores = pagoRepo.query().where('estado', ESTADOS_PAGO.CONFIRMADO).whereNotNull('contacto_id').sum('monto');
+  const pagosOtros = pagoRepo.query().where('estado', ESTADOS_PAGO.CONFIRMADO).whereNull('contacto_id').sum('monto');
 
-  const ventasTotal = ventaRepo.query().whereIn('estado', ['Confirmada', 'Entregada']).sum('total');
-  const cobrosClientes = cobroRepo.query().where('estado', 'Confirmado').whereNotNull('contacto_id').sum('monto');
+  const ventasTotal = ventaRepo.query().whereIn('estado', [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA]).sum('total');
+  const cobrosClientes = cobroRepo.query().where('estado', ESTADOS_COBRO.CONFIRMADO).whereNotNull('contacto_id').sum('monto');
 
-  const ordenesActivas = ordenRepo.query().whereIn('estado', ['Planificada', 'En Proceso']).count();
-  const ordenesCompletadas = ordenRepo.query().where('estado', 'Completada').count();
+  const ordenesActivas = ordenRepo.query().whereIn('estado', [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO]).count();
+  const ordenesCompletadas = ordenRepo.query().where('estado', ESTADOS_ORDEN.COMPLETADA).count();
   const valorStock = productoRepo.query()
     .select('stock, precio')
     .where('activo', 1)
@@ -236,11 +249,11 @@ export function getDashboardSummary() {
   const vtaRepo = new BaseRepository({ model: MODELS.ventas });
 
   const borradores = {
-    compras: cmpRepo.query().where('estado', 'Borrador').count(),
-    recepciones: opRepo.query().where('estado', 'Borrador').where('tipo', 'recepcion').count(),
-    entregas: opRepo.query().where('estado', 'Borrador').where('tipo', 'entrega').count(),
-    remitos_taller: opRepo.query().where('estado', 'Borrador').where('tipo', 'remito_taller').count(),
-    presupuestos_venta: vtaRepo.query().whereIn('estado', ['Presupuesto', 'Borrador']).count(),
+    compras: cmpRepo.query().where('estado', ESTADOS_COMPRA.BORRADOR).count(),
+    recepciones: opRepo.query().where('estado', ESTADOS_OP_STOCK.BORRADOR).where('tipo', TIPOS_OPERACION_STOCK.RECEPCION).count(),
+    entregas: opRepo.query().where('estado', ESTADOS_OP_STOCK.BORRADOR).where('tipo', TIPOS_OPERACION_STOCK.ENTREGA).count(),
+    remitos_taller: opRepo.query().where('estado', ESTADOS_OP_STOCK.BORRADOR).where('tipo', TIPOS_OPERACION_STOCK.REMITO_TALLER).count(),
+    presupuestos_venta: vtaRepo.query().whereIn('estado', [ESTADOS_VENTA.PRESUPUESTO, ESTADOS_VENTA.BORRADOR]).count(),
   };
 
   const stock_bajo_minimo = listProductos()
@@ -283,12 +296,12 @@ export function listProyecciones() {
 export function createProyeccion(b) {
   const payload = {
     concepto: (b.concepto || '').trim(),
-    tipo: b.tipo === 'ingreso' ? 'ingreso' : 'egreso',
+    tipo: b.tipo === TIPOS_FLUJO_CAJA.INGRESO ? TIPOS_FLUJO_CAJA.INGRESO : TIPOS_FLUJO_CAJA.EGRESO,
     categoria: (b.categoria || 'Servicios').trim(),
     plan_cuenta_id: b.plan_cuenta_id ? Number(b.plan_cuenta_id) : null,
     cuenta_id: b.cuenta_id ? Number(b.cuenta_id) : null,
     monto: Number(b.monto) || 0,
-    frecuencia: b.frecuencia || 'mensual',
+    frecuencia: b.frecuencia || FRECUENCIAS_FLUJO.MENSUAL,
     fecha_inicio: b.fecha_inicio || new Date().toISOString().slice(0, 10),
     fecha_fin: (b.fecha_fin || '').trim(),
     activo: b.activo !== undefined ? (b.activo ? 1 : 0) : 1,
@@ -305,7 +318,7 @@ export function updateProyeccion(id, b) {
   if (!ex) return false;
   const payload = {
     concepto: b.concepto !== undefined ? String(b.concepto).trim() : ex.concepto,
-    tipo: b.tipo !== undefined ? (b.tipo === 'ingreso' ? 'ingreso' : 'egreso') : ex.tipo,
+    tipo: b.tipo !== undefined ? (b.tipo === TIPOS_FLUJO_CAJA.INGRESO ? TIPOS_FLUJO_CAJA.INGRESO : TIPOS_FLUJO_CAJA.EGRESO) : ex.tipo,
     categoria: b.categoria !== undefined ? String(b.categoria).trim() : ex.categoria,
     plan_cuenta_id: b.plan_cuenta_id !== undefined ? (b.plan_cuenta_id ? Number(b.plan_cuenta_id) : null) : ex.plan_cuenta_id,
     cuenta_id: b.cuenta_id !== undefined ? (b.cuenta_id ? Number(b.cuenta_id) : null) : ex.cuenta_id,
@@ -365,11 +378,11 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
     const ventasPend = ventaRepo.query('v')
       .select("v.id, v.numero, v.fecha, v.fecha_vencimiento, v.fecha_entrega_est, v.total, COALESCE(co.nombre, '') as contacto_nombre")
       .leftJoin('contactos', 'co', 'co.id', 'v.contacto_id')
-      .whereIn('v.estado', ['Confirmada', 'Entregada'])
+      .whereIn('v.estado', [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA])
       .where('v.clase_documento', '!=', 'nota_credito')
       .all();
     const cobrosPorVenta = new Map();
-    for (const cb of cobroRepo.query().select('venta_id, monto').where('estado', 'Confirmado').whereNotNull('venta_id').all()) {
+    for (const cb of cobroRepo.query().select('venta_id, monto').where('estado', ESTADOS_COBRO.CONFIRMADO).whereNotNull('venta_id').all()) {
       cobrosPorVenta.set(cb.venta_id, (cobrosPorVenta.get(cb.venta_id) || 0) + Number(cb.monto || 0));
     }
 
@@ -382,7 +395,7 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
       eventos.push({
         fecha: fechaEst,
         vencido: fechaEst < hoy,
-        tipo: 'ingreso',
+        tipo: TIPOS_FLUJO_CAJA.INGRESO,
         origen: 'venta',
         origen_id: v.id,
         estado_flujo: 'Comprometido',
@@ -395,11 +408,11 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
     const comprasPend = compraRepo.query('c')
       .select("c.id, c.numero, c.fecha, c.fecha_vencimiento, c.total, COALESCE(co.nombre, '') as contacto_nombre")
       .leftJoin('contactos', 'co', 'co.id', 'c.contacto_id')
-      .where('c.estado', 'Confirmado')
+      .where('c.estado', ESTADOS_COMPRA.CONFIRMADO)
       .where('c.clase_documento', '!=', 'nota_credito')
       .all();
     const pagosPorCompra = new Map();
-    for (const p of pagoRepo.query().select('compra_id, total_bruto, monto').where('estado', 'Confirmado').whereNotNull('compra_id').all()) {
+    for (const p of pagoRepo.query().select('compra_id, total_bruto, monto').where('estado', ESTADOS_PAGO.CONFIRMADO).whereNotNull('compra_id').all()) {
       const val = Number(p.total_bruto) > 0 ? Number(p.total_bruto) : Number(p.monto || 0);
       pagosPorCompra.set(p.compra_id, (pagosPorCompra.get(p.compra_id) || 0) + val);
     }
@@ -413,7 +426,7 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
       eventos.push({
         fecha: fechaEst,
         vencido: fechaEst < hoy,
-        tipo: 'egreso',
+        tipo: TIPOS_FLUJO_CAJA.EGRESO,
         origen: 'compra',
         origen_id: c.id,
         estado_flujo: 'Comprometido',
@@ -432,7 +445,7 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
     while (cur && cur <= endCap && guard < 120) {
       guard++;
       if (cur >= hoy) {
-        const signo = p.tipo === 'ingreso' ? 1 : -1;
+        const signo = p.tipo === TIPOS_FLUJO_CAJA.INGRESO ? 1 : -1;
         eventos.push({
           fecha: cur,
           vencido: false,
@@ -445,7 +458,7 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
           monto: Number((signo * Number(p.monto || 0)).toFixed(2)),
         });
       }
-      if (p.frecuencia === 'unico') break;
+      if (p.frecuencia === FRECUENCIAS_FLUJO.UNICO) break;
       cur = advanceProyeccionDate(cur, p.frecuencia);
     }
   }
@@ -454,13 +467,13 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
     .select("ch.*, COALESCE(co.nombre, '') as contacto_nombre")
     .leftJoin('contactos', 'co', 'co.id', 'ch.contacto_origen_id')
     .all()
-    .filter(ch => (ch.origen === 'terceros' && [ESTADOS_CHEQUE.EN_CARTERA, ESTADOS_CHEQUE.DEPOSITADO].includes(ch.estado))
-      || (ch.origen === 'propio' && ch.estado === ESTADOS_CHEQUE.EMITIDO));
+    .filter(ch => (ch.origen === ORIGENES_CHEQUE.TERCEROS && [ESTADOS_CHEQUE.EN_CARTERA, ESTADOS_CHEQUE.DEPOSITADO].includes(ch.estado))
+      || (ch.origen === ORIGENES_CHEQUE.PROPIO && ch.estado === ESTADOS_CHEQUE.EMITIDO));
   for (const ch of chequesActivos) {
     const fechaCh = (ch.fecha_pago || ch.fecha_emision || hoy).trim();
     if (fechaCh > limite) continue;
     if (cuenta_id && Number(ch.cuenta_bancaria_id || 0) !== Number(cuenta_id)) continue;
-    const esIngreso = ch.origen === 'terceros';
+    const esIngreso = ch.origen === ORIGENES_CHEQUE.TERCEROS;
     eventos.push({
       fecha: fechaCh,
       vencido: fechaCh < hoy,
@@ -499,7 +512,7 @@ export function getFlujoProyectado({ desde, hasta, dias = 30, meses, cuenta_id, 
       });
     }
     const row = porMesMap.get(periodo);
-    if (ev.tipo === 'ingreso') {
+    if (ev.tipo === TIPOS_FLUJO_CAJA.INGRESO) {
       if (ev.estado_flujo === 'Comprometido') row.ingresos_comprometidos += ev.monto;
       else row.ingresos_estimados += ev.monto;
     } else {
@@ -669,7 +682,7 @@ export function getFlujoMatriz({
   for (const m of (histData.movimientos || [])) {
     const pk = findPeriodKey(m.fecha);
     if (!pk) continue;
-    if (m.tipo === 'ingreso') {
+    if (m.tipo === TIPOS_FLUJO_CAJA.INGRESO) {
       values.ing_cobros_reales[pk] = Number((values.ing_cobros_reales[pk] + m.monto).toFixed(2));
       details.ing_cobros_reales[pk].push({
         fecha: m.fecha,
@@ -678,7 +691,7 @@ export function getFlujoMatriz({
         concepto: `${m.numero ? m.numero + ' · ' : ''}${m.concepto}`,
         monto: m.monto,
       });
-    } else if (m.tipo === 'egreso') {
+    } else if (m.tipo === TIPOS_FLUJO_CAJA.EGRESO) {
       const absM = Math.abs(m.monto);
       values.egr_pagos_reales[pk] = Number((values.egr_pagos_reales[pk] + absM).toFixed(2));
       details.egr_pagos_reales[pk].push({
@@ -709,10 +722,10 @@ export function getFlujoMatriz({
     const pObj = periods.find(p => p.key === pk);
     if (pObj && pObj.kind === 'historico') pk = curPeriod.key;
 
-    if (ev.tipo === 'ingreso') {
-      const rowId = ev.origen === 'venta'
+    if (ev.tipo === TIPOS_FLUJO_CAJA.INGRESO) {
+      const rowId = ev.origen === ORIGENES_FLUJO_CAJA.VENTA
         ? 'ing_ventas_vencer'
-        : ev.origen === 'cheque_tercero'
+        : ev.origen === ORIGENES_FLUJO_CAJA.CHEQUE_TERCERO
           ? 'ing_cheques_cartera'
           : 'ing_proyecciones';
       values[rowId][pk] = Number((values[rowId][pk] + ev.monto).toFixed(2));
@@ -726,9 +739,9 @@ export function getFlujoMatriz({
       });
     } else {
       const absM = Math.abs(ev.monto);
-      const rowId = ev.origen === 'compra'
+      const rowId = ev.origen === ORIGENES_FLUJO_CAJA.COMPRA
         ? 'egr_compras_vencer'
-        : ev.origen === 'cheque_propio'
+        : ev.origen === ORIGENES_FLUJO_CAJA.CHEQUE_PROPIO
           ? 'egr_cheques_propios'
           : 'egr_proyecciones';
       values[rowId][pk] = Number((values[rowId][pk] + absM).toFixed(2));

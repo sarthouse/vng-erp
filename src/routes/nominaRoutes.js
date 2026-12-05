@@ -116,6 +116,100 @@ export async function handleNominaRoutes(req, res, pathname, user = null) {
     else json(res, 200, { ok: true });
     return true;
   }
+  const licEstadoMatch = pathname.match(/^\/api\/nomina\/licencias\/(\d+)\/estado$/);
+  if (licEstadoMatch && req.method === 'POST') {
+    try {
+      const b = await parseBody(req);
+      const ok = nominaSvc.cambiarEstadoLicencia(Number(licEstadoMatch[1]), b.estado, user);
+      if (!ok) json(res, 404, { error: 'Licencia no encontrada' });
+      else json(res, 200, { ok: true });
+    } catch (e) { json(res, e.status || 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/nomina/calendario-ausencias' && req.method === 'GET') {
+    json(res, 200, nominaSvc.getCalendarioAusencias({ mes: qs.get('mes') || undefined }));
+    return true;
+  }
+  if (pathname === '/api/nomina/contratos' && req.method === 'GET') {
+    json(res, 200, nominaSvc.listContratos({
+      empleado_id: qs.get('empleado_id') ? Number(qs.get('empleado_id')) : undefined,
+      estado: qs.get('estado') || undefined,
+    }));
+    return true;
+  }
+  if (pathname === '/api/nomina/contratos' && req.method === 'POST') {
+    try { json(res, 201, nominaSvc.createContrato(await parseBody(req), user)); }
+    catch (e) { json(res, e.status || 400, { error: e.message }); }
+    return true;
+  }
+  const ctEstadoMatch = pathname.match(/^\/api\/nomina\/contratos\/(\d+)\/estado$/);
+  if (ctEstadoMatch && req.method === 'POST') {
+    try {
+      const b = await parseBody(req);
+      json(res, 200, nominaSvc.cambiarEstadoContrato(Number(ctEstadoMatch[1]), b.estado, user));
+    } catch (e) { json(res, e.status || 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/nomina/feriados' && req.method === 'GET') {
+    json(res, 200, nominaSvc.listFeriados({
+      anio: qs.get('anio') ? Number(qs.get('anio')) : undefined,
+      soloActivos: qs.get('activos') === '1',
+    }));
+    return true;
+  }
+  if (pathname === '/api/nomina/feriados' && req.method === 'POST') {
+    try { json(res, 201, nominaSvc.createFeriado(await parseBody(req), user)); }
+    catch (e) { json(res, e.status || 400, { error: e.message }); }
+    return true;
+  }
+  const ferMatch = pathname.match(/^\/api\/nomina\/feriados\/(\d+)$/);
+  if (ferMatch && req.method === 'DELETE') {
+    const ok = nominaSvc.deleteFeriado(Number(ferMatch[1]));
+    if (!ok) json(res, 404, { error: 'Feriado no encontrado' });
+    else json(res, 200, { ok: true });
+    return true;
+  }
+  if (pathname === '/api/nomina/asignaciones-licencia' && req.method === 'GET') {
+    json(res, 200, nominaSvc.listAsignacionesLicencia({
+      empleado_id: qs.get('empleado_id') ? Number(qs.get('empleado_id')) : undefined,
+      anio: qs.get('anio') ? Number(qs.get('anio')) : undefined,
+    }));
+    return true;
+  }
+  if (pathname === '/api/nomina/asignaciones-licencia' && req.method === 'POST') {
+    try { json(res, 201, nominaSvc.saveAsignacionLicencia(await parseBody(req), user)); }
+    catch (e) { json(res, e.status || 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/nomina/asignaciones-licencia/generar-vacaciones' && req.method === 'POST') {
+    try {
+      const b = await parseBody(req).catch(() => ({}));
+      json(res, 200, nominaSvc.generarAsignacionesVacacionesAnuales(b.anio || new Date().getFullYear(), user));
+    } catch (e) { json(res, e.status || 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/nomina/entradas-trabajo' && req.method === 'GET') {
+    json(res, 200, nominaSvc.listEntradasTrabajo({
+      empleado_id: qs.get('empleado_id') ? Number(qs.get('empleado_id')) : undefined,
+      periodo: qs.get('periodo') || undefined,
+      estado: qs.get('estado') || undefined,
+    }));
+    return true;
+  }
+  if (pathname === '/api/nomina/entradas-trabajo' && req.method === 'POST') {
+    try { json(res, 201, nominaSvc.createEntradaTrabajo(await parseBody(req), user)); }
+    catch (e) { json(res, e.status || 400, { error: e.message }); }
+    return true;
+  }
+  const entMatch = pathname.match(/^\/api\/nomina\/entradas-trabajo\/(\d+)$/);
+  if (entMatch && req.method === 'DELETE') {
+    try {
+      const ok = nominaSvc.deleteEntradaTrabajo(Number(entMatch[1]));
+      if (!ok) json(res, 404, { error: 'Entrada de trabajo no encontrada' });
+      else json(res, 200, { ok: true });
+    } catch (e) { json(res, e.status || 400, { error: e.message }); }
+    return true;
+  }
   if (pathname === '/api/nomina/liquidaciones' && req.method === 'GET') {
     json(res, 200, nominaSvc.listLiquidaciones());
     return true;

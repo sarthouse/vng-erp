@@ -1,4 +1,6 @@
 import {
+  buildCreateTableSql,
+  buildIndexesSql,
   buildTablesSql,
   buildAllIndexesSql,
   buildViewsSql,
@@ -6,6 +8,49 @@ import {
   syncModelColumns,
 } from '../core/schemaBuilder.js';
 import { MODELS, VIEWS } from './models.js';
+
+function migrateCompositeUniqueTables(db) {
+  const targets = [
+    { model: MODELS.puntos_venta, expected: 'UNIQUE(empresa_id, numero)' },
+    { model: MODELS.secuencias, expected: 'UNIQUE(empresa_id, codigo, punto_venta_id)' },
+    { model: MODELS.diarios, expected: 'UNIQUE(empresa_id, codigo)' },
+    { model: MODELS.cuentas, expected: 'UNIQUE(empresa_id, nombre)' },
+  ];
+  const pending = targets.filter(({ model, expected }) => {
+    const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name = ?").get(model.table);
+    return Boolean(row?.sql && !row.sql.includes(expected));
+  });
+  if (!pending.length) return;
+
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec('PRAGMA legacy_alter_table = ON');
+  db.exec('BEGIN');
+  try {
+    for (const { model } of pending) {
+      const oldCols = new Set(db.prepare(`PRAGMA table_info(${model.table})`).all().map(c => c.name));
+      const backup = `_mig_old_${model.table}`;
+      db.exec(`DROP TABLE IF EXISTS ${backup}`);
+      db.exec(`ALTER TABLE ${model.table} RENAME TO ${backup}`);
+      db.exec(buildCreateTableSql(model));
+      const copyCols = db.prepare(`PRAGMA table_info(${model.table})`).all()
+        .map(c => c.name)
+        .filter(c => oldCols.has(c));
+      if (copyCols.length) {
+        db.exec(`INSERT INTO ${model.table} (${copyCols.join(', ')}) SELECT ${copyCols.join(', ')} FROM ${backup}`);
+      }
+      db.exec(`DROP TABLE ${backup}`);
+      const idxSql = buildIndexesSql(model);
+      if (idxSql) db.exec(idxSql);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+    throw err;
+  } finally {
+    try { db.exec('PRAGMA legacy_alter_table = OFF'); } catch { /* ignore */ }
+    try { db.exec('PRAGMA foreign_keys = ON'); } catch { /* ignore */ }
+  }
+}
 
 export function applySchema(db) {
   const models = Object.values(MODELS);
@@ -100,4 +145,5 @@ export function applySchema(db) {
     try { db.exec('ROLLBACK'); } catch { /* ignore rollback error */ }
     throw err;
   }
+  migrateCompositeUniqueTables(db);
 }

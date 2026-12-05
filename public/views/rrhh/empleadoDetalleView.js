@@ -1,4 +1,12 @@
 import { api, toast } from '../../lib/api.js';
+import {
+  TIPOS_PLAN_CUENTA,
+  TIPOS_AUSENCIA,
+  ESTADOS_AUSENCIA,
+  ESTADOS_CONTRATO,
+  TIPOS_CONTRATO_LCT,
+  AREAS_EMPLEADO,
+} from '../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate, renderActionBtn, mountAvatarUploader } from '../../lib/format.js';
 import { openPdfFromEndpoint } from '../../lib/print/index.js';
 import { fetchCustomFieldDefs, renderCustomFieldsSection } from '../../lib/customFieldsHelper.js';
@@ -9,15 +17,7 @@ import {
   showFormModal,
 } from '../../lib/engine/index.js';
 
-const TIPOS_LICENCIA = [
-  'Vacaciones',
-  'Ausencia Injustificada',
-  'Ausencia Justificada',
-  'Licencia Médica',
-  'Licencia Maternidad',
-  'Permiso Especial',
-  'Otro',
-];
+const TIPOS_LICENCIA = Object.values(TIPOS_AUSENCIA);
 
 export async function renderEmpleadoDetalleView(params = {}) {
   const root = document.getElementById('app-view');
@@ -40,11 +40,11 @@ export async function renderEmpleadoDetalleView(params = {}) {
       return;
     }
 
-    const { empleado: emp, licencias = [], recibos = [] } = det;
+    const { empleado: emp, licencias = [], recibos = [], contratos = [] } = det;
     const nombreCompleto = `${emp.apellido || ''} ${emp.nombre || ''}`.trim();
-    const cuentasEgreso = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0 && c.tipo === 'egreso');
-    const diasVacaciones = licencias.filter(l => l.tipo === 'Vacaciones' && l.estado !== 'Rechazada').reduce((s, l) => s + Number(l.dias || 0), 0);
-    const diasAusencias = licencias.filter(l => l.tipo.startsWith('Ausencia') && l.estado !== 'Rechazada').reduce((s, l) => s + Number(l.dias || 0), 0);
+    const cuentasEgreso = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0 && c.tipo === TIPOS_PLAN_CUENTA.EGRESO);
+    const diasVacaciones = licencias.filter(l => l.tipo === TIPOS_AUSENCIA.VACACIONES && l.estado !== ESTADOS_AUSENCIA.RECHAZADA).reduce((s, l) => s + Number(l.dias || 0), 0);
+    const diasAusencias = licencias.filter(l => l.tipo.startsWith('Ausencia') && l.estado !== ESTADOS_AUSENCIA.RECHAZADA).reduce((s, l) => s + Number(l.dias || 0), 0);
 
     const openLiquidarEmpleadoModal = () => {
       showFormModal({
@@ -94,6 +94,28 @@ export async function renderEmpleadoDetalleView(params = {}) {
       badge: `<span class="badge ${Number(emp.activo) !== 0 ? 'badge-ok' : 'badge-muted'}">${Number(emp.activo) !== 0 ? 'Activo' : 'Inactivo'}</span>`,
       statusbar: {
         actions: [
+          emp.contacto_id
+            ? { label: 'Ver Ficha Contacto', href: `/contactos/${emp.contacto_id}` }
+            : {
+                label: 'Vincular / Crear Contacto',
+                onClick: async () => {
+                  try {
+                    await api('/api/crm/vincular-contacto', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        empleado_id: emp.id,
+                        usuario_id: emp.usuario_id || null,
+                        nombre: nombreCompleto,
+                        cuil: emp.cuil || '',
+                      }),
+                    });
+                    toast('Contacto vinculado al legajo');
+                    await draw();
+                  } catch (err) {
+                    toast(err.message, true);
+                  }
+                },
+              },
           { label: '+ Liquidar Empleado', primary: true, onClick: openLiquidarEmpleadoModal },
         ],
       },
@@ -223,6 +245,23 @@ export async function renderEmpleadoDetalleView(params = {}) {
               </div>
             `,
           },
+          {
+            id: 'contratos',
+            label: 'Contratos Laborales',
+            badge: contratos.length,
+            html: `
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Historial de Contratos</h2>
+                    <span class="muted text-sm">Al activar un contrato Vigente, se sincroniza el básico, puesto y categoría del legajo.</span>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-primary" id="btn-emp-new-contrato">+ Nuevo Contrato</button>
+                </div>
+                <div id="emp-contratos-table"></div>
+              </div>
+            `,
+          },
         ],
       },
       meta: {
@@ -237,7 +276,7 @@ export async function renderEmpleadoDetalleView(params = {}) {
           emptyText: 'Sin vacaciones, ausencias ni licencias registradas.',
           compact: true,
           defaultNewRow: () => ({
-            tipo: 'Vacaciones',
+            tipo: TIPOS_AUSENCIA.VACACIONES,
             fecha_desde: new Date().toISOString().slice(0, 10),
             fecha_hasta: new Date().toISOString().slice(0, 10),
             dias: 1,
@@ -296,9 +335,80 @@ export async function renderEmpleadoDetalleView(params = {}) {
             { key: 'fecha_hasta', label: 'Hasta', type: 'date', render: r => fmtDate(r.fecha_hasta) },
             { key: 'dias', label: 'Días', type: 'number', align: 'right' },
             { key: 'con_goce', label: 'Con Goce', type: 'checkbox', align: 'center', getValue: r => (Number(r.con_goce) ? 1 : 0) },
-            { key: 'estado', label: 'Estado', type: 'select', options: ['Pendiente', 'Aprobada', 'Rechazada', 'Liquidada'].map(v => ({ value: v, label: v })) },
+            { key: 'estado', label: 'Estado', type: 'select', options: Object.values(ESTADOS_AUSENCIA).map(v => ({ value: v, label: v })) },
             { key: 'observaciones', label: 'Observaciones', type: 'text' },
           ],
+        });
+
+        renderDataTable(root.querySelector('#emp-contratos-table'), {
+          rows: contratos,
+          emptyText: 'No hay contratos registrados para este legajo.',
+          columns: [
+            { label: 'Tipo', render: r => `<strong>${esc(r.tipo_contrato)}</strong>` },
+            { label: 'Inicio', render: r => fmtDate(r.fecha_inicio) },
+            { label: 'Fin', render: r => r.fecha_fin ? fmtDate(r.fecha_fin) : '<span class="muted">-</span>' },
+            { label: 'Puesto / Sector', render: r => `${esc(r.puesto || '-')} (${esc(r.sector || '')})` },
+            { label: 'Hs/Sem', align: 'right', render: r => String(r.horas_semanales || 48) },
+            { label: 'Básico', align: 'right', render: r => `<strong>${fmtMoney(r.sueldo_basico || 0)}</strong>` },
+            { label: 'Estado', render: r => `<span class="badge ${r.estado === ESTADOS_CONTRATO.VIGENTE ? 'badge-ok' : 'badge-muted'}">${esc(r.estado)}</span>` },
+          ],
+          actions: [
+            {
+              label: 'Finalizar',
+              className: 'btn btn-sm btn-danger',
+              show: r => r.estado === ESTADOS_CONTRATO.VIGENTE,
+              onClick: async (r) => {
+                try {
+                  await api(`/api/nomina/contratos/${r.id}/estado`, {
+                    method: 'POST',
+                    body: JSON.stringify({ estado: ESTADOS_CONTRATO.FINALIZADO }),
+                  });
+                  toast('Contrato finalizado');
+                  await draw();
+                } catch (err) { toast(err.message, true); }
+              },
+            },
+          ],
+        });
+
+        root.querySelector('#btn-emp-new-contrato')?.addEventListener('click', () => {
+          showFormModal({
+            title: `Nuevo Contrato — ${nombreCompleto}`,
+            submitText: 'Guardar Contrato',
+            initialState: {
+              tipo_contrato: TIPOS_CONTRATO_LCT.INDETERMINADO,
+              fecha_inicio: new Date().toISOString().slice(0, 10),
+              fecha_fin: '',
+              horas_semanales: 48,
+              sueldo_basico: Number(emp.sueldo_basico || 0),
+              puesto: emp.puesto || '',
+              sector: emp.sector || AREAS_EMPLEADO.PRODUCCION,
+              convenio_cct: emp.convenio_cct || '',
+              categoria_laboral: emp.categoria_laboral || '',
+              estado: ESTADOS_CONTRATO.VIGENTE,
+            },
+            fields: [
+              { name: 'tipo_contrato', label: 'Tipo de Contrato *', type: 'select', options: Object.values(TIPOS_CONTRATO_LCT).map(v => ({ value: v, label: v })) },
+              { name: 'fecha_inicio', label: 'Fecha Inicio *', type: 'date', required: true },
+              { name: 'fecha_fin', label: 'Fecha Fin (opcional)', type: 'date' },
+              { name: 'horas_semanales', label: 'Horas Semanales', type: 'number', min: 1 },
+              { name: 'sueldo_basico', label: 'Sueldo Básico Pactado *', type: 'number', min: 0, step: 0.01, required: true },
+              { name: 'puesto', label: 'Puesto', type: 'text' },
+              { name: 'sector', label: 'Sector', type: 'select', options: Object.values(AREAS_EMPLEADO).map(v => ({ value: v, label: v })) },
+              { name: 'convenio_cct', label: 'Convenio CCT', type: 'text' },
+              { name: 'categoria_laboral', label: 'Categoría', type: 'text' },
+              { name: 'estado', label: 'Estado', type: 'select', options: Object.values(ESTADOS_CONTRATO).map(v => ({ value: v, label: v })) },
+            ],
+            onSubmit: async (vals) => {
+              await api('/api/nomina/contratos', {
+                method: 'POST',
+                body: JSON.stringify({ ...vals, empleado_id: emp.id }),
+              });
+              toast('Contrato creado');
+              await draw();
+              return true;
+            },
+          });
         });
 
         renderDataTable(root.querySelector('#emp-recibos-table'), {
