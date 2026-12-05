@@ -3,7 +3,7 @@
 
   <p><strong>Idioma / Language:</strong> 🇪🇸 Español | <a href="README.en.md">🇺🇸 English</a></p>
 
-  <h3>Sistema integral de gestión empresarial (ERP) y control de producción (MES) para PyMEs argentinas</h3>
+  <h3>Vanguard ERP: sistema open source con MRP, MES, contabilidad y facturación ARCA para PyMEs argentinas</h3>
 
   <p>
     <img src="https://img.shields.io/badge/Estado-En%20desarrollo%20(v0.1.0)-orange?style=flat-square" alt="En desarrollo" />
@@ -32,7 +32,7 @@
 
 ## 💡 ¿Qué es Vanguard?
 
-**Vanguard Production (`vng-prod`)** unifica en una sola plataforma la **producción en taller (MES)**, el **stock**, las **ventas y compras**, la **contabilidad**, los **sueldos** y la **facturación electrónica ante ARCA (ex AFIP)**.
+**Vanguard ERP (`vng-prod`)** es un sistema **ERP con MRP y MES** para PyMEs de Argentina que unifica en una sola plataforma la **planificación y producción por etapas (MRP/MES)**, el **stock por partida doble**, el **POS de mostrador**, las **ventas y compras**, la **contabilidad automática**, los **sueldos LCT** y la **facturación electrónica ante ARCA (ex AFIP)**.
 
 Está pensado para PyMEs industriales y comerciales de Argentina que necesitan un sistema rápido en red local, sin depender de la nube ni pagar licencias por usuario.
 
@@ -87,7 +87,8 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 | Capa / Aspecto | Tecnología / Criterio |
 |---|---|
 | **Runtime** | Node.js ESM (`22.5+` / `24 LTS`), **cero dependencias externas** (`package.json` sin `dependencies`) |
-| **Base de datos** | SQLite nativo (`node:sqlite`, modo `WAL`), una base por archivo en `./db/<nombre>.sqlite` |
+| **Tipado estático** | JS puro con JSDoc; `tsconfig.json` se usa solo para chequeo estático en desarrollo, **sin paso de compilación** ni TypeScript emitido |
+| **Base de datos** | SQLite nativo (`node:sqlite`, modo `WAL`), multiempresa por CUIT (`empresa_id`) y gestor de archivos `.sqlite` por sesión |
 | **Backend** | `node:http` nativo + router propio (`src/routes/api.js`), `AsyncLocalStorage` multi-base y servicios POO con DI |
 | **Frontend** | SPA Vanilla ESM servida desde `public/` (router propio + motores declarativos en `public/lib/engine/`) |
 | **Impresión PDF** | Generador PDF 1.4 nativo (`src/services/print/pdfBuilder.js`) + QR fiscal, sin librerías externas |
@@ -101,15 +102,15 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 # 1. Configurar entorno
 Copy-Item .env.example .env
 
-# 2. Iniciar servidor (default http://localhost:3000)
+# 2. Iniciar servidor (default http://localhost:3000) o doble clic en iniciar.bat (Windows)
 npm start
 
 # 3. Suite completa de tests (node:test)
-node --test
+node --test tests/*.test.js
 
-# 4. Validación de sintaxis y auditoría de reglas
-node --check <archivo.js>
+# 4. Auditorías de arquitectura y seguridad
 node scripts/auditRules.mjs
+node scripts/securityAudit.mjs
 ```
 
 > **Nota Windows / PowerShell:** si `npm test` está bloqueado por política de ejecución, usar `node --test`.
@@ -131,6 +132,33 @@ node scripts/auditRules.mjs
 | `LOG_DIR` | Carpeta de logs | `./logs` |
 
 </details>
+
+---
+
+## 📊 Estado actual y límites
+
+- **Cobertura verificada:** la lógica de negocio, máquinas de estado, partida doble, stock por ubicaciones/quants, nómina, PDF nativo, SMTP nativo y seguridad cuentan con **140 tests automáticos** (`node --test tests/*.test.js`), más auditorías estáticas continuas (`auditRules.mjs` y `securityAudit.mjs`).
+- **Integraciones externas en tests:** los clientes de **ARCA/AFIP** (`WSAA`/`WSFEv1`/`Padrón`/`WSCDC`), **WooCommerce**, **Mercado Libre** y **SMTP** están validados localmente con mocks de red; antes de habilitar producción fiscal real en una empresa es necesario realizar una emisión de prueba con certificado real contra homologación de ARCA.
+- **Concurrencia:** SQLite en modo `WAL` con `busy_timeout` está pensado para instalaciones de oficina/taller de baja a mediana concurrencia simultánea de escritura (1 a 5 puestos).
+
+---
+
+## ❓ Preguntas frecuentes (FAQ)
+
+**¿Existe un ERP open source para Argentina con facturación electrónica ARCA (ex AFIP)?**
+Sí. Vanguard ERP implementa en Node.js puro el flujo de autenticación `WSAA`, solicitud de CAE en `WSFEv1` (incluyendo `CondicionIVAReceptorId`, percepciones/tributos, moneda extranjera `CanMisMonExt`, servicios, FCE MiPyME y comprobantes asociados), consulta de Padrón A5 y constatación `WSCDC`, además de Libro IVA Digital, SICORE, SIFERE y Libro de Sueldos Digital.
+
+**¿Cómo firma CMS/PKCS#7 para WSAA usando solo `node:crypto`?**
+El módulo `src/services/afip/afipCrypto.js` construye las estructuras ASN.1/DER del `SignedData` PKCS#7 y firma el `TRA` XML con la clave privada RSA 2048 mediante `crypto.createSign('RSA-SHA256')`, evitando depender de binarios externos o librerías como `node-forge`.
+
+**¿Se puede usar sin internet o sin abrir puertos en el router?**
+Sí. Toda la operación diaria (POS, stock, MRP/MES, contabilidad, PDFs e impresoras térmicas) corre local-first en la oficina. Las integraciones externas (WooCommerce, Mercado Libre y SMTP) funcionan de manera saliente por polling/outbox, sin exponer puertos entrantes.
+
+**¿Cómo maneja múltiples CUITs o razones sociales?**
+Tiene dos niveles independientes: dentro de una misma base SQLite soporta múltiples empresas/CUITs (`empresa_id` aislado por contexto `AsyncLocalStorage`) y, además, incluye un gestor multi-base por sesión para separar o duplicar archivos `.sqlite` completos.
+
+**¿Por qué hay un `tsconfig.json` si el proyecto no usa TypeScript?**
+El código se ejecuta directo en Node.js y en el navegador sin transpilación ni build step. `tsconfig.json` se utiliza únicamente para habilitar validación estática de tipos (`checkJs`) sobre anotaciones JSDoc en desarrollo.
 
 ---
 

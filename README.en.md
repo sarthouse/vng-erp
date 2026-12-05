@@ -3,7 +3,7 @@
 
   <p><strong>Language / Idioma:</strong> <a href="README.md">🇪🇸 Español</a> | 🇺🇸 English</p>
 
-  <h3>Zero-dependency Enterprise Resource Planning (ERP), Manufacturing (MES), POS & Accounting built on pure Node.js and native SQLite</h3>
+  <h3>Vanguard ERP: Zero-dependency open-source ERP with MRP & MES, Accounting, POS & ARCA E-Invoicing for Argentine SMBs</h3>
 
   <p>
     <img src="https://img.shields.io/badge/Status-Active%20Development%20(v0.1.0)-orange?style=flat-square" alt="Active Development" />
@@ -32,7 +32,7 @@
 
 ## 💡 What is Vanguard?
 
-**Vanguard Production (`vng-prod`)** unifies **shop-floor manufacturing (MES)**, **double-entry inventory**, **POS & commercial sales**, **CRM & commissions**, **double-entry accounting**, **payroll**, and **electronic invoicing** in a single self-hosted platform.
+**Vanguard ERP (`vng-prod`)** is an open-source **ERP with MRP & MES** for Argentine SMBs that unifies **production planning & shop-floor execution (MRP/MES)**, **double-entry inventory**, **POS & commercial sales**, **CRM & commissions**, **double-entry accounting**, **LCT payroll**, and **ARCA (AFIP) electronic invoicing** in a single self-hosted platform.
 
 Built with **zero npm runtime dependencies** (`package.json` has no `dependencies`), pure **Node.js ESM**, native **`node:sqlite` (`WAL` mode)**, a custom **PDF 1.4 + QR generator**, and a **Vanilla JS SPA** — designed for local-first reliability without per-seat licensing.
 
@@ -86,8 +86,9 @@ Built with **zero npm runtime dependencies** (`package.json` has no `dependencie
 | Layer | Technology |
 |---|---|
 | **Runtime** | Node.js ESM (`22.5+` / `24 LTS`), **zero external dependencies** |
-| **Database** | Native SQLite (`node:sqlite`, `WAL` mode), isolated per-company/tenant DB files in `./db/*.sqlite` |
-| **Backend** | Native `node:http` + custom router (`src/routes/api.js`), `AsyncLocalStorage` multi-DB context, OOP + DI services (`45` services) |
+| **Static Type-Checking** | Pure JS with JSDoc; `tsconfig.json` is used only for static IDE/checkJs checks during development, with **no build step** and no emitted TypeScript |
+| **Database** | Native SQLite (`node:sqlite`, `WAL` mode), multi-company by tax ID (`empresa_id`) plus per-session `.sqlite` database manager |
+| **Backend** | Native `node:http` + custom router (`src/routes/api.js`), `AsyncLocalStorage` multi-company/multi-DB context, OOP + DI services (`46` services) |
 | **Frontend** | Vanilla ESM SPA in `public/` (custom router + declarative UI engines in `public/lib/engine/`) |
 | **Printing** | Custom PDF 1.4 builder + `ZPL` / `TSPL` / `ESC/POS` spool adapters |
 | **Integrations** | ARCA/AFIP (`WSAA`/`WSFEv1`/`WSCDC`), WooCommerce, Mercado Libre, FluentCRM, WhatsApp, Telegram, Mailchimp |
@@ -100,17 +101,45 @@ Built with **zero npm runtime dependencies** (`package.json` has no `dependencie
 # 1. Configure environment
 cp .env.example .env
 
-# 2. Start server (default http://localhost:3000)
+# 2. Start server (default http://localhost:3000) or double-click iniciar.bat on Windows
 npm start
 
-# 3. Run full test suite (133 tests on node:test)
+# 3. Run full test suite (140 tests on node:test)
 node --test tests/*.test.js
 
-# 4. Run architecture & SSOT rules audit
+# 4. Run architecture and security audits
 node scripts/auditRules.mjs
+node scripts/securityAudit.mjs
 ```
 
 > **Windows / PowerShell:** use `Copy-Item .env.example .env` and `node --test tests/*.test.js`.
+
+---
+
+## 📊 Current Status & Limits
+
+- **Verified coverage:** business logic, state machines, double-entry accounting, warehouse/quant inventory, payroll, native PDF/SMTP engines, and security controls are covered by **140 automated tests** (`node --test tests/*.test.js`) plus static audits (`auditRules.mjs` and `securityAudit.mjs`).
+- **External integrations in tests:** **ARCA/AFIP** (`WSAA`/`WSFEv1`/`Padron`/`WSCDC`), **WooCommerce**, **Mercado Libre**, and **SMTP** are tested locally against network mocks; before enabling live fiscal production for a company, run an end-to-end test invoice against ARCA's homologation environment with a real certificate.
+- **Write concurrency:** SQLite in `WAL` mode with `busy_timeout` is designed for small-to-medium office/workshop LAN deployments (1–5 concurrent stations).
+
+---
+
+## ❓ Frequently Asked Questions (FAQ)
+
+**Is there an open-source ERP for Argentina with ARCA (AFIP) electronic invoicing?**
+Yes. Vanguard ERP implements `WSAA` authentication, `WSFEv1` CAE requests (including `CondicionIVAReceptorId`, perceptions/tributes, foreign currency `CanMisMonExt`, services, FCE MiPyME, and associated credit/debit notes), Padron A5 lookups, and `WSCDC` verification in pure Node.js, alongside *Libro IVA Digital*, *SICORE*, *SIFERE*, and *Libro de Sueldos Digital* exports.
+
+**How does it sign CMS/PKCS#7 for WSAA using only `node:crypto`?**
+`src/services/afip/afipCrypto.js` builds the ASN.1/DER `SignedData` PKCS#7 structure directly and signs the `TRA` XML with an RSA 2048 key via `crypto.createSign('RSA-SHA256')`, avoiding third-party wrappers or native OpenSSL CLI calls.
+
+**Can it run on a LAN without internet or opening router ports?**
+Yes. Daily operations (POS, inventory, MRP/MES, accounting, PDFs, and thermal printers) run local-first. External integrations (WooCommerce, Mercado Libre, and SMTP) use outbound polling/queues without exposing inbound ports.
+
+**How does it handle multiple tax IDs (CUITs) or legal entities?**
+It supports two independent levels: multiple companies/CUITs inside the same SQLite database (`empresa_id` isolated per request via `AsyncLocalStorage`) and a session-scoped database manager to switch, duplicate, or back up separate `.sqlite` files.
+
+**Why is there a `tsconfig.json` if the project doesn't use TypeScript?**
+The code runs directly in Node.js and browsers with zero transpilation or build step. `tsconfig.json` is only used for static type-checking (`checkJs`) over JSDoc annotations during development.
 
 ---
 

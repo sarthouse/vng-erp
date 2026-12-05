@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "Vanguard ERP (vng-prod)"
+message: "Si usás o referenciás Vanguard ERP en proyectos o documentación, podés citarlo con estos datos."
+type: software
+version: 0.1.0
+license: GPL-3.0
+repository-code: "https://github.com/sarthouse/vng-prod"
+authors:
+  - alias: sarthouse
+keywords:
+  - erp
+  - mrp
+  - mes
+  - argentina
+  - arca
+  - afip
+  - nodejs
+  - sqlite
+  - open-source
