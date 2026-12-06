@@ -102,7 +102,7 @@ export async function renderSeguridadSection(container) {
             name: 'permisos',
             label: 'Permisos asignados',
             type: 'multiselect',
-            options: permisos.map(p => {
+            items: permisos.map(p => {
               const meta = permByKey.get(p.key);
               return { value: p.key, label: `${meta?.category || 'General'} · ${meta?.action || p.key}` };
             }),

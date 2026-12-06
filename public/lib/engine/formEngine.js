@@ -119,10 +119,11 @@ export function mountFormFields(container, fields, state, { onChange } = {}) {
       });
     } else if (f.type === 'multiselect') {
       const el = container.querySelector(`.ve-multiselect-wrap[data-field="${f.name}"]`);
+      const rawItems = f.items ?? f.options;
       mountMultiSelect(el, {
         values: Array.isArray(state[f.name]) ? state[f.name] : [],
         placeholder: f.placeholder || 'Seleccionar...',
-        items: typeof f.items === 'function' ? f.items() : (f.items || []),
+        items: typeof rawItems === 'function' ? rawItems() : (rawItems || []),
         onChange: (vals, objs) => {
           state[f.name] = vals;
           f.onSelect?.(objs, state);
