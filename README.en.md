@@ -97,6 +97,10 @@ Built with **zero npm runtime dependencies** (`package.json` has no `dependencie
 
 ## 🚀 Quick Start
 
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sarthouse/vng-erp)
+
+> **Live Demo in Codespaces:** automatically boots the ERP with seeded demo data (`admin` / `admin123`) with zero local setup.
+
 ```bash
 # 1. Configure environment
 cp .env.example .env

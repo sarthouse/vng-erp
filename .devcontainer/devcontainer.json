@@ -1,0 +1,20 @@
+{
+  "name": "Vanguard ERP (Demo)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": {
+      "label": "Vanguard ERP",
+      "onAutoForward": "openBrowser"
+    }
+  },
+  "postCreateCommand": "if [ ! -f .env ]; then printf 'PORT=3000\\nALLOWED_HOSTS=*\\nDEFAULT_DB=demo\\nCOOKIE_SECURE=true\\n' > .env; fi && node scripts/demoSetup.mjs",
+  "postAttachCommand": "node server.js",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}
