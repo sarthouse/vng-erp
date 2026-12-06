@@ -528,12 +528,17 @@ export async function importarPublicacionesMeli({ offset = 0, limit = 50 } = {},
   return { count: totalUpserted };
 }
 
-function mapBillingInfoToContacto(order, billingInfo) {
+function mapBillingInfoToContacto(order, billingInfo, shipment = null) {
   const bi = billingInfo?.billing_info || billingInfo || {};
+  const buyerBi = order?.buyer?.billing_info || {};
   const addInfo = Array.isArray(bi.additional_info) ? bi.additional_info : [];
   const getAdd = (type) => addInfo.find(x => x.type === type)?.value || '';
-  const docNumber = String(bi.identification?.number || getAdd('DOC_NUMBER') || '').replace(/\D+/g, '');
-  const docTypeRaw = String(bi.identification?.type || getAdd('DOC_TYPE') || '').toUpperCase();
+  const docNumber = String(
+    bi.identification?.number || getAdd('DOC_NUMBER') || buyerBi.doc_number || ''
+  ).replace(/\D+/g, '');
+  const docTypeRaw = String(
+    bi.identification?.type || getAdd('DOC_TYPE') || buyerBi.doc_type || ''
+  ).toUpperCase();
   const tipoDoc = docTypeRaw === 'CUIT' || docNumber.length === 11 ? 'CUIT' : 'DNI';
   const condRaw = String(getAdd('TAXPAYER_TYPE_ID') || bi.taxpayer_type?.id || '').toUpperCase();
   let condicionIva = 'Consumidor Final';
@@ -542,18 +547,30 @@ function mapBillingInfoToContacto(order, billingInfo) {
   else if (condRaw.includes('EXENTO')) condicionIva = 'Exento';
 
   const buyer = order?.buyer || {};
+  const recv = shipment?.receiver_address || order?.shipping?.receiver_address || {};
   const fullName = getAdd('BUSINESS_NAME')
     || [getAdd('FIRST_NAME'), getAdd('LAST_NAME')].filter(Boolean).join(' ')
     || [buyer.first_name, buyer.last_name].filter(Boolean).join(' ')
+    || recv.receiver_name
     || buyer.nickname
     || `Comprador MeLi ${buyer.id || ''}`.trim();
 
-  const stateName = String(getAdd('STATE_NAME') || order?.shipping?.receiver_address?.state?.name || '').trim();
+  const stateName = String(getAdd('STATE_NAME') || recv.state?.name || '').trim();
   let jurCodigo = '';
   if (stateName) {
     const jur = jurisdiccionRepo.query().where('nombre', 'LIKE', `%${stateName}%`).get();
     if (jur) jurCodigo = jur.codigo;
   }
+
+  const shipStreet = recv.address_line
+    || [recv.street_name, recv.street_number].filter(Boolean).join(' ').trim()
+    || '';
+  const billingStreet = getAdd('STREET_NAME')
+    ? `${getAdd('STREET_NAME')} ${getAdd('STREET_NUMBER')}`.trim()
+    : '';
+  const phone = buyer.phone?.number
+    ? `${buyer.phone?.area_code ? `${buyer.phone.area_code} ` : ''}${buyer.phone.number}`.trim()
+    : (recv.receiver_phone || '');
 
   return {
     nombre: fullName,
@@ -562,10 +579,11 @@ function mapBillingInfoToContacto(order, billingInfo) {
     cuit: docNumber,
     condicion_iva: condicionIva,
     jurisdiccion_codigo: jurCodigo,
-    direccion: getAdd('STREET_NAME') ? `${getAdd('STREET_NAME')} ${getAdd('STREET_NUMBER')}`.trim() : '',
-    localidad: getAdd('CITY_NAME') || '',
+    direccion: billingStreet || shipStreet,
+    localidad: getAdd('CITY_NAME') || recv.city?.name || '',
     provincia: stateName,
-    codigo_postal: getAdd('ZIP_CODE') || '',
+    codigo_postal: getAdd('ZIP_CODE') || recv.zip_code || '',
+    telefono: phone,
     email: buyer.email || '',
   };
 }
@@ -615,7 +633,7 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
       return { created: false, orden_id: ordenMirrorId, venta_id: null, cobro_id: null };
     }
 
-    const mappedCli = mapBillingInfoToContacto(order, billingInfo);
+    const mappedCli = mapBillingInfoToContacto(order, billingInfo, shipment);
     let contacto = order.buyer?.id
       ? contactoRepo.query().where('meli_buyer_id', Number(order.buyer.id)).get()
       : null;
@@ -992,7 +1010,7 @@ export function startMeliPollingWorker() {
 
 export function listMeliOrdenes() {
   return meliOrdenRepo.query('mo')
-    .select('mo.*', 'v.numero as venta_numero', 'c.numero as cobro_numero')
+    .select('mo.*', 'v.numero as venta_numero', 'v.estado as venta_estado', 'v.observaciones as venta_observaciones', 'c.numero as cobro_numero')
     .leftJoin('ventas', 'v', 'v.id', 'mo.venta_id')
     .leftJoin('cobros', 'c', 'c.id', 'mo.cobro_id')
     .orderBy('mo.id', 'DESC')
@@ -1001,12 +1019,7 @@ export function listMeliOrdenes() {
 }
 
 export function listMeliPublicaciones() {
-  return meliPubRepo.query('mp')
-    .select('mp.*', 'pt.nombre as plantilla_nombre', 'p.sku as local_sku', 'p.precio as local_precio')
-    .leftJoin('producto_plantillas', 'pt', 'pt.id', 'mp.plantilla_id')
-    .leftJoin('productos', 'p', 'p.id', 'mp.producto_id')
-    .orderBy('mp.id', 'DESC')
-    .all();
+  return defaultMeliService.listMeliPublicaciones();
 }
 
 export function listMeliSyncLogs() {
@@ -1015,6 +1028,14 @@ export function listMeliSyncLogs() {
 
 export function vincularPublicacionMeli(meliPubId, productoId, user = null) {
   return defaultMeliService.vincularPublicacionMeli(meliPubId, productoId, user);
+}
+
+export function desvincularPublicacionMeli(meliPubId, user = null) {
+  return defaultMeliService.desvincularPublicacionMeli(meliPubId, user);
+}
+
+export async function simularCargoVentaMeli(meliPubId, price = null) {
+  return defaultMeliService.simularCargoVentaMeli(meliPubId, price);
 }
 
 export class MeliService {
@@ -1066,6 +1087,61 @@ export class MeliService {
         .where('mp.id', mirror.id)
         .get();
     });
+  }
+
+  desvincularPublicacionMeli(meliPubId, user = null) {
+    const mirror = this.meliPubRepo.findById(Number(meliPubId));
+    if (!mirror) throw new Error('Publicación de Mercado Libre no encontrada.');
+    return this.meliPubRepo.transaction(() => {
+      this.meliPubRepo.update(mirror.id, {
+        producto_id: null,
+        plantilla_id: null,
+        last_sync_at: nowIso(),
+      }, user);
+      logMeliSync({
+        direccion: 'inbound',
+        entidad: 'publicaciones',
+        referencia: String(mirror.meli_item_id),
+        estado: 'ok',
+        mensaje: `Publicación ${mirror.meli_item_id} desvinculada manualmente`,
+      });
+      return { unlinked: true, id: mirror.id };
+    });
+  }
+
+  async simularCargoVentaMeli(meliPubId, price = null) {
+    const mirror = this.meliPubRepo.findById(Number(meliPubId));
+    if (!mirror) throw new Error('Publicación de Mercado Libre no encontrada.');
+    let raw = {};
+    try { raw = JSON.parse(mirror.raw_json || '{}'); } catch { raw = {}; }
+    const simPrice = Number(price ?? mirror.precio ?? raw.price ?? 0);
+    if (!(simPrice > 0)) throw new Error('El precio a simular debe ser mayor a 0.');
+    const listingType = raw.listing_type_id || 'gold_special';
+    const categoryId = raw.category_id || '';
+    const url = new URL(`${MELI_API_BASE}/sites/MLA/listing_prices`);
+    url.searchParams.set('price', String(simPrice));
+    url.searchParams.set('listing_type_id', String(listingType));
+    if (categoryId) url.searchParams.set('category_id', String(categoryId));
+
+    const res = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.message || `Mercado Libre API (${res.status}) al calcular cargo por vender`);
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    const feeAmount = Number(row?.sale_fee_amount || 0);
+    const details = row?.sale_fee_details || {};
+    return {
+      price: simPrice,
+      listing_type_id: row?.listing_type_id || listingType,
+      listing_type_name: row?.listing_type_name || listingType,
+      category_id: categoryId,
+      sale_fee_amount: feeAmount,
+      percentage_fee: Number(details.percentage_fee || 0),
+      fixed_fee: Number(details.fixed_fee || 0),
+      financing_fee: Number(details.financing_add_on?.cost || 0),
+      net_amount: Math.max(0, simPrice - feeAmount),
+    };
   }
 
   listMeliPublicaciones() {

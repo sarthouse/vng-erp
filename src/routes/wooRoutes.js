@@ -38,6 +38,7 @@ import {
   sincronizarProductosMasivo,
   getWooProductoDetalle,
   vincularProductoWoo,
+  desvincularProductoWoo,
 } from '../services/comercial/wooService.js';
 
 export async function handleWooRoutes(req, res, pathname, user) {
@@ -136,6 +137,9 @@ export async function handleWooRoutes(req, res, pathname, user) {
     if (prodVincMatch && req.method === 'PUT') {
       const b = await parseBody(req);
       return send(200, vincularProductoWoo(Number(prodVincMatch[1]), Number(b?.producto_id), user));
+    }
+    if (prodVincMatch && req.method === 'DELETE') {
+      return send(200, desvincularProductoWoo(Number(prodVincMatch[1]), user));
     }
 
     if (pathname === '/api/woo/analytics' && req.method === 'GET') {

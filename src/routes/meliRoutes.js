@@ -15,6 +15,8 @@ import {
   listMeliOrdenes,
   listMeliPublicaciones,
   vincularPublicacionMeli,
+  desvincularPublicacionMeli,
+  simularCargoVentaMeli,
   listMeliSyncLogs,
 } from '../services/comercial/meliService.js';
 
@@ -77,6 +79,14 @@ export async function handleMeliRoutes(req, res, pathname, user) {
     if (vincMatch && req.method === 'PUT') {
       const b = await parseBody(req);
       return send(200, vincularPublicacionMeli(Number(vincMatch[1]), b.producto_id, user));
+    }
+    if (vincMatch && req.method === 'DELETE') {
+      return send(200, desvincularPublicacionMeli(Number(vincMatch[1]), user));
+    }
+    const cargoMatch = pathname.match(/^\/api\/meli\/publicaciones\/(\d+)\/cargo$/);
+    if (cargoMatch && req.method === 'GET') {
+      const price = urlObj.searchParams.get('price');
+      return send(200, await simularCargoVentaMeli(Number(cargoMatch[1]), price ? Number(price) : null));
     }
     if (pathname === '/api/meli/logs' && req.method === 'GET') {
       return send(200, listMeliSyncLogs());

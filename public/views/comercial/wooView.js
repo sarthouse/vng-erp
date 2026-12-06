@@ -195,6 +195,7 @@ async function openWooProductoModal(id, localProductos, onDone) {
             ${(localProductos || []).map(p => `<option value="${p.id}" ${Number(det.producto_id) === Number(p.id) ? 'selected' : ''}>${esc((p.sku ? p.sku + ' · ' : '') + p.nombre)}</option>`).join('')}
           </select>
           <button type="button" class="btn btn-primary" id="woo-prod-link-save">Vincular</button>
+          ${det.producto_id ? `<button type="button" class="btn btn-secondary" id="woo-prod-unlink">Desvincular</button>` : ''}
           ${!det.producto_id ? `<button type="button" class="btn btn-secondary" id="woo-prod-import-one">Importar producto</button>` : ''}
         </div>
       </div>
@@ -249,6 +250,17 @@ async function openWooProductoModal(id, localProductos, onDone) {
           if (onDone) await onDone();
         } catch (err) {
           toast(err.message || 'Error vinculando producto', 'error');
+        }
+      });
+
+      el.querySelector('#woo-prod-unlink')?.addEventListener('click', async () => {
+        try {
+          await api(`/api/woo/productos/${det.id}/vincular`, { method: 'DELETE' });
+          toast('Producto desvinculado', 'success');
+          modal.close();
+          if (onDone) await onDone();
+        } catch (err) {
+          toast(err.message || 'Error desvinculando producto', 'error');
         }
       });
 
@@ -394,6 +406,19 @@ export async function renderWooView() {
           <button type="button" class="btn btn-primary" id="woo-btn-sync-pedidos">Sincronizar Pedidos</button>
         </div>
       </div>
+      <div class="actions mb-md" id="woo-ped-pills">
+        <button type="button" class="btn btn-sm btn-primary" data-woo-ped-pill="all">Todos (${pedidos.length})</button>
+        <button type="button" class="btn btn-sm" data-woo-ped-pill="processing">Procesando (${pedidos.filter(r => r.status === 'processing').length})</button>
+        <button type="button" class="btn btn-sm" data-woo-ped-pill="completed">Completados (${pedidos.filter(r => r.status === 'completed').length})</button>
+        <button type="button" class="btn btn-sm" data-woo-ped-pill="hold">En espera (${pedidos.filter(r => r.status === 'on-hold' || r.status === 'pending').length})</button>
+        <button type="button" class="btn btn-sm" data-woo-ped-pill="cancelled">Cancelados (${pedidos.filter(r => r.status === 'cancelled').length})</button>
+        <button type="button" class="btn btn-sm" data-woo-ped-pill="error">Con error (${pedidos.filter(r => r.sync_estado === 'error').length})</button>
+      </div>
+      <div class="form-grid mb-md">
+        <label>Buscar pedido / cliente / venta ERP
+          <input type="text" id="woo-ped-search" placeholder="Ej: #1234, nombre, FX 0001..." />
+        </label>
+      </div>
       <div id="woo-pedidos-sheet"></div>
     </div>
   `;
@@ -412,6 +437,27 @@ export async function renderWooView() {
           <button type="button" class="btn btn-secondary" id="woo-btn-sync-precios">Sincronizar Precios → Woo</button>
           <button type="button" class="btn btn-primary" id="woo-btn-import-productos">Importar desde Woo</button>
         </div>
+      </div>
+      <div class="actions mb-md" id="woo-prod-pills">
+        <button type="button" class="btn btn-sm btn-primary" data-woo-prod-pill="all">Todos (${productos.length})</button>
+        <button type="button" class="btn btn-sm" data-woo-prod-pill="unlinked">Sin vincular (${productos.filter(r => !r.producto_id).length})</button>
+        <button type="button" class="btn btn-sm" data-woo-prod-pill="linked">Vinculados (${productos.filter(r => Boolean(r.producto_id)).length})</button>
+        <button type="button" class="btn btn-sm" data-woo-prod-pill="sku_diff">SKU distinto (${productos.filter(r => r.producto_id && r.sku && r.local_sku && String(r.sku).trim() !== String(r.local_sku).trim()).length})</button>
+        <button type="button" class="btn btn-sm" data-woo-prod-pill="simple">Simples (${productos.filter(r => r.tipo === 'simple').length})</button>
+        <button type="button" class="btn btn-sm" data-woo-prod-pill="variable">Variables (${productos.filter(r => r.tipo === 'variable').length})</button>
+      </div>
+      <div class="form-grid mb-md">
+        <label>Buscar producto / SKU / Woo ID
+          <input type="text" id="woo-prod-search" placeholder="Ej: 30143, Pantalón, 2259..." />
+        </label>
+        <label>Tipo
+          <select id="woo-prod-tipo">
+            <option value="">Todos</option>
+            <option value="simple">simple</option>
+            <option value="variable">variable</option>
+            <option value="variation">variation</option>
+          </select>
+        </label>
       </div>
       <div id="woo-productos-sheet"></div>
     </div>
@@ -636,31 +682,58 @@ export async function renderWooView() {
         renderAnalyticsSection(fresh);
       });
 
-      renderSpreadsheetTable(root.querySelector('#woo-pedidos-sheet'), {
-        rows: pedidos,
-        compact: true,
-        readOnly: true,
-        columns: [
-          { key: 'woo_id', label: 'Woo ID', width: 80 },
-          { key: 'order_number', label: 'N° Pedido', width: 95 },
-          { key: 'date_created', label: 'Fecha', width: 135, render: r => esc(String(r.date_created || '').slice(0, 16).replace('T', ' ')) },
-          { key: 'contacto_nombre', label: 'Cliente', width: 170 },
-          { key: 'status', label: 'Estado Woo', width: 105 },
-          { key: 'sync_estado', label: 'Sync / Flags', width: 175, render: r => `${esc(r.sync_estado)} ${renderOrderBadges(r)}` },
-          { key: 'total', label: 'Total', width: 105, align: 'right', render: r => fmtMoney(r.total) },
-          {
-            key: 'venta_id',
-            label: 'Venta ERP',
-            width: 110,
-            render: r => r.venta_id ? `<a href="/ventas/${r.venta_id}" data-link class="link-primary">${esc(r.venta_numero || ('#' + r.venta_id))}</a>` : '—',
-          },
-          {
-            key: 'acciones',
-            label: 'Detalle',
-            width: 90,
-            render: r => `<div class="actions">${renderActionBtn({ icon: 'view', title: 'Ver detalle pedido', className: 'woo-btn-ver-pedido', attrs: `data-id="${r.id}"` })}</div>`,
-          },
-        ],
+      let wooPedPill = 'all';
+      let wooPedSearch = '';
+      const renderWooPedidos = () => {
+        const q = wooPedSearch.trim().toLowerCase();
+        const rows = pedidos.filter((r) => {
+          if (wooPedPill === 'processing' && r.status !== 'processing') return false;
+          if (wooPedPill === 'completed' && r.status !== 'completed') return false;
+          if (wooPedPill === 'hold' && r.status !== 'on-hold' && r.status !== 'pending') return false;
+          if (wooPedPill === 'cancelled' && r.status !== 'cancelled') return false;
+          if (wooPedPill === 'error' && r.sync_estado !== 'error') return false;
+          if (!q) return true;
+          const hay = `${r.woo_id || ''} ${r.order_number || ''} ${r.contacto_nombre || ''} ${r.venta_numero || ''} ${r.status || ''}`.toLowerCase();
+          return hay.includes(q);
+        });
+        renderSpreadsheetTable(root.querySelector('#woo-pedidos-sheet'), {
+          rows,
+          compact: true,
+          readOnly: true,
+          columns: [
+            { key: 'woo_id', label: 'Woo ID', width: 80 },
+            { key: 'order_number', label: 'N° Pedido', width: 95 },
+            { key: 'date_created', label: 'Fecha', width: 135, render: r => esc(String(r.date_created || '').slice(0, 16).replace('T', ' ')) },
+            { key: 'contacto_nombre', label: 'Cliente', width: 170 },
+            { key: 'status', label: 'Estado Woo', width: 105 },
+            { key: 'sync_estado', label: 'Sync / Flags', width: 175, render: r => `${esc(r.sync_estado)} ${renderOrderBadges(r)}` },
+            { key: 'total', label: 'Total', width: 105, align: 'right', render: r => fmtMoney(r.total) },
+            {
+              key: 'venta_id',
+              label: 'Venta ERP',
+              width: 110,
+              render: r => r.venta_id ? `<a href="/ventas/${r.venta_id}" data-link class="link-primary">${esc(r.venta_numero || ('#' + r.venta_id))}</a>` : '—',
+            },
+            {
+              key: 'acciones',
+              label: 'Detalle',
+              width: 90,
+              render: r => `<div class="actions">${renderActionBtn({ icon: 'view', title: 'Ver detalle pedido', className: 'woo-btn-ver-pedido', attrs: `data-id="${r.id}"` })}</div>`,
+            },
+          ],
+        });
+      };
+      renderWooPedidos();
+      root.querySelectorAll('[data-woo-ped-pill]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          wooPedPill = btn.dataset.wooPedPill;
+          root.querySelectorAll('[data-woo-ped-pill]').forEach(b => b.classList.toggle('btn-primary', b.dataset.wooPedPill === wooPedPill));
+          renderWooPedidos();
+        });
+      });
+      root.querySelector('#woo-ped-search')?.addEventListener('input', (e) => {
+        wooPedSearch = e.target.value;
+        renderWooPedidos();
       });
 
       root.querySelector('#woo-pedidos-sheet')?.addEventListener('click', async (ev) => {
@@ -669,27 +742,76 @@ export async function renderWooView() {
         await openWooPedidoDetalleModal(Number(btn.dataset.id), renderWooView);
       });
 
-      renderSpreadsheetTable(root.querySelector('#woo-productos-sheet'), {
-        rows: productos,
-        compact: true,
-        readOnly: true,
-        columns: [
-          { key: 'woo_id', label: 'Woo ID', width: 80 },
-          { key: 'tipo', label: 'Tipo', width: 85 },
-          { key: 'sku', label: 'SKU', width: 115 },
-          { key: 'name', label: 'Nombre Woo', width: 210 },
-          { key: 'local_nombre', label: 'Producto ERP', width: 185 },
-          { key: 'regular_price', label: 'Precio Normal', width: 105, align: 'right', render: r => fmtMoney(r.regular_price) },
-          { key: 'stock_quantity', label: 'Stock Woo', width: 85, align: 'right', render: r => r.stock_quantity !== null && r.stock_quantity !== undefined ? fmtNum(r.stock_quantity) : '—' },
-          {
-            key: 'acciones',
-            label: 'Acción',
-            width: 190,
-            render: r => !r.producto_id
-              ? `<div class="actions">${renderActionBtn({ icon: 'view', title: 'Ver / Vincular', className: 'woo-btn-ver-prod', attrs: `data-id="${r.id}"` })}${renderActionBtn({ icon: 'plus', title: 'Importar producto', label: 'Importar producto', className: 'woo-btn-imp-prod', attrs: `data-id="${r.id}"` })}</div>`
-              : `<div class="actions">${renderActionBtn({ icon: 'view', title: 'Ver / Vincular', className: 'woo-btn-ver-prod', attrs: `data-id="${r.id}"` })}${renderActionBtn({ icon: 'sync', title: 'Sincronizar', label: 'Sincronizar', className: 'woo-btn-sync-prod', attrs: `data-prod-id="${r.producto_id}"` })}</div>`,
-          },
-        ],
+      let wooProdPill = 'all';
+      let wooProdSearch = '';
+      let wooProdTipo = '';
+      const renderWooProductos = () => {
+        const q = wooProdSearch.trim().toLowerCase();
+        const rows = productos.filter((r) => {
+          const skuDiff = Boolean(r.producto_id && r.sku && r.local_sku && String(r.sku).trim() !== String(r.local_sku).trim());
+          if (wooProdPill === 'unlinked' && r.producto_id) return false;
+          if (wooProdPill === 'linked' && !r.producto_id) return false;
+          if (wooProdPill === 'sku_diff' && !skuDiff) return false;
+          if (wooProdPill === 'simple' && r.tipo !== 'simple') return false;
+          if (wooProdPill === 'variable' && r.tipo !== 'variable') return false;
+          if (wooProdTipo && r.tipo !== wooProdTipo) return false;
+          if (!q) return true;
+          const hay = `${r.woo_id || ''} ${r.sku || ''} ${r.local_sku || ''} ${r.name || ''} ${r.local_nombre || ''}`.toLowerCase();
+          return hay.includes(q);
+        });
+        renderSpreadsheetTable(root.querySelector('#woo-productos-sheet'), {
+          rows,
+          compact: true,
+          readOnly: true,
+          columns: [
+            { key: 'woo_id', label: 'Woo ID', width: 80 },
+            { key: 'tipo', label: 'Tipo', width: 85 },
+            {
+              key: 'sku',
+              label: 'SKU',
+              width: 125,
+              render: r => {
+                const diff = r.producto_id && r.sku && r.local_sku && String(r.sku).trim() !== String(r.local_sku).trim();
+                return `<code>${esc(r.sku || '—')}</code>${diff ? ` <span class="badge badge-parcial" title="ERP: ${esc(r.local_sku)}">≠ ERP</span>` : ''}`;
+              },
+            },
+            { key: 'name', label: 'Nombre Woo', width: 210 },
+            {
+              key: 'local_nombre',
+              label: 'Vínculo ERP',
+              width: 195,
+              render: r => r.producto_id
+                ? `<span class="badge badge-ok">Vinculado</span> ${esc(r.local_nombre || r.local_sku || `#${r.producto_id}`)}`
+                : '<span class="badge badge-parcial">Sin vincular</span>',
+            },
+            { key: 'regular_price', label: 'Precio Normal', width: 105, align: 'right', render: r => fmtMoney(r.regular_price) },
+            { key: 'stock_quantity', label: 'Stock Woo', width: 85, align: 'right', render: r => r.stock_quantity !== null && r.stock_quantity !== undefined ? fmtNum(r.stock_quantity) : '—' },
+            {
+              key: 'acciones',
+              label: 'Acción',
+              width: 190,
+              render: r => !r.producto_id
+                ? `<div class="actions">${renderActionBtn({ icon: 'view', title: 'Ver / Vincular', className: 'woo-btn-ver-prod', attrs: `data-id="${r.id}"` })}${renderActionBtn({ icon: 'plus', title: 'Importar producto', label: 'Importar producto', className: 'woo-btn-imp-prod', attrs: `data-id="${r.id}"` })}</div>`
+                : `<div class="actions">${renderActionBtn({ icon: 'view', title: 'Ver / Vincular / Desvincular', className: 'woo-btn-ver-prod', attrs: `data-id="${r.id}"` })}${renderActionBtn({ icon: 'sync', title: 'Sincronizar', label: 'Sincronizar', className: 'woo-btn-sync-prod', attrs: `data-prod-id="${r.producto_id}"` })}</div>`,
+            },
+          ],
+        });
+      };
+      renderWooProductos();
+      root.querySelectorAll('[data-woo-prod-pill]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          wooProdPill = btn.dataset.wooProdPill;
+          root.querySelectorAll('[data-woo-prod-pill]').forEach(b => b.classList.toggle('btn-primary', b.dataset.wooProdPill === wooProdPill));
+          renderWooProductos();
+        });
+      });
+      root.querySelector('#woo-prod-search')?.addEventListener('input', (e) => {
+        wooProdSearch = e.target.value;
+        renderWooProductos();
+      });
+      root.querySelector('#woo-prod-tipo')?.addEventListener('change', (e) => {
+        wooProdTipo = e.target.value;
+        renderWooProductos();
       });
 
       root.querySelector('#woo-productos-sheet')?.addEventListener('click', async (ev) => {

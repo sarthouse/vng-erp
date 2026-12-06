@@ -1416,6 +1416,19 @@ export function vincularProductoWoo(wooProductoId, productoId, user = null) {
   });
 }
 
+export function desvincularProductoWoo(wooProductoId, user = null) {
+  const mirror = wooProductoRepo.findById(Number(wooProductoId));
+  if (!mirror) throw new Error('Producto WooCommerce no encontrado en espejo');
+  return wooProductoRepo.transaction(() => {
+    wooProductoRepo.update(mirror.id, {
+      producto_id: null,
+      plantilla_id: null,
+      last_sync_at: nowIso(),
+    }, user);
+    return getWooProductoDetalle(mirror.id);
+  });
+}
+
 const pendingStockSyncTimers = new Map();
 const pendingStockSyncIds = new Map();
 
