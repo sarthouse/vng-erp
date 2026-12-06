@@ -529,7 +529,7 @@ export async function importarPublicacionesMeli({ offset = 0, limit = 50 } = {},
 }
 
 function mapBillingInfoToContacto(order, billingInfo, shipment = null) {
-  const bi = billingInfo?.billing_info || billingInfo || {};
+  const bi = billingInfo?.buyer?.billing_info || billingInfo?.billing_info || billingInfo || {};
   const buyerBi = order?.buyer?.billing_info || {};
   const addInfo = Array.isArray(bi.additional_info) ? bi.additional_info : [];
   const getAdd = (type) => addInfo.find(x => x.type === type)?.value || '';
@@ -540,22 +540,31 @@ function mapBillingInfoToContacto(order, billingInfo, shipment = null) {
     bi.identification?.type || getAdd('DOC_TYPE') || buyerBi.doc_type || ''
   ).toUpperCase();
   const tipoDoc = docTypeRaw === 'CUIT' || docNumber.length === 11 ? 'CUIT' : 'DNI';
-  const condRaw = String(getAdd('TAXPAYER_TYPE_ID') || bi.taxpayer_type?.id || '').toUpperCase();
+  const condRaw = String(
+    getAdd('TAXPAYER_TYPE_ID')
+    || bi.taxes?.taxpayer_type?.description
+    || bi.taxes?.taxpayer_type?.id
+    || bi.taxpayer_type?.id
+    || ''
+  ).toUpperCase();
   let condicionIva = 'Consumidor Final';
-  if (condRaw.includes('IVA_RESPONSABLE_INSCRIPTO') || condRaw === 'RI') condicionIva = 'Responsable Inscripto';
+  if (condRaw.includes('INSCRIPTO') || condRaw === 'RI') condicionIva = 'Responsable Inscripto';
   else if (condRaw.includes('MONOTRIBUT') || condRaw === 'MT') condicionIva = 'Monotributo';
   else if (condRaw.includes('EXENTO')) condicionIva = 'Exento';
 
   const buyer = order?.buyer || {};
   const recv = shipment?.receiver_address || order?.shipping?.receiver_address || {};
   const fullName = getAdd('BUSINESS_NAME')
+    || bi.business_name
+    || [bi.name, bi.last_name].filter(Boolean).join(' ')
     || [getAdd('FIRST_NAME'), getAdd('LAST_NAME')].filter(Boolean).join(' ')
     || [buyer.first_name, buyer.last_name].filter(Boolean).join(' ')
     || recv.receiver_name
     || buyer.nickname
     || `Comprador MeLi ${buyer.id || ''}`.trim();
 
-  const stateName = String(getAdd('STATE_NAME') || recv.state?.name || '').trim();
+  const biAddr = bi.address || {};
+  const stateName = String(getAdd('STATE_NAME') || biAddr.state?.name || recv.state?.name || '').trim();
   let jurCodigo = '';
   if (stateName) {
     const jur = jurisdiccionRepo.query().where('nombre', 'LIKE', `%${stateName}%`).get();
@@ -565,24 +574,24 @@ function mapBillingInfoToContacto(order, billingInfo, shipment = null) {
   const shipStreet = recv.address_line
     || [recv.street_name, recv.street_number].filter(Boolean).join(' ').trim()
     || '';
-  const billingStreet = getAdd('STREET_NAME')
-    ? `${getAdd('STREET_NAME')} ${getAdd('STREET_NUMBER')}`.trim()
-    : '';
+  const billingStreet = biAddr.street_name
+    ? `${biAddr.street_name} ${biAddr.street_number || ''}`.trim()
+    : (getAdd('STREET_NAME') ? `${getAdd('STREET_NAME')} ${getAdd('STREET_NUMBER')}`.trim() : '');
   const phone = buyer.phone?.number
     ? `${buyer.phone?.area_code ? `${buyer.phone.area_code} ` : ''}${buyer.phone.number}`.trim()
     : (recv.receiver_phone || '');
 
   return {
     nombre: fullName,
-    razon_social: getAdd('BUSINESS_NAME') || fullName,
+    razon_social: getAdd('BUSINESS_NAME') || bi.business_name || fullName,
     tipo_documento: tipoDoc,
     cuit: docNumber,
     condicion_iva: condicionIva,
     jurisdiccion_codigo: jurCodigo,
     direccion: billingStreet || shipStreet,
-    localidad: getAdd('CITY_NAME') || recv.city?.name || '',
+    localidad: getAdd('CITY_NAME') || biAddr.city_name || recv.city?.name || '',
     provincia: stateName,
-    codigo_postal: getAdd('ZIP_CODE') || recv.zip_code || '',
+    codigo_postal: getAdd('ZIP_CODE') || biAddr.zip_code || recv.zip_code || '',
     telefono: phone,
     email: buyer.email || '',
   };
@@ -1118,16 +1127,13 @@ export class MeliService {
     if (!(simPrice > 0)) throw new Error('El precio a simular debe ser mayor a 0.');
     const listingType = raw.listing_type_id || 'gold_special';
     const categoryId = raw.category_id || '';
-    const url = new URL(`${MELI_API_BASE}/sites/MLA/listing_prices`);
-    url.searchParams.set('price', String(simPrice));
-    url.searchParams.set('listing_type_id', String(listingType));
-    if (categoryId) url.searchParams.set('category_id', String(categoryId));
-
-    const res = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      throw new Error(data?.message || `Mercado Libre API (${res.status}) al calcular cargo por vender`);
-    }
+    const data = await meliFetch('/sites/MLA/listing_prices', {
+      query: {
+        price: simPrice,
+        listing_type_id: listingType,
+        ...(categoryId ? { category_id: categoryId } : {}),
+      },
+    });
     const row = Array.isArray(data) ? data[0] : data;
     const feeAmount = Number(row?.sale_fee_amount || 0);
     const details = row?.sale_fee_details || {};

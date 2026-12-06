@@ -18,12 +18,14 @@ function parseJsonSafe(raw, fallback = {}) {
 
 function getOrderBuyerLabel(r) {
   const raw = parseJsonSafe(r.raw_json, {});
-  const bi = parseJsonSafe(r.billing_info_json, {});
-  const info = bi?.billing_info || bi || {};
+  const biWrap = parseJsonSafe(r.billing_info_json, {});
+  const info = biWrap?.buyer?.billing_info || biWrap?.billing_info || biWrap || {};
   const add = Array.isArray(info.additional_info) ? info.additional_info : [];
   const getAdd = (t) => add.find(x => x.type === t)?.value || '';
   const buyer = raw.buyer || {};
   return getAdd('BUSINESS_NAME')
+    || info.business_name
+    || [info.name, info.last_name].filter(Boolean).join(' ')
     || [getAdd('FIRST_NAME'), getAdd('LAST_NAME')].filter(Boolean).join(' ')
     || [buyer.first_name, buyer.last_name].filter(Boolean).join(' ')
     || buyer.nickname
@@ -406,7 +408,7 @@ export async function renderMeliView() {
               const sum = getOrderSummary(ord);
               const raw = parseJsonSafe(ord.raw_json, {});
               const biWrap = parseJsonSafe(ord.billing_info_json, {});
-              const bi = biWrap?.billing_info || biWrap || {};
+              const bi = biWrap?.buyer?.billing_info || biWrap?.billing_info || biWrap || {};
               const add = Array.isArray(bi.additional_info) ? bi.additional_info : [];
               const getAdd = (t) => add.find(x => x.type === t)?.value || '';
               const ship = parseJsonSafe(ord.shipping_json, {});
