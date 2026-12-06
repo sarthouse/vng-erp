@@ -333,8 +333,6 @@ export async function renderAuthView(container, onAuthSuccess) {
         btn.textContent = 'Probar Demo Aislada (base propia temporal)';
       }
     });
-      draw();
-    });
 
     container.querySelector('#auth-form').addEventListener('submit', async (e) => {
       e.preventDefault();
