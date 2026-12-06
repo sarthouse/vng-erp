@@ -167,14 +167,14 @@ export async function renderDashboardView() {
               <span class="dash-legend-item"><span class="dash-dot dash-dot-pagos"></span>Pagos</span>
             </div>
           </div>
-          <div id="dash-chart-evolucion"></div>
+          <div class="card-body" id="dash-chart-evolucion"></div>
         </div>
 
         <div class="card mb-0">
           <div class="card-header">
             <h2>Composición y Flujo · ${esc(pLabel)}</h2>
           </div>
-          <div id="dash-chart-barras"></div>
+          <div class="card-body" id="dash-chart-barras"></div>
         </div>
       </div>
 

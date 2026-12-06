@@ -20,11 +20,11 @@ export async function renderMeliView() {
       api('/api/meli/ordenes').catch(() => []),
       api('/api/meli/publicaciones').catch(() => []),
       api('/api/meli/logs').catch(() => []),
-      api('/api/contabilidad/diarios').catch(() => []),
+      api('/api/tesoreria/diarios').catch(() => []),
       api('/api/tesoreria/cuentas').catch(() => []),
       api('/api/metodos-pago').catch(() => []),
       api('/api/listas-precios').catch(() => []),
-      api('/api/inventario/ubicaciones').catch(() => []),
+      api('/api/ubicaciones').catch(() => []),
     ]);
     return { config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones };
   };
@@ -106,7 +106,7 @@ export async function renderMeliView() {
             <input type="password" name="client_secret" value="${esc(config.client_secret || '')}" placeholder="Secret Key" autocomplete="off" />
           </label>
           <label>Redirect URI
-            <input type="text" name="redirect_uri" value="${esc(config.redirect_uri || 'http://localhost:3000/api/meli/oauth/callback')}" />
+            <input type="text" name="redirect_uri" value="${esc(config.redirect_uri || `${window.location.origin}/api/meli/oauth/callback`)}" />
           </label>
           <label>Seller ID
             <input type="number" name="seller_id" value="${esc(config.seller_id ? String(config.seller_id) : '')}" placeholder="Se completa al conectar" />

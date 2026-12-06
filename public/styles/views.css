@@ -878,16 +878,16 @@
 .dash-bar-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 4px 0;
+  gap: 18px;
+  padding: 6px 4px;
 }
 .dash-bar-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 8px;
-  font-size: 0.85rem;
-  margin-bottom: 6px;
+  gap: 12px;
+  font-size: 0.875rem;
+  margin-bottom: 8px;
 }
 .dash-bar-progress {
   width: 100%;
