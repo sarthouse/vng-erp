@@ -235,8 +235,8 @@ export async function renderAuthView(container, onAuthSuccess) {
           <div class="card-body">
             <div class="sx-c3f2e8">
               <div class="mb-sm"><img src="/favicon.svg" alt="VNG" width="52" height="52" class="sx-8a9ab5" /></div>
-              <h2 class="m-0">Vanguard Production</h2>
-              <p class="muted sx-537dcb">Gestión de Producción · v0.1.0</p>
+              <h2 class="m-0">Vanguard ERP</h2>
+              <p class="muted sx-537dcb">ERP · MRP · MES · Contabilidad</p>
               <p class="muted sx-0f9ed7">Iniciá sesión o creá una cuenta para continuar</p>
             </div>
 

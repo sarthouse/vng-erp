@@ -32,7 +32,7 @@
 
 ## 💡 ¿Qué es Vanguard?
 
-**Vanguard ERP (`vng-prod`)** es un sistema **ERP con MRP y MES** para PyMEs de Argentina que unifica en una sola plataforma la **planificación y producción por etapas (MRP/MES)**, el **stock por partida doble**, el **POS de mostrador**, las **ventas y compras**, la **contabilidad automática**, los **sueldos LCT** y la **facturación electrónica ante ARCA (ex AFIP)**.
+**Vanguard ERP (`vng-erp`)** es un sistema **ERP con MRP y MES** para PyMEs de Argentina que unifica en una sola plataforma la **planificación y producción por etapas (MRP/MES)**, el **stock por partida doble**, el **POS de mostrador**, las **ventas y compras**, la **contabilidad automática**, los **sueldos LCT** y la **facturación electrónica ante ARCA (ex AFIP)**.
 
 Está pensado para PyMEs industriales y comerciales de Argentina que necesitan un sistema rápido en red local, sin depender de la nube ni pagar licencias por usuario.
 

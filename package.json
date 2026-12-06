@@ -1,11 +1,11 @@
 {
-  "name": "vng-prod",
+  "name": "vng-erp",
   "version": "0.1.0",
-  "description": "Vanguard Production (vng-prod) — Gestión de producción, inventario, compras, ventas y tesorería",
+  "description": "Vanguard ERP (vng-erp) — ERP con MRP, MES, inventario, compras, ventas, tesorería y ARCA/AFIP",
   "license": "GPL-3.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/sarthouse/vng-prod.git"
+    "url": "https://github.com/sarthouse/vng-erp.git"
   },
   "type": "module",
   "scripts": {

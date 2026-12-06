@@ -187,8 +187,8 @@ export function mountAppShell(targetEl = document.body) {
             <img src="/favicon.svg" alt="VNG" width="40" height="40" class="sx-888096" />
           </div>
           <div>
-            <h1>Vanguard Production</h1>
-            <p class="subtitle">Gestión de Producción · v0.1.0</p>
+            <h1>Vanguard ERP</h1>
+            <p class="subtitle">ERP · MRP · MES · Contabilidad</p>
           </div>
         </div>
         <div class="topbar-actions">

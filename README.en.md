@@ -32,7 +32,7 @@
 
 ## 💡 What is Vanguard?
 
-**Vanguard ERP (`vng-prod`)** is an open-source **ERP with MRP & MES** for Argentine SMBs that unifies **production planning & shop-floor execution (MRP/MES)**, **double-entry inventory**, **POS & commercial sales**, **CRM & commissions**, **double-entry accounting**, **LCT payroll**, and **ARCA (AFIP) electronic invoicing** in a single self-hosted platform.
+**Vanguard ERP (`vng-erp`)** is an open-source **ERP with MRP & MES** for Argentine SMBs that unifies **production planning & shop-floor execution (MRP/MES)**, **double-entry inventory**, **POS & commercial sales**, **CRM & commissions**, **double-entry accounting**, **LCT payroll**, and **ARCA (AFIP) electronic invoicing** in a single self-hosted platform.
 
 Built with **zero npm runtime dependencies** (`package.json` has no `dependencies`), pure **Node.js ESM**, native **`node:sqlite` (`WAL` mode)**, a custom **PDF 1.4 + QR generator**, and a **Vanilla JS SPA** — designed for local-first reliability without per-seat licensing.
 

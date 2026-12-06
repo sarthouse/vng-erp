@@ -182,7 +182,7 @@ async function main() {
     infos.push('[RBAC] Gate global de sesión (calc_sid HMAC) y permisos por módulo activo en api.js.');
   }
 
-  console.log(`=== Auditoría de Seguridad (vng-prod) [${Date.now() - t0} ms] ===`);
+  console.log(`=== Auditoría de Seguridad (vng-erp) [${Date.now() - t0} ms] ===`);
   for (const info of infos) console.log(`INFO: ${info}`);
   for (const warn of warnings) console.log(`WARN: ${warn}`);
   for (const crit of criticals) console.error(`CRITICAL: ${crit}`);

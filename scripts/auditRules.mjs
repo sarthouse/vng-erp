@@ -508,7 +508,7 @@ async function main() {
     errors.push(`[Regla 11 - ES Modules Frontend] server.js intercepta /lib/ o /views/ para servir archivos de src/`);
   }
 
-  console.log(`=== Auditoría de Reglas (vng-prod) [${Date.now() - t0} ms] ===`);
+  console.log(`=== Auditoría de Reglas (vng-erp) [${Date.now() - t0} ms] ===`);
   for (const info of infos) console.log(`INFO: ${info}`);
   for (const warn of warnings) console.log(`WARN: ${warn}`);
   for (const err of errors) console.error(`ERROR: ${err}`);
