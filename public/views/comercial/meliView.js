@@ -1,6 +1,6 @@
 import { api, toast } from '../../lib/api.js';
 import { esc, fmtMoney, fmtNum } from '../../lib/format.js';
-import { mountPageView, renderKpiStrip, renderDataTable } from '../../lib/engine/index.js';
+import { mountPageView, renderKpiStrip, renderDataTable, createModal } from '../../lib/engine/index.js';
 
 function estadoBadge(estado) {
   const s = String(estado || '').toLowerCase();
@@ -15,7 +15,7 @@ export async function renderMeliView() {
   let activeTab = 'ordenes';
 
   const loadAll = async () => {
-    const [config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones] = await Promise.all([
+    const [config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones, productos] = await Promise.all([
       api('/api/meli/config').catch(() => ({})),
       api('/api/meli/ordenes').catch(() => []),
       api('/api/meli/publicaciones').catch(() => []),
@@ -25,14 +25,15 @@ export async function renderMeliView() {
       api('/api/metodos-pago').catch(() => []),
       api('/api/listas-precios').catch(() => []),
       api('/api/ubicaciones').catch(() => []),
+      api('/api/productos').catch(() => []),
     ]);
-    return { config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones };
+    return { config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones, productos };
   };
 
   let state = await loadAll();
 
   const draw = () => {
-    const { config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones } = state;
+    const { config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones, productos } = state;
 
     const kpiHtml = renderKpiStrip([
       { label: 'Estado', value: Number(config.activo) ? 'Activo' : 'Inactivo', tone: Number(config.activo) ? 'ok' : 'muted' },
@@ -208,8 +209,78 @@ export async function renderMeliView() {
               { label: 'Precio', align: 'right', render: r => fmtMoney(r.precio || 0) },
               { label: 'Stock MeLi', align: 'right', render: r => fmtNum(r.available_quantity || 0) },
               { label: 'Estado', render: r => estadoBadge(r.status) },
-              { label: 'Plantilla ERP', render: r => r.plantilla_id ? `<a href="/plantillas/${r.plantilla_id}" data-link class="link-primary">${esc(r.plantilla_nombre || `#${r.plantilla_id}`)}</a>` : '<span class="muted">Sin vincular</span>' },
+              {
+                label: 'Producto ERP',
+                render: r => {
+                  const label = r.producto_id
+                    ? `<a href="/plantillas/${r.plantilla_id || ''}" data-link class="link-primary">${esc(r.local_nombre || r.plantilla_nombre || `#${r.producto_id}`)}</a>`
+                    : '<span class="muted">Sin vincular</span>';
+                  return `<div class="actions">${label} <button type="button" class="btn btn-sm" data-vincular-pub="${r.id}">${r.producto_id ? 'Cambiar' : 'Vincular'}</button></div>`;
+                },
+              },
             ],
+          });
+
+          pubHost.querySelectorAll('[data-vincular-pub]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const pub = publicaciones.find(p => Number(p.id) === Number(btn.dataset.vincularPub));
+              if (!pub) return;
+              const renderOptions = (filter = '') => {
+                const q = filter.trim().toLowerCase();
+                return (productos || [])
+                  .filter(p => !q || `${p.sku || ''} ${p.nombre || ''}`.toLowerCase().includes(q))
+                  .slice(0, 200)
+                  .map(p => `<option value="${p.id}" ${Number(pub.producto_id) === Number(p.id) ? 'selected' : ''}>${esc((p.sku ? `${p.sku} · ` : '') + p.nombre)}</option>`)
+                  .join('');
+              };
+              const modal = createModal({
+                title: `Vincular publicación ${esc(pub.meli_item_id)}`,
+                bodyHtml: `
+                  <p class="muted text-sm mb-2">${esc(pub.titulo || '')}${pub.sku ? ` · SKU MeLi: <code>${esc(pub.sku)}</code>` : ''}</p>
+                  <div class="form-grid">
+                    <label class="full">Buscar producto ERP
+                      <input type="text" id="meli-vinc-filter" placeholder="Filtrar por nombre o SKU..." />
+                    </label>
+                    <label class="full">Producto ERP
+                      <select id="meli-vinc-select" size="8" class="full">
+                        ${renderOptions()}
+                      </select>
+                    </label>
+                  </div>
+                `,
+                footerHtml: `
+                  <button type="button" class="btn" data-modal-close>Cancelar</button>
+                  <button type="button" class="btn btn-primary" id="meli-vinc-save">Guardar vínculo</button>
+                `,
+                onMount: (el) => {
+                  el.querySelectorAll('[data-modal-close]').forEach(b => b.addEventListener('click', () => modal.close()));
+                  const filterEl = el.querySelector('#meli-vinc-filter');
+                  const selectEl = el.querySelector('#meli-vinc-select');
+                  filterEl?.addEventListener('input', () => {
+                    selectEl.innerHTML = renderOptions(filterEl.value) || '<option value="">Sin coincidencias</option>';
+                  });
+                  el.querySelector('#meli-vinc-save')?.addEventListener('click', async () => {
+                    const producto_id = Number(selectEl?.value || 0);
+                    if (!producto_id) {
+                      toast('Seleccioná un producto del ERP.', true);
+                      return;
+                    }
+                    try {
+                      await api(`/api/meli/publicaciones/${pub.id}/vincular`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ producto_id }),
+                      });
+                      toast('Publicación vinculada correctamente');
+                      modal.close();
+                      state = await loadAll();
+                      draw();
+                    } catch (err) {
+                      toast(err.message, true);
+                    }
+                  });
+                },
+              });
+            });
           });
         }
 

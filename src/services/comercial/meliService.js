@@ -365,6 +365,16 @@ function extractItemSku(item, variation = null) {
 }
 
 function resolveLocalProductoMeli({ meliItemId, meliVariationId = 0, sku = '' }) {
+  if (meliItemId) {
+    const mirror = meliPubRepo.query()
+      .where('meli_item_id', String(meliItemId))
+      .where('meli_variation_id', Number(meliVariationId || 0))
+      .get();
+    if (mirror?.producto_id) {
+      const linked = productoRepo.findById(Number(mirror.producto_id));
+      if (linked) return linked;
+    }
+  }
   if (meliVariationId > 0) {
     const byVar = productoRepo.query().where('meli_variation_id', Number(meliVariationId)).get();
     if (byVar) return byVar;
@@ -1003,6 +1013,10 @@ export function listMeliSyncLogs() {
   return defaultMeliService.listMeliSyncLogs();
 }
 
+export function vincularPublicacionMeli(meliPubId, productoId, user = null) {
+  return defaultMeliService.vincularPublicacionMeli(meliPubId, productoId, user);
+}
+
 export class MeliService {
   constructor(deps = {}) {
     this.meliConfigRepo = deps.meliConfigRepo || meliConfigRepo;
@@ -1015,9 +1029,48 @@ export class MeliService {
     return getMeliConfig(opts);
   }
 
+  vincularPublicacionMeli(meliPubId, productoId, user = null) {
+    const mirror = this.meliPubRepo.findById(Number(meliPubId));
+    if (!mirror) throw new Error('Publicación de Mercado Libre no encontrada.');
+    const prod = productoRepo.findById(Number(productoId));
+    if (!prod) throw new Error('Producto ERP no encontrado.');
+
+    return this.meliPubRepo.transaction(() => {
+      this.meliPubRepo.update(mirror.id, {
+        producto_id: prod.id,
+        plantilla_id: prod.plantilla_id || null,
+        last_sync_at: nowIso(),
+      }, user);
+
+      if (Number(mirror.meli_variation_id || 0) > 0) {
+        productoRepo.update(prod.id, { meli_variation_id: Number(mirror.meli_variation_id) }, user);
+      } else if (prod.plantilla_id) {
+        const plt = plantillaRepo.findById(prod.plantilla_id);
+        if (plt && !plt.meli_item_id) {
+          setPlantillaExternalId(plt.id, { meli_item_id: String(mirror.meli_item_id) });
+        }
+      }
+
+      logMeliSync({
+        direccion: 'inbound',
+        entidad: 'publicaciones',
+        referencia: String(mirror.meli_item_id),
+        estado: 'ok',
+        mensaje: `Publicación vinculada manualmente a ${prod.sku ? `${prod.sku} · ` : ''}${prod.nombre}`,
+      });
+
+      return this.meliPubRepo.query('mp')
+        .select('mp.*', 'pt.nombre as plantilla_nombre', 'p.nombre as local_nombre', 'p.sku as local_sku', 'p.precio as local_precio')
+        .leftJoin('producto_plantillas', 'pt', 'pt.id', 'mp.plantilla_id')
+        .leftJoin('productos', 'p', 'p.id', 'mp.producto_id')
+        .where('mp.id', mirror.id)
+        .get();
+    });
+  }
+
   listMeliPublicaciones() {
     return this.meliPubRepo.query('mp')
-      .select('mp.*', 'pt.nombre as plantilla_nombre', 'p.sku as local_sku', 'p.precio as local_precio')
+      .select('mp.*', 'pt.nombre as plantilla_nombre', 'p.nombre as local_nombre', 'p.sku as local_sku', 'p.precio as local_precio')
       .leftJoin('producto_plantillas', 'pt', 'pt.id', 'mp.plantilla_id')
       .leftJoin('productos', 'p', 'p.id', 'mp.producto_id')
       .orderBy('mp.id', 'DESC')
