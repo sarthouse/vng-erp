@@ -9,6 +9,7 @@ import { createCobro } from '../finanzas/tesoreriaService.js';
 import { calcularStockDisponibleProducto } from './wooService.js';
 import { setPlantillaExternalId } from '../inventario/productoService.js';
 import { ESTADOS_VENTA, ESTADOS_COBRO, TIPOS_CUENTA_TESORERIA } from '../../core/stateMachine.js';
+import { CARACTERES_DOCUMENTO } from '../../../public/lib/ssotConstants.js';
 import { createLogger } from '../../core/logger.js';
 
 const log = createLogger('meli');
@@ -421,11 +422,29 @@ export async function importarPublicacionesMeli({ offset = 0, limit = 50 } = {},
   if (!ids.length) return { count: 0 };
 
   const items = [];
+  let useSingleFetch = false;
   for (let i = 0; i < ids.length; i += 20) {
-    const batch = ids.slice(i, i + 20).join(',');
-    const multi = await meliFetch('/items', { cfg, query: { ids: batch } });
-    for (const entry of (Array.isArray(multi) ? multi : [])) {
-      if (entry?.code === 200 && entry?.body) items.push(entry.body);
+    const chunk = ids.slice(i, i + 20);
+    if (!useSingleFetch) {
+      try {
+        const multi = await meliFetch('/items', { cfg, query: { ids: chunk.join(',') } });
+        for (const entry of (Array.isArray(multi) ? multi : [])) {
+          if (entry?.code === 200 && entry?.body) items.push(entry.body);
+        }
+        continue;
+      } catch (err) {
+        if (!/deprecated|403/i.test(String(err?.message || ''))) throw err;
+        useSingleFetch = true;
+      }
+    }
+    for (let j = 0; j < chunk.length; j += 5) {
+      const group = chunk.slice(j, j + 5);
+      const fetched = await Promise.all(
+        group.map(id => meliFetch(`/items/${encodeURIComponent(id)}`, { cfg }).catch(() => null))
+      );
+      for (const item of fetched) {
+        if (item?.id) items.push(item);
+      }
     }
   }
 
@@ -608,6 +627,8 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
       contacto = contactoRepo.findById(cliId);
     }
 
+    const isFiscal = Boolean(conf.diario_venta_id);
+    let hasUnlinkedProduct = false;
     const lineas = [];
     for (const oi of (order.order_items || [])) {
       const qty = Number(oi.quantity || 1);
@@ -616,6 +637,7 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
         meliVariationId: Number(oi.item?.variation_id || 0),
         sku: oi.item?.seller_sku || oi.item?.seller_custom_field || '',
       });
+      if (!prod?.id) hasUnlinkedProduct = true;
       lineas.push({
         producto_id: prod?.id || null,
         tipo_linea: 'producto',
@@ -623,7 +645,7 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
         cantidad: qty,
         udm: 'unidades',
         precio_unitario: Number(oi.unit_price || 0),
-        alicuota_iva: 21,
+        alicuota_iva: isFiscal ? 21 : 0,
       });
     }
 
@@ -641,25 +663,28 @@ export function procesarOrdenMeli(order, { billingInfo = null, shipment = null, 
 
     const fecha = String(order.date_created || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
     const isPaid = String(order.status || '').toLowerCase() === 'paid';
+    const shouldAutoConfirm = isPaid && Number(conf.auto_confirmar_ventas) && !hasUnlinkedProduct;
     const ventaId = createVenta({
       contacto_id: contacto.id,
       fecha,
-      caracter: conf.diario_venta_id ? 'fiscal' : 'interno',
+      caracter: isFiscal ? CARACTERES_DOCUMENTO.FISCAL : CARACTERES_DOCUMENTO.INTERNO,
       diario_id: conf.diario_venta_id || undefined,
       jurisdiccion_codigo: contacto.jurisdiccion_codigo || '',
       ubicacion_id: conf.ubicacion_stock_id || undefined,
-      estado: (isPaid && Number(conf.auto_confirmar_ventas)) ? ESTADOS_VENTA.CONFIRMADA : ESTADOS_VENTA.PRESUPUESTO,
+      estado: shouldAutoConfirm ? ESTADOS_VENTA.CONFIRMADA : ESTADOS_VENTA.PRESUPUESTO,
       moneda: String(order.currency_id || 'ARS').toUpperCase(),
       external_source: 'mercadolibre',
       external_id: String(order.id),
       meli_order_id: Number(order.id),
-      observaciones: `Orden Mercado Libre #${order.id}`,
+      observaciones: hasUnlinkedProduct
+        ? `Orden Mercado Libre #${order.id} [Requiere vincular producto]`
+        : `Orden Mercado Libre #${order.id}`,
       validar_fiscal: false,
       lineas,
     }, user);
 
     let cobroId = null;
-    if (isPaid && Number(conf.auto_crear_cobros) && Number(order.total_amount || 0) > 0) {
+    if (isPaid && Number(conf.auto_crear_cobros) && !hasUnlinkedProduct && Number(order.total_amount || 0) > 0) {
       let cuentaId = conf.cuenta_cobro_id || null;
       if (!cuentaId) {
         cuentaId = cuentaTesoreriaRepo.query().where('tipo', TIPOS_CUENTA_TESORERIA.BANCO).get()?.id

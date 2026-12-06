@@ -46,10 +46,10 @@ export async function renderMeliView() {
         <div class="card-header">
           <div>
             <h2>Órdenes de Mercado Libre</h2>
-            <span class="muted text-sm">Espejo de órdenes recibidas por polling saliente, vinculadas a Ventas y Cobros.</span>
+            <span class="muted text-sm">Ventas sincronizadas desde Mercado Libre, vinculadas a Ventas y Cobros.</span>
           </div>
           <div class="actions">
-            <button type="button" class="btn btn-secondary" id="meli-btn-polling">Ejecutar Polling Ahora</button>
+            <button type="button" class="btn btn-secondary" id="meli-btn-polling">Sincronizar Ventas Ahora</button>
           </div>
         </div>
         <div id="meli-ordenes-table"></div>
@@ -61,7 +61,7 @@ export async function renderMeliView() {
         <div class="card-header">
           <div>
             <h2>Publicaciones y Variaciones</h2>
-            <span class="muted text-sm">Espejo de ítems MLA vinculados por SKU/variación con stock y listas de precios.</span>
+            <span class="muted text-sm">Publicaciones de Mercado Libre vinculadas por SKU o variación con tu stock y listas de precios.</span>
           </div>
           <div class="actions">
             <button type="button" class="btn btn-secondary" id="meli-btn-imp-pubs">Importar Publicaciones</button>
@@ -78,7 +78,7 @@ export async function renderMeliView() {
         <div class="card-header">
           <div>
             <h2>Logs de Sincronización</h2>
-            <span class="muted text-sm">Últimos 200 eventos de polling, OAuth y sincronización saliente.</span>
+            <span class="muted text-sm">Últimos 200 eventos de sincronización y conexión con Mercado Libre.</span>
           </div>
         </div>
         <div id="meli-logs-table"></div>
@@ -89,8 +89,8 @@ export async function renderMeliView() {
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Configuración OAuth 2.0 y Polling</h2>
-            <span class="muted text-sm">Integración Cero Exposición hacia Mercado Libre (developers.mercadolibre.com.ar).</span>
+            <h2>Conexión y Sincronización</h2>
+            <span class="muted text-sm">Conectá tu cuenta de Mercado Libre y configurá cómo se sincronizan ventas, stock y precios.</span>
           </div>
           <div class="actions">
             <button type="button" class="btn" id="meli-btn-devcenter">Crear App en MeLi</button>
@@ -111,7 +111,7 @@ export async function renderMeliView() {
           <label>Seller ID
             <input type="number" name="seller_id" value="${esc(config.seller_id ? String(config.seller_id) : '')}" placeholder="Se completa al conectar" />
           </label>
-          <label>Intervalo Polling (min)
+          <label>Frecuencia de consulta (min)
             <input type="number" min="1" name="polling_intervalo_min" value="${esc(String(config.polling_intervalo_min || 5))}" />
           </label>
           <label>Depósito Stock
@@ -145,10 +145,10 @@ export async function renderMeliView() {
             </select>
           </label>
           <label class="checkbox-label"><input type="checkbox" name="activo" ${Number(config.activo) ? 'checked' : ''} /> Integración Activa</label>
-          <label class="checkbox-label"><input type="checkbox" name="polling_activo" ${Number(config.polling_activo) ? 'checked' : ''} /> Polling Automático Activo</label>
+          <label class="checkbox-label"><input type="checkbox" name="polling_activo" ${Number(config.polling_activo) ? 'checked' : ''} /> Sincronización Automática</label>
           <label class="checkbox-label"><input type="checkbox" name="auto_confirmar_ventas" ${Number(config.auto_confirmar_ventas) ? 'checked' : ''} /> Confirmar Ventas Pagas</label>
           <label class="checkbox-label"><input type="checkbox" name="auto_crear_cobros" ${Number(config.auto_crear_cobros) ? 'checked' : ''} /> Registrar Cobro Automático</label>
-          <label class="checkbox-label"><input type="checkbox" name="sync_stock_auto" ${Number(config.sync_stock_auto) ? 'checked' : ''} /> Sync Stock Post-Commit</label>
+          <label class="checkbox-label"><input type="checkbox" name="sync_stock_auto" ${Number(config.sync_stock_auto) ? 'checked' : ''} /> Actualizar stock al vender</label>
           <div class="full modal-footer">
             <button type="submit" class="btn btn-primary">Guardar Configuración</button>
           </div>
@@ -166,7 +166,7 @@ export async function renderMeliView() {
 
     mountPageView(root, {
       title: 'Mercado Libre (MLA)',
-      subtitle: 'Integración Cero Exposición por Polling Saliente: órdenes, billing_info AFIP, envíos, publicaciones y stock.',
+      subtitle: 'Sincronización automática de ventas, envíos, publicaciones y stock con Mercado Libre.',
       kpiHtml,
       activeTab,
       onTabChange: (tabId) => { activeTab = tabId; },
@@ -231,8 +231,13 @@ export async function renderMeliView() {
         const runAction = (sel, url, body, okMsg) => {
           root.querySelector(sel)?.addEventListener('click', async () => {
             try {
-              await api(url, { method: 'POST', body: JSON.stringify(body || {}) });
-              toast(okMsg);
+              const res = await api(url, { method: 'POST', body: JSON.stringify(body || {}) });
+              if (res?.skipped && res.reason === 'inactive') {
+                toast('Activá "Integración Activa" y "Sincronización Automática" en Configuración para sincronizar.', true);
+                return;
+              }
+              const msg = typeof okMsg === 'function' ? okMsg(res) : okMsg;
+              toast(msg);
               state = await loadAll();
               draw();
             } catch (err) {
@@ -241,7 +246,11 @@ export async function renderMeliView() {
           });
         };
 
-        runAction('#meli-btn-polling', '/api/meli/sync/ordenes', { polling: true }, 'Polling de órdenes ejecutado');
+        runAction('#meli-btn-polling', '/api/meli/sync/ordenes', { polling: true }, (res) => (
+          typeof res?.created === 'number'
+            ? `Sincronización completa: ${res.count || 0} órdenes revisadas, ${res.created} ventas nuevas`
+            : 'Ventas sincronizadas desde Mercado Libre'
+        ));
         runAction('#meli-btn-imp-pubs', '/api/meli/sync/publicaciones', {}, 'Publicaciones importadas');
         runAction('#meli-btn-sync-stock', '/api/meli/sync/stock', {}, 'Stock sincronizado con Mercado Libre');
         runAction('#meli-btn-sync-precios', '/api/meli/sync/precios', {}, 'Precios sincronizados con Mercado Libre');
