@@ -11,6 +11,7 @@ import * as configSvc from '../src/services/config/configService.js';
 import { SmtpService } from '../src/services/config/smtpService.js';
 import { applySecurityHeaders } from '../src/middlewares/security.js';
 import { encryptSecret, decryptSecret, isEncryptedSecret } from '../src/core/cryptoVault.js';
+import { DemoSandboxService } from '../src/services/auth/demoSandboxService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_smtp_reauth_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -271,4 +272,22 @@ test('Mitigación de seguridad: CryptoVault AES-256-GCM y header Content-Securit
   applySecurityHeaders(mockRes);
   assert.ok(mockRes.headers['content-security-policy']?.includes("default-src 'self'"));
   assert.equal(mockRes.headers['x-frame-options'], 'DENY');
+});
+
+test('DemoSandboxService: bloquea si DEMO_MODE=false, clona por sesión, reutiliza y limpia expirados', () => {
+  const svcDisabled = new DemoSandboxService({ env: { DEMO_MODE: false, DEMO_TTL_HOURS: 2, DEMO_MAX_INSTANCES: 5 } });
+  assert.throws(() => svcDisabled.startDemoSession(), /no está habilitado/i);
+
+  const svcEnabled = new DemoSandboxService({ env: { DEMO_MODE: true, DEMO_TTL_HOURS: 2, DEMO_MAX_INSTANCES: 5 } });
+  const first = svcEnabled.startDemoSession({ reset: true });
+  assert.ok(svcEnabled.isDemoDbName(first.dbName));
+  assert.equal(first.reused, false);
+
+  const second = svcEnabled.startDemoSession({ existingDb: first.dbName, reset: false });
+  assert.equal(second.dbName, first.dbName);
+  assert.equal(second.reused, true);
+
+  // Limpiar todas las instancias creadas por este test usando maxAgeMs = -1
+  const removed = svcEnabled.cleanupExpiredDemos({ maxAgeMs: -1 });
+  assert.ok(removed >= 1);
 });

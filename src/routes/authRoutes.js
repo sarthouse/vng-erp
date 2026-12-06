@@ -1,4 +1,5 @@
 import * as authSvc from '../services/auth/authService.js';
+import { ENV } from '../config/env.js';
 import { checkRateLimit } from '../middlewares/security.js';
 import { json, parseBody, cookieFlags, setSessionCookie } from './http.js';
 
@@ -53,7 +54,7 @@ export async function handlePublicAuthRoutes(req, res, pathname) {
     return true;
   }
   if (pathname === '/api/auth/status' && req.method === 'GET') {
-    json(res, 200, { needs_db: false, needs_setup: authSvc.needsInitialSetup() });
+    json(res, 200, { needs_db: false, needs_setup: authSvc.needsInitialSetup(), demo_mode: ENV.DEMO_MODE });
     return true;
   }
   if (pathname === '/api/auth/setup' && req.method === 'POST') {

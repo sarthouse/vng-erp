@@ -1,4 +1,5 @@
 import { hasActiveDatabase } from '../db.js';
+import { ENV } from '../config/env.js';
 import { runWithEmpresa } from '../core/empresaContext.js';
 import * as authSvc from '../services/auth/authService.js';
 import { json, parseBody } from './http.js';
@@ -37,7 +38,7 @@ export async function handleApi(req, res, pathname) {
 
   if (!hasActiveDatabase()) {
     if (pathname === '/api/auth/status' && req.method === 'GET') {
-      return json(res, 200, { needs_db: true, needs_setup: false });
+      return json(res, 200, { needs_db: true, needs_setup: false, demo_mode: ENV.DEMO_MODE });
     }
     if (pathname === '/api/auth/me' && req.method === 'GET') {
       return json(res, 401, { error: 'No hay base de datos activa', needs_db: true });

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { getCurrentDbName, getDbPath, getConnection } from '../db.js';
 import * as authSvc from '../services/auth/authService.js';
 import * as dbMgrSvc from '../services/auth/dbManagerService.js';
+import { defaultDemoSandboxService } from '../services/auth/demoSandboxService.js';
 import { checkRateLimit } from '../middlewares/security.js';
 import { json, parseBody, cookieFlags } from './http.js';
 
@@ -94,6 +95,29 @@ export async function handleDbRoutes(req, res, pathname) {
     if (!isMasterUnlocked(req)) { json(res, 403, { error: 'Se requiere clave maestra' }); return true; }
     try { json(res, 200, dbMgrSvc.deleteDatabase(dbMatch[1])); }
     catch (e) { json(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/demo/start' && req.method === 'POST') {
+    const rl = checkRateLimit(req, 'demo-start', { max: 15, windowMs: 10 * 60 * 1000 });
+    if (!rl.allowed) { json(res, 429, { error: `Demasiados intentos. Probá en ${rl.retryAfterSec}s.` }); return true; }
+    try {
+      const b = await parseBody(req);
+      const cookies = authSvc.parseCookies(req);
+      const existingDb = cookies.calc_db ? authSvc.unsignValue(cookies.calc_db) : '';
+      const result = defaultDemoSandboxService.startDemoSession({
+        existingDb,
+        reset: Boolean(b?.reset),
+      });
+      const signedDb = authSvc.signValue(result.dbName);
+      const setCookies = [`calc_db=${encodeURIComponent(signedDb)}; ${cookieFlags(result.ttlHours * 3600)}`];
+      if (!result.reused || b?.reset) {
+        setCookies.push(`calc_sid=; ${cookieFlags(0)}`);
+      }
+      res.setHeader('Set-Cookie', setCookies);
+      json(res, 200, { ok: true, db: result.dbName, reused: result.reused, ttl_hours: result.ttlHours });
+    } catch (e) {
+      json(res, e.status || 400, { error: e.message });
+    }
     return true;
   }
   return false;

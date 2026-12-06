@@ -5,12 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { ENV, isAllowedHost } from './src/config/env.js';
 import { DB_DIR, resolveRequestDatabase, runWithDatabase, closeAllConnections } from './src/db.js';
 import { parseCookies, unsignValue } from './src/services/auth/authService.js';
-import { applySecurityHeaders } from './src/middlewares/security.js';
+import { applySecurityHeaders, getClientIp } from './src/middlewares/security.js';
 import { handleApi, json } from './src/routes/api.js';
 import { UPLOADS_IMAGES_DIR } from './src/services/config/uploadService.js';
 import { createLogger } from './src/core/logger.js';
 import { startWooPollingWorker } from './src/services/comercial/wooService.js';
 import { startMeliPollingWorker } from './src/services/comercial/meliService.js';
+import { startDemoCleanupWorker } from './src/services/auth/demoSandboxService.js';
 
 const log = createLogger('SERVER');
 const httpLog = createLogger('HTTP');
@@ -50,9 +51,10 @@ const server = http.createServer(async (req, res) => {
       const cookies = parseCookies(req);
       const cookieDb = cookies.calc_db ? unsignValue(cookies.calc_db) : null;
       const selectedDb = resolveRequestDatabase(cookieDb);
+      const ip = getClientIp(req);
       res.on('finish', () => {
         const ms = Number((Number(process.hrtime.bigint() - start) / 1e6).toFixed(1));
-        const meta = { method: req.method, path: pathname, status: res.statusCode, ms, db: selectedDb || undefined };
+        const meta = { method: req.method, path: pathname, status: res.statusCode, ms, ip, db: selectedDb || undefined };
         if (res.statusCode >= 500) httpLog.error(`${req.method} ${pathname}`, meta);
         else if (res.statusCode >= 400) httpLog.warn(`${req.method} ${pathname}`, meta);
         else httpLog.info(`${req.method} ${pathname}`, meta);
@@ -99,7 +101,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
     fs.createReadStream(filePath).pipe(res);
   } catch (err) {
-    log.error('Error no manejado en request HTTP', err, { method: req.method, url: req.url });
+    log.error('Error no manejado en request HTTP', err, { method: req.method, url: req.url, ip: getClientIp(req) });
     if (!res.headersSent) {
       json(res, 500, { error: err.message || 'Error interno del servidor' });
     } else if (!res.writableEnded) {
@@ -116,6 +118,7 @@ server.listen(PORT, () => {
   });
   startWooPollingWorker();
   startMeliPollingWorker();
+  startDemoCleanupWorker();
 });
 
 function shutdown(signal) {

@@ -8,6 +8,7 @@ export async function renderAuthView(container, onAuthSuccess) {
   let forgotSentMsg = '';
   let registerPendingMsg = '';
   let currentDb = 'database';
+  let demoMode = false;
 
   const urlParams = new URLSearchParams(window.location.search);
   try {
@@ -20,6 +21,7 @@ export async function renderAuthView(container, onAuthSuccess) {
   } else {
     try {
       const st = await api('/api/auth/status');
+      demoMode = Boolean(st?.demo_mode);
       if (st?.needs_db) {
         if (window.location.pathname !== '/database') {
           window.history.replaceState({}, '', '/database');
@@ -275,6 +277,13 @@ export async function renderAuthView(container, onAuthSuccess) {
               </button>
             </form>
 
+            ${mode === 'login' && demoMode ? `
+              <div class="mt-sm">
+                <button type="button" id="btn-start-demo-sandbox" class="btn btn-secondary sx-f585b4">
+                  Probar Demo Aislada (base propia temporal)
+                </button>
+              </div>
+            ` : ''}
             ${mode === 'login' ? `
               <div class="sx-d6c6d5">
                 <button type="button" id="btn-forgot-pass" class="sx-89cc90">
@@ -303,6 +312,27 @@ export async function renderAuthView(container, onAuthSuccess) {
     });
     container.querySelector('#btn-forgot-pass')?.addEventListener('click', () => {
       mode = 'forgot';
+      forgotSentMsg = '';
+      draw();
+    });
+    container.querySelector('#btn-start-demo-sandbox')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Creando base demo aislada...';
+      try {
+        await api('/api/demo/start', { method: 'POST', body: { reset: true } });
+        const loginRes = await api('/api/auth/login', {
+          method: 'POST',
+          body: { username: 'admin', password: 'admin123' },
+        });
+        toast('Demo aislada lista para usar');
+        if (typeof onAuthSuccess === 'function') onAuthSuccess(loginRes.user);
+      } catch (err) {
+        toast(err.message || 'No se pudo iniciar la demo', true);
+        btn.disabled = false;
+        btn.textContent = 'Probar Demo Aislada (base propia temporal)';
+      }
+    });
       draw();
     });
 
