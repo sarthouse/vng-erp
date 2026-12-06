@@ -309,6 +309,7 @@ export function getDashboardSummary({ periodo = 'mes', desde = '', hasta = '' } 
   const comprasPeriodoRows = comprasConfirmadas.filter(c => inFechaRange(c.fecha, rango.desde, rango.hasta));
 
   const sumBy = (rows, fn) => Number(rows.reduce((acc, r) => acc + fn(r), 0).toFixed(2));
+  const ventasInternasRows = ventasPeriodoRows.filter(v => v.caracter !== CARACTERES_DOCUMENTO.FISCAL);
   const kpis_periodo = {
     ventas_hoy: sumBy(ventasHoyRows, calcNetoVenta),
     ventas_hoy_cantidad: ventasHoyRows.length,
@@ -317,6 +318,7 @@ export function getDashboardSummary({ periodo = 'mes', desde = '', hasta = '' } 
     facturacion_hoy: sumBy(factHoyRows, calcNetoVenta),
     facturacion_periodo: sumBy(factPeriodoRows, calcNetoVenta),
     facturacion_periodo_cantidad: factPeriodoRows.length,
+    ventas_internas_periodo: sumBy(ventasInternasRows, calcNetoVenta),
     cobros_hoy: sumBy(cobrosHoyRows, c => Number(c.monto || 0)),
     cobros_hoy_cantidad: cobrosHoyRows.length,
     cobros_periodo: sumBy(cobrosPeriodoRows, c => Number(c.monto || 0)),
@@ -328,6 +330,47 @@ export function getDashboardSummary({ periodo = 'mes', desde = '', hasta = '' } 
     compras_periodo: sumBy(comprasPeriodoRows, c => Number(c.total || 0)),
     compras_periodo_cantidad: comprasPeriodoRows.length,
   };
+
+  const useMensual = rango.key === 'anio' || rango.key === 'todo';
+  const toBucket = (fecha) => {
+    const f = String(fecha || '').slice(0, 10);
+    if (!f) return '';
+    return useMensual ? f.slice(0, 7) : f;
+  };
+  const bucketMap = new Map();
+  const ensureBucket = (b) => {
+    if (!b) return null;
+    if (!bucketMap.has(b)) {
+      const label = useMensual ? `${b.slice(5, 7)}/${b.slice(2, 4)}` : `${b.slice(8, 10)}/${b.slice(5, 7)}`;
+      bucketMap.set(b, { bucket: b, label, ventas: 0, facturacion: 0, cobros: 0, pagos: 0 });
+    }
+    return bucketMap.get(b);
+  };
+  for (const v of ventasPeriodoRows) {
+    const row = ensureBucket(toBucket(v.fecha));
+    if (!row) continue;
+    const m = calcNetoVenta(v);
+    row.ventas += m;
+    if (v.caracter === CARACTERES_DOCUMENTO.FISCAL) row.facturacion += m;
+  }
+  for (const c of cobrosPeriodoRows) {
+    const row = ensureBucket(toBucket(c.fecha));
+    if (row) row.cobros += Number(c.monto || 0);
+  }
+  for (const p of pagosPeriodoRows) {
+    const row = ensureBucket(toBucket(p.fecha));
+    if (row) row.pagos += Number(p.monto || 0);
+  }
+  const serie_temporal = [...bucketMap.values()]
+    .sort((a, b) => a.bucket.localeCompare(b.bucket))
+    .slice(-15)
+    .map(r => ({
+      ...r,
+      ventas: Number(r.ventas.toFixed(2)),
+      facturacion: Number(r.facturacion.toFixed(2)),
+      cobros: Number(r.cobros.toFixed(2)),
+      pagos: Number(r.pagos.toFixed(2)),
+    }));
 
   const borradores = {
     compras: cmpRepo.query().where('estado', ESTADOS_COMPRA.BORRADOR).count(),
@@ -359,6 +402,7 @@ export function getDashboardSummary({ periodo = 'mes', desde = '', hasta = '' } 
     ...flujo,
     periodo: rango,
     kpis_periodo,
+    serie_temporal,
     borradores,
     stock_bajo_minimo,
     ordenes_activas_list,

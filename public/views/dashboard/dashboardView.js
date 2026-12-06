@@ -11,6 +11,98 @@ const PERIODO_LABELS = {
   custom: 'Período',
 };
 
+function renderEvolutionSvg(hostEl, serie = []) {
+  if (!hostEl) return;
+  if (!Array.isArray(serie) || serie.length === 0) {
+    hostEl.innerHTML = `<p class="muted pos-empty">Sin movimientos registrados en el período seleccionado.</p>`;
+    return;
+  }
+  const W = 680;
+  const H = 220;
+  const padL = 54;
+  const padR = 16;
+  const padT = 16;
+  const padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const maxVal = Math.max(1, ...serie.flatMap(r => [r.ventas || 0, r.cobros || 0, r.pagos || 0]));
+  const niceMax = Math.ceil(maxVal * 1.15);
+  const groupW = plotW / serie.length;
+  const barW = Math.max(6, Math.min(18, (groupW - 10) / 3));
+
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+    const y = (padT + plotH * (1 - t)).toFixed(1);
+    const val = Math.round(niceMax * t);
+    const lbl = val >= 1000000 ? `${(val / 1000000).toFixed(1)}M` : val >= 1000 ? `${Math.round(val / 1000)}k` : `${val}`;
+    return `
+      <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="currentColor" stroke-opacity="0.1" />
+      <text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" font-size="11" fill="currentColor" opacity="0.6">$${lbl}</text>
+    `;
+  }).join('');
+
+  const groups = serie.map((r, idx) => {
+    const cx = padL + idx * groupW + groupW / 2;
+    const totalBarsW = barW * 3 + 4;
+    const startX = cx - totalBarsW / 2;
+    const makeBar = (val, offsetIdx, color, title) => {
+      const h = Math.max(val > 0 ? 3 : 0, (Math.max(0, val) / niceMax) * plotH);
+      const x = (startX + offsetIdx * (barW + 2)).toFixed(1);
+      const y = (padT + plotH - h).toFixed(1);
+      return `<rect x="${x}" y="${y}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${color}"><title>${esc(r.label)} · ${esc(title)}: ${esc(fmtMoney(val))}</title></rect>`;
+    };
+    return `
+      ${makeBar(r.ventas || 0, 0, '#2563eb', 'Ventas')}
+      ${makeBar(r.cobros || 0, 1, '#16a34a', 'Cobros')}
+      ${makeBar(r.pagos || 0, 2, '#d97706', 'Pagos')}
+      <text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.72">${esc(r.label)}</text>
+    `;
+  }).join('');
+
+  hostEl.innerHTML = `
+    <div class="dash-chart-wrap">
+      <svg class="dash-chart-svg" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+        ${gridLines}
+        ${groups}
+      </svg>
+    </div>
+  `;
+}
+
+function renderFlowBars(hostEl, kp, d) {
+  if (!hostEl) return;
+  const fiscal = Math.max(0, Number(kp.facturacion_periodo || 0));
+  const interno = Math.max(0, Number(kp.ventas_internas_periodo || 0));
+  const totalVtaMix = Math.max(1, fiscal + interno);
+
+  const cobros = Math.max(0, Number(kp.cobros_periodo || 0));
+  const pagos = Math.max(0, Number(kp.pagos_periodo || 0));
+  const compras = Math.max(0, Number(kp.compras_periodo || 0));
+  const maxFlujo = Math.max(1, cobros, pagos, compras, Number(d.cuentas_por_cobrar || 0), Number(d.cuentas_por_pagar || 0));
+
+  const pct = (val, base) => Math.min(100, Math.max(val > 0 ? 4 : 0, Math.round((val / base) * 100)));
+  const rows = [
+    { label: 'Facturación Fiscal', value: fmtMoney(fiscal), width: pct(fiscal, totalVtaMix), cls: 'dash-fill-fiscal', hint: `${Math.round((fiscal / totalVtaMix) * 100)}% del período` },
+    { label: 'Ventas Internas', value: fmtMoney(interno), width: pct(interno, totalVtaMix), cls: 'dash-fill-interno', hint: `${Math.round((interno / totalVtaMix) * 100)}% del período` },
+    { label: 'Cobros Confirmados', value: fmtMoney(cobros), width: pct(cobros, maxFlujo), cls: 'dash-fill-cobros', hint: `${kp.cobros_periodo_cantidad || 0} oper.` },
+    { label: 'Pagos Confirmados', value: fmtMoney(pagos), width: pct(pagos, maxFlujo), cls: 'dash-fill-pagos', hint: `${kp.pagos_periodo_cantidad || 0} oper.` },
+    { label: 'Compras Confirmadas', value: fmtMoney(compras), width: pct(compras, maxFlujo), cls: 'dash-fill-ventas', hint: `${kp.compras_periodo_cantidad || 0} comp.` },
+  ];
+
+  hostEl.innerHTML = `
+    <div class="dash-bar-list">
+      ${rows.map(r => `
+        <div>
+          <div class="dash-bar-head">
+            <span>${esc(r.label)} <span class="muted">(${esc(r.hint)})</span></span>
+            <strong>${esc(r.value)}</strong>
+          </div>
+          <progress class="dash-bar-progress ${r.cls}" value="${r.width}" max="100"></progress>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
 export async function renderDashboardView() {
   const root = document.getElementById('app-view');
   const filterState = { periodo: 'mes', desde: '', hasta: '' };
@@ -43,27 +135,50 @@ export async function renderDashboardView() {
         </div>
       </div>
 
-      <div class="card mb-sm">
-        <div class="toolbar-row">
-          <div class="btn-group" id="dash-period-presets">
+      <div class="card dash-filter-card">
+        <div class="dash-filter-bar">
+          <div class="dash-presets" id="dash-period-presets">
             ${['hoy', '7d', 'mes', 'anio', 'todo'].map(k => `
               <button type="button" class="btn btn-sm ${pKey === k ? 'btn-primary' : ''}" data-periodo="${k}">${PERIODO_LABELS[k]}</button>
             `).join('')}
           </div>
-          <div class="toolbar-row">
+          <div class="dash-range">
             <label class="muted" for="dash-desde">Desde</label>
-            <input type="date" id="dash-desde" class="input-sm" value="${esc(desdeVal)}" />
+            <input type="date" id="dash-desde" value="${esc(desdeVal)}" />
             <label class="muted" for="dash-hasta">Hasta</label>
-            <input type="date" id="dash-hasta" class="input-sm" value="${esc(hastaVal)}" />
+            <input type="date" id="dash-hasta" value="${esc(hastaVal)}" />
             <button type="button" id="dash-apply-range" class="btn btn-sm">Aplicar</button>
           </div>
         </div>
       </div>
 
-      <div id="dash-kpis-periodo" class="mb-sm"></div>
-      <div id="dash-kpis"></div>
+      <div class="dash-kpi-stack">
+        <div id="dash-kpis-periodo"></div>
+        <div id="dash-kpis"></div>
+      </div>
 
-      <div class="dashboard-grid sx-dff70c">
+      <div class="dash-charts-grid">
+        <div class="card mb-0">
+          <div class="card-header">
+            <h2>Evolución · ${esc(pLabel)}</h2>
+            <div class="dash-legend">
+              <span class="dash-legend-item"><span class="dash-dot dash-dot-ventas"></span>Ventas</span>
+              <span class="dash-legend-item"><span class="dash-dot dash-dot-cobros"></span>Cobros</span>
+              <span class="dash-legend-item"><span class="dash-dot dash-dot-pagos"></span>Pagos</span>
+            </div>
+          </div>
+          <div id="dash-chart-evolucion"></div>
+        </div>
+
+        <div class="card mb-0">
+          <div class="card-header">
+            <h2>Composición y Flujo · ${esc(pLabel)}</h2>
+          </div>
+          <div id="dash-chart-barras"></div>
+        </div>
+      </div>
+
+      <div class="dash-tables-grid">
         <div class="card mb-0">
           <div class="card-header">
             <h2>Borradores Pendientes</h2>
@@ -119,6 +234,9 @@ export async function renderDashboardView() {
       { label: 'Valor de Stock', value: fmtMoney(d.valor_inventario), href: '/inventario' },
       { label: `Compras · ${pLabel} (${kp.compras_periodo_cantidad || 0})`, value: fmtMoney(kp.compras_periodo || 0), href: '/compras' },
     ]);
+
+    renderEvolutionSvg(root.querySelector('#dash-chart-evolucion'), d.serie_temporal || []);
+    renderFlowBars(root.querySelector('#dash-chart-barras'), kp, d);
 
     const borradorRows = [
       { tipo: 'Compras en Borrador', cantidad: b.compras || 0, href: '/compras' },
