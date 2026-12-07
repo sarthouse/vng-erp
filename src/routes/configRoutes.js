@@ -1,7 +1,7 @@
 import * as configSvc from '../services/config/configService.js';
 import * as customFieldSvc from '../services/config/customFieldService.js';
-import * as importSvc from '../services/config/importService.js';
-import * as jsonExSvc from '../services/config/jsonExchangeService.js';
+import * as importSvc from '../services/exchange/importService.js';
+import * as jsonExSvc from '../services/exchange/jsonExchangeService.js';
 import * as afipSvc from '../services/afip/afipService.js';
 import * as smtpSvc from '../services/config/smtpService.js';
 import { saveUploadedImage } from '../services/config/uploadService.js';

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import * as nominaSvc from '../src/services/rrhh/nominaService.js';
-import * as lsdSvc from '../src/services/afip/libroSueldosDigitalService.js';
+import * as lsdSvc from '../src/services/rrhh/libroSueldosDigitalService.js';
 import { getAsientoById } from '../src/services/finanzas/asientoService.js';
 import { generateRecibosSueldoPdf, numeroALetrasPesos } from '../src/services/print/reciboSueldoPdfService.js';
 

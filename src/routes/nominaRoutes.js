@@ -1,5 +1,5 @@
 import * as nominaSvc from '../services/rrhh/nominaService.js';
-import * as lsdSvc from '../services/afip/libroSueldosDigitalService.js';
+import * as lsdSvc from '../services/rrhh/libroSueldosDigitalService.js';
 import { generateNominaPdf } from '../services/print/nominaPdfService.js';
 import { generateRecibosSueldoPdf } from '../services/print/reciboSueldoPdfService.js';
 import { getConfig } from '../services/config/configService.js';

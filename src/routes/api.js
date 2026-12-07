@@ -3,6 +3,9 @@ import { ENV } from '../config/env.js';
 import { runWithEmpresa } from '../core/empresaContext.js';
 import * as authSvc from '../services/auth/authService.js';
 import { json, parseBody } from './http.js';
+import { registerCoreManifests } from '../modules/manifests.js';
+
+const moduleRegistry = registerCoreManifests();
 import { getConfig, resolveRemitoCaiPayload, resolveVentaCaiPayload } from '../services/config/configService.js';
 import { generateRemitoPdf } from '../services/print/remitoPdfService.js';
 import { generateVentaPdf } from '../services/print/ventaPdfService.js';
@@ -181,6 +184,10 @@ export async function handleApi(req, res, pathname) {
     pathname.startsWith('/api/costos')
   ) {
     if (deny(isWrite ? 'produccion.editar' : 'produccion.ver')) return;
+  }
+
+  if (pathname === '/api/modules' && req.method === 'GET') {
+    return json(res, 200, { modules: moduleRegistry.listManifests() });
   }
 
   const handlePdfPrint = async (generatorFn, getFilename) => {

@@ -7,8 +7,7 @@ import {
   ESTADOS_ORDEN,
 } from '../../core/stateMachine.js';
 import { convertUnitFromDb } from '../config/configService.js';
-import { resolveVariantForPlantilla } from '../produccion/presupuestoService.js';
-import { applicableQtyForLine, getActiveRecetaForPlantilla } from '../produccion/recetaService.js';
+import { defaultModuleRegistry } from '../../core/moduleRegistry.js';
 import {
   movimientoStockRepo,
   isInternalTipo,
@@ -354,6 +353,13 @@ export function getFlujoStockMatriz({
       .all();
     if (!etapasPend.length) continue;
 
+    const {
+      applicableQtyForLine = (_ol, qty) => Number(qty || 0),
+      getActiveRecetaForPlantilla = () => null,
+    } = defaultModuleRegistry.getProvider('produccion.receta') || {};
+    const {
+      resolveVariantForPlantilla = () => null,
+    } = defaultModuleRegistry.getProvider('produccion.variantes') || {};
     const recetaId = op.receta_id || getActiveRecetaForPlantilla(op.plantilla_id)?.id;
     if (!recetaId) continue;
 

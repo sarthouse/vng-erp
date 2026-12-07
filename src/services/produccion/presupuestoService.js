@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { defaultModuleRegistry } from '../../core/moduleRegistry.js';
 import { ESTADOS_PRESUPUESTO } from '../../core/stateMachine.js';
 import { MODELS } from '../../db/models.js';
 import { convertUnitFromDb } from '../config/configService.js';
@@ -216,3 +217,7 @@ export const listPresupuestos = (...args) => defaultPresupuestoService.listPresu
 export const getPresupuestoById = (...args) => defaultPresupuestoService.getPresupuestoById(...args);
 export const savePresupuestoSnapshot = (...args) => defaultPresupuestoService.savePresupuestoSnapshot(...args);
 export const deletePresupuesto = (...args) => defaultPresupuestoService.deletePresupuesto(...args);
+
+defaultModuleRegistry.registerProvider('produccion.variantes', {
+  resolveVariantForPlantilla,
+});
