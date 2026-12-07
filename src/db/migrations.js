@@ -39,15 +39,19 @@ function normalizeLegacyGroupPermissions(db) {
 }
 
 function reconcileStockQuantsSchemaAndReserves(db) {
+  const idxRow = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_quants_prod_ubic_lote_uniq'").get();
+  if (idxRow?.sql && !idxRow.sql.includes('empresa_id')) {
+    db.exec('DROP INDEX IF EXISTS idx_quants_prod_ubic_lote_uniq');
+  }
   db.exec(`
     DELETE FROM stock_quants
     WHERE id NOT IN (
       SELECT MIN(id)
       FROM stock_quants
-      GROUP BY producto_id, ubicacion_id, COALESCE(lote_id, 0), COALESCE(TRIM(lote), '')
+      GROUP BY empresa_id, producto_id, ubicacion_id, COALESCE(lote_id, 0), COALESCE(TRIM(lote), '')
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_quants_prod_ubic_lote_uniq
-    ON stock_quants(producto_id, ubicacion_id, COALESCE(lote_id, 0), lote);
+    ON stock_quants(empresa_id, producto_id, ubicacion_id, COALESCE(lote_id, 0), lote);
   `);
 
   db.exec(`
@@ -60,6 +64,7 @@ function reconcileStockQuantsSchemaAndReserves(db) {
       WHERE os.estado = 'Borrador'
         AND os.tipo IN ('entrega', 'remito_taller', 'traslado')
         AND u.tipo IN ('interna', 'dedicada')
+        AND os.empresa_id = stock_quants.empresa_id
         AND osl.producto_id = stock_quants.producto_id
         AND os.ubicacion_origen_id = stock_quants.ubicacion_id
         AND COALESCE(TRIM(osl.lote), '') = COALESCE(TRIM(stock_quants.lote), '')
@@ -95,6 +100,9 @@ function migrateCompositeUniqueTables(db) {
     { model: MODELS.secuencias, expected: 'UNIQUE(empresa_id, codigo, punto_venta_id)' },
     { model: MODELS.diarios, expected: 'UNIQUE(empresa_id, codigo)' },
     { model: MODELS.cuentas, expected: 'UNIQUE(empresa_id, nombre)' },
+    { model: MODELS.pedidos, expected: 'UNIQUE(empresa_id, pedido)' },
+    { model: MODELS.ordenes_produccion, expected: 'UNIQUE(empresa_id, codigo)' },
+    { model: MODELS.empleados, expected: 'UNIQUE(empresa_id, legajo)' },
   ];
   const pending = targets.filter(({ model, expected }) => {
     const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name = ?").get(model.table);

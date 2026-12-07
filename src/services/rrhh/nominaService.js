@@ -14,9 +14,10 @@ import {
   TIPOS_AUSENCIA,
 } from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
+import { getActiveEmpresaId } from '../../core/empresaContext.js';
 import { MODELS } from '../../db/models.js';
 import { defaultAsientoService } from '../finanzas/asientoService.js';
-import { getNextNumeroDocumento } from '../config/configService.js';
+import { getEmpresaConfig, getNextNumeroDocumento } from '../config/configService.js';
 import { registerDomainSubscribers } from '../domainEvents.js';
 
 export const empleadoRepo = new BaseRepository({ model: MODELS.empleados });
@@ -30,6 +31,7 @@ export const liquidacionRepo = new BaseRepository({ model: MODELS.liquidaciones_
 export const reciboRepo = new BaseRepository({ model: MODELS.liquidacion_recibos });
 export const reciboLineaRepo = new BaseRepository({ model: MODELS.liquidacion_recibo_lineas });
 const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
+const empresasRepo = new BaseRepository({ model: MODELS.empresas });
 const planCuentaRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 
 export const NOMINA_SM = createStateMachine({
@@ -109,6 +111,7 @@ export class NominaService {
     reciboRepo: rRepo = reciboRepo,
     reciboLineaRepo: rlRepo = reciboLineaRepo,
     empresaRepo: empRepo = empresaRepo,
+    empresasRepo: empsRepo = empresasRepo,
     planCuentaRepo: pcRepo = planCuentaRepo,
     asientoService = defaultAsientoService,
     bus = domainBus,
@@ -125,6 +128,7 @@ export class NominaService {
     this.reciboRepo = rRepo;
     this.reciboLineaRepo = rlRepo;
     this.empresaRepo = empRepo;
+    this.empresasRepo = empsRepo;
     this.planCuentaRepo = pcRepo;
     this.asientoService = asientoService;
     this.domainBus = bus;
@@ -132,7 +136,7 @@ export class NominaService {
   }
 
   getParametrosPrevisionales() {
-  const emp = empresaRepo.query().where('id', 1).get() || {};
+  const emp = getEmpresaConfig() || {};
   return {
     nomina_base_min: Number(emp.nomina_base_min ?? 100000),
     nomina_base_max: Number(emp.nomina_base_max ?? 3200000),
@@ -157,7 +161,13 @@ export class NominaService {
   if (b.nomina_ultimo_dep_banco !== undefined) patch.nomina_ultimo_dep_banco = String(b.nomina_ultimo_dep_banco || '').trim();
 
   if (Object.keys(patch).length > 0) {
-    empresaRepo.query().where('id', 1).update(patch);
+    const empId = Number(getActiveEmpresaId() || 1);
+    if (this.empresasRepo.findById(empId)) {
+      this.empresasRepo.update(empId, patch);
+    }
+    if (empId === 1 && this.empresaRepo.findById(1)) {
+      this.empresaRepo.update(1, patch);
+    }
   }
   return getParametrosPrevisionales();
 }

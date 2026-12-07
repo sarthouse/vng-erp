@@ -4,7 +4,7 @@ export const RRHH_MODELS = {
     defaultOrder: 'apellido ASC, nombre ASC, id ASC',
     audit: true,
     fields: {
-      legajo: { type: 'TEXT', unique: true, default: '' },
+      legajo: { type: 'TEXT', default: '' },
       cuil: { type: 'TEXT', default: '' },
       nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
       apellido: { type: 'TEXT', default: '' },
@@ -37,6 +37,7 @@ export const RRHH_MODELS = {
       activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
     },
     indexes: [{ name: 'idx_empleados_sector', columns: ['sector', 'activo'] }],
+    constraints: ['UNIQUE(empresa_id, legajo)'],
   },
 
   empleado_licencias: {

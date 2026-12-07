@@ -11,7 +11,7 @@ import {
 } from '../../core/stateMachine.js';
 import { domainBus } from '../../core/eventBus.js';
 import { MODELS } from '../../db/models.js';
-import { resolveNumeroDocumento } from '../config/configService.js';
+import { getEmpresaConfig, resolveNumeroDocumento } from '../config/configService.js';
 import { operacionStockRepo } from '../inventario/operacionStockService.js';
 import { defaultAsientoService } from '../finanzas/asientoService.js';
 import { getFacturaImputado } from '../finanzas/imputacionService.js';
@@ -236,7 +236,7 @@ export class VentaService {
     }
   }
 
-  const empIva = empresaRepo.findById(1)?.condicion_iva || '';
+  const empIva = getEmpresaConfig()?.condicion_iva || '';
   const cliRow = contactoRepo.findById(contactoId);
   if (!cliRow) throw new Error('Cliente no encontrado');
   if (b.validar_fiscal !== false) {

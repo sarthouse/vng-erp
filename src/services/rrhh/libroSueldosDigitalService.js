@@ -1,5 +1,6 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
 import { MODELS } from '../../db/models.js';
+import { getEmpresaConfig } from '../config/configService.js';
 import { getLiquidacionById, listConceptos } from './nominaService.js';
 
 const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
@@ -65,7 +66,7 @@ export function exportarLiquidacionLsdTxt(liquidacionId) {
   const det = getLiquidacionById(liquidacionId);
   if (!det) throw new Error('Liquidación no encontrada');
   const { liquidacion: liq, recibos } = det;
-  const emp = empresaRepo.query().where('id', 1).get() || {};
+  const emp = getEmpresaConfig() || {};
   const cuitEmpleador = padLeftZero(emp.cuit || '00000000000', 11);
   const periodoAAAAMM = String(liq.periodo || '').replace(/\D+/g, '').slice(0, 6).padEnd(6, '0');
   const fechaPagoAAAAMMDD = String(liq.fecha_pago || liq.fecha_liquidacion || '').replace(/\D+/g, '').slice(0, 8).padEnd(8, '0');

@@ -881,6 +881,7 @@ export class ConfigService {
     this.secuenciaRepo = deps.secuenciaRepo || secuenciaRepo;
     this.etapaConfigRepo = deps.etapaConfigRepo || etapaConfigRepo;
     this.empresaRepo = deps.empresaRepo || empresaRepo;
+    this.empresasRepo = deps.empresasRepo || (deps.empresaRepo ? null : empresasRepo);
     this.categoriaRepo = deps.categoriaRepo || categoriaRepo;
     this.unidadRepo = deps.unidadRepo || unidadRepo;
     this.varianteRepo = deps.varianteRepo || varianteRepo;
@@ -889,8 +890,10 @@ export class ConfigService {
     this.puntoVentaCaiRepo = deps.puntoVentaCaiRepo || puntoVentaCaiRepo;
   }
 
-  getEmpresaConfig() {
-    return this.empresaRepo.findById(1);
+  getEmpresaConfig(empresaId = null) {
+    const empId = Number(empresaId || getActiveEmpresaId() || 1);
+    const row = this.empresasRepo?.findById?.(empId) || (empId === 1 ? this.empresaRepo.findById(1) : null);
+    return row ? sanitizeEmpresaRow(row) : null;
   }
 
   listImpuestos() {

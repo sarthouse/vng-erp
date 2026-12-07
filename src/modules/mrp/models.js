@@ -79,7 +79,7 @@ export const MRP_MODELS = {
   pedidos: {
     table: 'pedidos',
     fields: {
-      pedido: { type: 'INTEGER', unique: true, notNull: true },
+      pedido: { type: 'INTEGER', notNull: true },
       fecha: { type: 'TEXT' },
       fecha_est: { type: 'TEXT' },
       estado: { type: 'TEXT', notNull: true, default: 'Confirmado' },
@@ -97,6 +97,7 @@ export const MRP_MODELS = {
       archivado: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
     },
     indexes: [{ name: 'idx_pedidos_plantilla', columns: ['plantilla_id'] }],
+    constraints: ['UNIQUE(empresa_id, pedido)'],
   },
 
   pedido_lineas: {
@@ -208,7 +209,7 @@ export const MRP_MODELS = {
     table: 'ordenes_produccion',
     audit: true,
     fields: {
-      codigo: { type: 'TEXT', unique: true, notNull: true },
+      codigo: { type: 'TEXT', notNull: true },
       pedido_id: { type: 'INTEGER', references: 'pedidos(id)', onDelete: 'SET NULL' },
       plantilla_id: { type: 'INTEGER', notNull: true, references: 'producto_plantillas(id)', onDelete: 'RESTRICT' },
       receta_id: { type: 'INTEGER', references: 'recetas(id)', onDelete: 'SET NULL' },
@@ -220,6 +221,7 @@ export const MRP_MODELS = {
       archivado: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
     },
     indexes: [{ name: 'idx_ordenes_plantilla', columns: ['plantilla_id'] }],
+    constraints: ['UNIQUE(empresa_id, codigo)'],
   },
 
   orden_lineas: {

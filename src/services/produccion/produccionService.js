@@ -626,7 +626,7 @@ export class ProduccionService {
     }
   }
   const avg = arr => arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : null;
-  const empresaCfg = empresaConfigRepo.query().select('dias_entrega_defecto').where('id', 1).get();
+  const empresaCfg = getEmpresaConfig();
   const leadTimeDefault = Number(empresaCfg?.dias_entrega_defecto) || 7;
   const leadTimeGlobal = avg(todosDias) ?? leadTimeDefault;
 
