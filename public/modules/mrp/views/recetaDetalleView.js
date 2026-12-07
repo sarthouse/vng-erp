@@ -1,7 +1,8 @@
 import { api, toast } from '../../../lib/api.js';
 import { TIPOS_PLAN_CUENTA } from '../../../lib/ssotConstants.js';
 import { navigate } from '../../../router.js';
-import { esc, fmtMoney, fmtNum, compressImageToDataUrl, mountRichEditor } from '../../../lib/format.js';
+import { esc, fmtMoney, fmtNum, compressImageToDataUrl } from '../../../lib/format.js';
+import { mountRichEditor } from '../../../lib/engine/richEditorEngine.js';
 import { showConfirmModal, showFormModal, renderSpreadsheetTable, renderDataTable, mountViewSchema } from '../../../lib/engine/index.js';
 import { openPdfFromEndpoint } from '../../../lib/printClient.js';
 import { toProductoOption } from '../../inventario/components/quickCreateProducto.js';
@@ -801,6 +802,7 @@ export async function renderRecetaDetalleView({ id }) {
 
         const richEd = mountRichEditor(container.querySelector('#receta-rich-editor'), {
           value: receta.ficha_tecnica_html || '',
+          placeholder: 'Escribí especificaciones técnicas, terminaciones, costuras...',
         });
         container.querySelector('#btn-save-ficha')?.addEventListener('click', async () => {
           try {

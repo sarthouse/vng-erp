@@ -1,6 +1,7 @@
 import { api, toast } from '../../../lib/api.js';
 import { TIPOS_PLAN_CUENTA, TIPOS_PRODUCTO, TIPOS_IMPUESTO, DOMINIOS_COMERCIALES, CARACTERES_DOCUMENTO, LENGUAJES_IMPRESION } from '../../../lib/ssotConstants.js';
-import { esc, fmtMoney, fmtNum, compressImageToDataUrl, mountRichEditor, renderActionBtn } from '../../../lib/format.js';
+import { esc, fmtMoney, fmtNum, compressImageToDataUrl, renderActionBtn } from '../../../lib/format.js';
+import { mountRichEditor } from '../../../lib/engine/richEditorEngine.js';
 import { navigate } from '../../../router.js';
 import { mountMultiSelect } from '../../../lib/autocomplete.js';
 import { quickCreateProveedor } from '../../contactos/components/quickCreateContacto.js';

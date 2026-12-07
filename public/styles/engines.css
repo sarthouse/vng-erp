@@ -674,3 +674,24 @@ select.ve-group-select {
   margin: 0 0 10px 0;
   line-height: 1.5;
 }
+
+/* ═══ Rich editor engine (richEditorEngine.js) ═══ */
+.rich-toolbar .btn { min-width: 30px; }
+.rich-var-select { height: 30px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); font: inherit; font-size: var(--fs-xs); padding: 0 var(--sp-2); }
+.rich-pop-input { min-width: 220px; }
+.rich-pop-label { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--color-muted-dark); }
+.rich-pop-label input { width: 64px; }
+.rich-body h1 { font-size: var(--fs-2xl); margin: 0.6em 0 0.3em; line-height: var(--lh-tight); }
+.rich-body h2 { font-size: var(--fs-xl); margin: 0.6em 0 0.3em; line-height: var(--lh-tight); }
+.rich-body h3 { font-size: var(--fs-lg); margin: 0.6em 0 0.3em; line-height: var(--lh-tight); }
+.rich-body blockquote { margin: var(--sp-2) 0; padding: var(--sp-1) var(--sp-3); border-left: 3px solid var(--color-border); color: var(--color-muted-dark); background: var(--color-bg-subtle); }
+.rich-body hr { border: 0; border-top: 1px solid var(--color-border); margin: var(--sp-3) 0; }
+.rich-body table, .rich-table { border-collapse: collapse; width: 100%; margin: var(--sp-2) 0; }
+.rich-body th, .rich-body td { border: 1px solid var(--color-border); padding: var(--sp-1) var(--sp-2); min-width: 40px; vertical-align: top; }
+.rich-body th { background: var(--color-surface-alt); font-weight: 600; text-align: left; }
+.rich-mark { background: var(--color-warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
+.rich-callout { margin: var(--sp-2) 0; padding: var(--sp-2) var(--sp-3); border-left: 4px solid var(--color-blue); background: var(--color-blue-bg); border-radius: var(--radius-sm); }
+.rich-align-left { text-align: left; }
+.rich-align-center { text-align: center; }
+.rich-align-right { text-align: right; }
+.rich-align-justify { text-align: justify; }

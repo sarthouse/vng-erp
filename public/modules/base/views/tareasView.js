@@ -1,6 +1,7 @@
 import { api, toast } from '../../../lib/api.js';
 import { ESTADOS_TAREA } from '../../../lib/stateMachine.js';
-import { esc, fmtMonthYearAr, mountRichEditor, renderActionBtn } from '../../../lib/format.js';
+import { esc, fmtMonthYearAr, renderActionBtn } from '../../../lib/format.js';
+import { mountRichEditor } from '../../../lib/engine/richEditorEngine.js';
 import {
   createModal,
   showConfirmModal,
