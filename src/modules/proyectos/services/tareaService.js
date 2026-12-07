@@ -1,0 +1,259 @@
+import { BaseRepository } from '../../../core/BaseRepository.js';
+import { ESTADOS_TAREA } from '../../../core/stateMachine.js';
+import { MODELS } from '../../../db/models.js';
+
+const ESTADOS_VALIDOS = new Set(Object.values({
+  PENDIENTE: ESTADOS_TAREA.PENDIENTE,
+  EN_PROCESO: ESTADOS_TAREA.EN_PROCESO,
+  EN_REVISION: ESTADOS_TAREA.EN_REVISION,
+  COMPLETADA: ESTADOS_TAREA.COMPLETADA,
+  CANCELADA: ESTADOS_TAREA.CANCELADA,
+}));
+const ESTADOS_CERRADOS = new Set([ESTADOS_TAREA.COMPLETADA, ESTADOS_TAREA.CANCELADA]);
+const PRIORIDADES_VALIDAS = new Set(['Baja', 'Media', 'Alta', 'Urgente']);
+
+const hoyIso = () => new Date().toISOString().slice(0, 10);
+const cut10 = (v) => String(v || '').slice(0, 10);
+const toId = (v) => (v ? Number(v) : null);
+const toHours = (v) => Math.max(0, Number(v) || 0);
+
+function addDaysIso(iso, days) {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + days)).toISOString().slice(0, 10);
+}
+
+function badRequest(message) {
+  const err = new Error(message);
+  err.status = 400;
+  return err;
+}
+
+const TAREA_SELECT = [
+  't.*',
+  "COALESCE(u.nombre, 'Sin asignar') as responsable_nombre",
+  "COALESCE(c.nombre, '') as contacto_nombre",
+  "COALESCE(p.nombre, '') as proyecto_nombre",
+  "COALESCE(h.nombre, '') as hito_nombre",
+];
+
+/**
+ * Tareas (contextuales y de proyecto): subtareas, dependencias, horas y filtros de productividad.
+ * Servicio stateless: solo guarda repositorios inyectados.
+ */
+export class TareaService {
+  constructor(deps = {}) {
+    this.tareaRepo = deps.tareaRepo || new BaseRepository({ model: MODELS.tareas });
+    this.usuarioRepo = deps.usuarioRepo || new BaseRepository({ table: 'usuarios' });
+  }
+
+  listResponsables() {
+    return this.usuarioRepo.where('activo', 1).select('id, nombre, username').orderBy('nombre', 'ASC').all();
+  }
+
+  _baseQuery() {
+    return this.tareaRepo.query('t')
+      .select(...TAREA_SELECT)
+      .leftJoin('usuarios', 'u', 'u.id', 't.responsable_id')
+      .leftJoin('contactos', 'c', 'c.id', 't.contacto_id')
+      .leftJoin('proyectos', 'p', 'p.id', 't.proyecto_id')
+      .leftJoin('proyecto_hitos', 'h', 'h.id', 't.hito_id');
+  }
+
+  /**
+   * @param {{ estado?: string, responsable_id?: string|number, vencimiento?: string, q?: string, referencia_tipo?: string,
+   *   referencia_id?: string|number, proyecto_id?: string|number, hito_id?: string|number, parent_tarea_id?: string|number,
+   *   mi_dia?: boolean, usuario_id?: number }} [opts]
+   */
+  listTareas({
+    estado, responsable_id, vencimiento, q, referencia_tipo, referencia_id,
+    proyecto_id, hito_id, parent_tarea_id, mi_dia, usuario_id,
+  } = {}) {
+    const qb = this._baseQuery().orderBy('t.orden', 'ASC').orderBy('t.id', 'DESC');
+
+    if (estado && ESTADOS_VALIDOS.has(estado)) qb.where('t.estado', estado);
+    if (responsable_id === 'sin_asignar') qb.whereNull('t.responsable_id');
+    else if (responsable_id) qb.where('t.responsable_id', Number(responsable_id));
+    if (referencia_tipo) qb.where('t.referencia_tipo', String(referencia_tipo).trim());
+    if (referencia_id) qb.where('t.referencia_id', Number(referencia_id));
+    if (proyecto_id === 'sin_proyecto') qb.whereNull('t.proyecto_id');
+    else if (proyecto_id) qb.where('t.proyecto_id', Number(proyecto_id));
+    if (hito_id) qb.where('t.hito_id', Number(hito_id));
+    if (parent_tarea_id === 'raiz') qb.whereNull('t.parent_tarea_id');
+    else if (parent_tarea_id) qb.where('t.parent_tarea_id', Number(parent_tarea_id));
+
+    let rows = qb.all();
+    const hoy = hoyIso();
+    const finSemana = addDaysIso(hoy, 7);
+    const abierta = (r) => !ESTADOS_CERRADOS.has(r.estado);
+
+    if (mi_dia && usuario_id) {
+      rows = rows.filter((r) => r.responsable_id === Number(usuario_id) && abierta(r)
+        && (r.estado === ESTADOS_TAREA.EN_PROCESO || (r.fecha_vencimiento && r.fecha_vencimiento <= hoy)));
+    }
+    if (vencimiento === 'vencidas') rows = rows.filter((r) => r.fecha_vencimiento && r.fecha_vencimiento < hoy && abierta(r));
+    else if (vencimiento === 'hoy') rows = rows.filter((r) => r.fecha_vencimiento === hoy);
+    else if (vencimiento === 'semana') rows = rows.filter((r) => r.fecha_vencimiento && r.fecha_vencimiento >= hoy && r.fecha_vencimiento <= finSemana);
+    else if (vencimiento === 'sin_fecha') rows = rows.filter((r) => !r.fecha_vencimiento);
+
+    if (q && String(q).trim()) {
+      const term = String(q).trim().toLowerCase();
+      rows = rows.filter((r) => String(r.titulo || '').toLowerCase().includes(term)
+        || String(r.responsable_nombre || '').toLowerCase().includes(term)
+        || String(r.contacto_nombre || '').toLowerCase().includes(term)
+        || String(r.proyecto_nombre || '').toLowerCase().includes(term));
+    }
+    return rows;
+  }
+
+  getTareaById(id) {
+    return this._baseQuery().where('t.id', Number(id)).get();
+  }
+
+  /** Subtareas directas de una tarea. */
+  listSubtareas(parentId) {
+    return this.listTareas({ parent_tarea_id: Number(parentId) });
+  }
+
+  _assertNoCycle(field, startId, selfId, label) {
+    const seen = new Set([selfId]);
+    let cursor = startId;
+    while (cursor) {
+      if (seen.has(cursor)) throw badRequest(`${label} genera un ciclo entre tareas.`);
+      seen.add(cursor);
+      cursor = this.tareaRepo.findById(cursor)?.[field] || null;
+    }
+  }
+
+  _validateLinks(payload, selfId = null) {
+    if (payload.parent_tarea_id) {
+      if (payload.parent_tarea_id === selfId) throw badRequest('Una tarea no puede ser subtarea de sí misma.');
+      if (!this.tareaRepo.findById(payload.parent_tarea_id)) throw badRequest('La tarea padre no existe.');
+      this._assertNoCycle('parent_tarea_id', payload.parent_tarea_id, selfId, 'La jerarquía de subtareas');
+    }
+    if (payload.bloqueada_por_id) {
+      if (payload.bloqueada_por_id === selfId) throw badRequest('Una tarea no puede depender de sí misma.');
+      if (!this.tareaRepo.findById(payload.bloqueada_por_id)) throw badRequest('La tarea de la que depende no existe.');
+      this._assertNoCycle('bloqueada_por_id', payload.bloqueada_por_id, selfId, 'La dependencia');
+    }
+  }
+
+  _assertEstadoPermitido(tarea, nextEstado) {
+    if (nextEstado === tarea.estado) return;
+    const avanza = nextEstado === ESTADOS_TAREA.EN_PROCESO || nextEstado === ESTADOS_TAREA.EN_REVISION || nextEstado === ESTADOS_TAREA.COMPLETADA;
+    if (avanza && tarea.bloqueada_por_id) {
+      const bloqueo = this.tareaRepo.findById(tarea.bloqueada_por_id);
+      if (bloqueo && bloqueo.estado !== ESTADOS_TAREA.COMPLETADA) {
+        throw badRequest(`La tarea está bloqueada: primero hay que completar "${bloqueo.titulo}".`);
+      }
+    }
+    if (nextEstado === ESTADOS_TAREA.COMPLETADA && tarea.id) {
+      const abiertas = this.tareaRepo.query().where('parent_tarea_id', tarea.id).all().filter((s) => !ESTADOS_CERRADOS.has(s.estado));
+      if (abiertas.length) throw badRequest(`No se puede completar: quedan ${abiertas.length} subtarea(s) sin cerrar.`);
+    }
+  }
+
+  _checkProyecto(proyectoId) {
+    if (!proyectoId) return;
+    const repo = new BaseRepository({ model: MODELS.proyectos });
+    if (!repo.findById(proyectoId)) throw badRequest('El proyecto indicado no existe.');
+  }
+
+  createTarea(b, user = null) {
+    const titulo = String(b.titulo || '').trim();
+    if (!titulo) throw new Error('El título de la tarea es obligatorio');
+    const estado = ESTADOS_VALIDOS.has(b.estado) ? b.estado : ESTADOS_TAREA.PENDIENTE;
+    const hoy = hoyIso();
+    const payload = {
+      titulo,
+      descripcion: String(b.descripcion || ''),
+      estado,
+      prioridad: PRIORIDADES_VALIDAS.has(b.prioridad) ? b.prioridad : 'Media',
+      fecha_inicio: b.fecha_inicio ? cut10(b.fecha_inicio) : hoy,
+      fecha_vencimiento: cut10(b.fecha_vencimiento),
+      responsable_id: toId(b.responsable_id) || user?.id || null,
+      contacto_id: toId(b.contacto_id),
+      referencia_tipo: String(b.referencia_tipo || '').trim(),
+      referencia_id: toId(b.referencia_id),
+      orden: Number(b.orden) || 0,
+      completada_en: estado === ESTADOS_TAREA.COMPLETADA ? hoy : null,
+      proyecto_id: toId(b.proyecto_id),
+      hito_id: toId(b.hito_id),
+      parent_tarea_id: toId(b.parent_tarea_id),
+      bloqueada_por_id: toId(b.bloqueada_por_id),
+      horas_estimadas: toHours(b.horas_estimadas),
+    };
+    this.tareaRepo.validate(payload);
+    this._checkProyecto(payload.proyecto_id);
+    return this.tareaRepo.transaction(() => {
+      if (payload.parent_tarea_id) {
+        const parent = this.tareaRepo.findById(payload.parent_tarea_id);
+        if (parent && !payload.proyecto_id) payload.proyecto_id = parent.proyecto_id;
+      }
+      this._validateLinks(payload, null);
+      if (estado !== ESTADOS_TAREA.PENDIENTE) this._assertEstadoPermitido({ estado: ESTADOS_TAREA.PENDIENTE, bloqueada_por_id: payload.bloqueada_por_id }, estado);
+      return this.tareaRepo.create(payload, user);
+    });
+  }
+
+  updateTarea(id, b, user = null) {
+    const ex = this.tareaRepo.findById(Number(id));
+    if (!ex) return false;
+    const nextEstado = b.estado !== undefined && ESTADOS_VALIDOS.has(b.estado) ? b.estado : ex.estado;
+    const hoy = hoyIso();
+    const pick = (key, fallback) => (b[key] !== undefined ? fallback : ex[key]);
+    const payload = {
+      titulo: b.titulo !== undefined ? (String(b.titulo || '').trim() || ex.titulo) : ex.titulo,
+      descripcion: pick('descripcion', String(b.descripcion || '')),
+      estado: nextEstado,
+      prioridad: b.prioridad !== undefined && PRIORIDADES_VALIDAS.has(b.prioridad) ? b.prioridad : ex.prioridad,
+      fecha_inicio: pick('fecha_inicio', cut10(b.fecha_inicio)),
+      fecha_vencimiento: pick('fecha_vencimiento', cut10(b.fecha_vencimiento)),
+      responsable_id: pick('responsable_id', toId(b.responsable_id)),
+      contacto_id: pick('contacto_id', toId(b.contacto_id)),
+      referencia_tipo: pick('referencia_tipo', String(b.referencia_tipo || '').trim()),
+      referencia_id: pick('referencia_id', toId(b.referencia_id)),
+      orden: pick('orden', Number(b.orden) || 0),
+      completada_en: nextEstado === ESTADOS_TAREA.COMPLETADA ? (ex.completada_en || hoy) : null,
+      proyecto_id: pick('proyecto_id', toId(b.proyecto_id)),
+      hito_id: pick('hito_id', toId(b.hito_id)),
+      parent_tarea_id: pick('parent_tarea_id', toId(b.parent_tarea_id)),
+      bloqueada_por_id: pick('bloqueada_por_id', toId(b.bloqueada_por_id)),
+      horas_estimadas: pick('horas_estimadas', toHours(b.horas_estimadas)),
+    };
+    this.tareaRepo.validate(payload, { partial: true });
+    this._checkProyecto(payload.proyecto_id);
+    return this.tareaRepo.transaction(() => {
+      this._validateLinks(payload, ex.id);
+      this._assertEstadoPermitido({ ...ex, bloqueada_por_id: payload.bloqueada_por_id }, nextEstado);
+      this.tareaRepo.update(ex.id, payload, user);
+      return true;
+    });
+  }
+
+  deleteTarea(id) {
+    const tareaId = Number(id);
+    return this.tareaRepo.transaction(() => {
+      // Las subtareas y dependientes quedan sueltos (ON DELETE SET NULL); los tiempos se eliminan en cascada.
+      return this.tareaRepo.delete(tareaId);
+    });
+  }
+
+  /** Recalcula horas_reales de una tarea sumando sus partes de horas. */
+  recalcHorasReales(tareaId) {
+    const tiempoRepo = new BaseRepository({ model: MODELS.tarea_tiempos });
+    const minutos = tiempoRepo.query().where('tarea_id', Number(tareaId)).all().reduce((acc, t) => acc + Number(t.minutos || 0), 0);
+    const horas = Math.round((minutos / 60) * 100) / 100;
+    this.tareaRepo.update(Number(tareaId), { horas_reales: horas });
+    return horas;
+  }
+}
+
+export const defaultTareaService = new TareaService();
+
+export const tareaRepo = defaultTareaService.tareaRepo;
+export const listResponsables = (...a) => defaultTareaService.listResponsables(...a);
+export const listTareas = (...a) => defaultTareaService.listTareas(...a);
+export const getTareaById = (...a) => defaultTareaService.getTareaById(...a);
+export const createTarea = (...a) => defaultTareaService.createTarea(...a);
+export const updateTarea = (...a) => defaultTareaService.updateTarea(...a);
+export const deleteTarea = (...a) => defaultTareaService.deleteTarea(...a);

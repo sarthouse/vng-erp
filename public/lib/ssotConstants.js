@@ -163,6 +163,7 @@ export const TIPOS_MOVIMIENTO_STOCK = Object.freeze({
 });
 
 export const REFERENCIAS_TIPO = Object.freeze({
+  PROYECTO: 'proyecto',
   VENTA: 'venta',
   COMPRA: 'compra',
   ORDEN: 'orden',
@@ -491,4 +492,24 @@ export const ESTADOS_COMISION = Object.freeze({
   APROBADA: 'Aprobada',
   LIQUIDADA: 'Liquidada',
   ANULADA: 'Anulada',
+});
+
+export const ESTADOS_PROYECTO = Object.freeze({
+  PLANIFICADO: 'Planificado',
+  EN_CURSO: 'En Curso',
+  EN_PAUSA: 'En Pausa',
+  COMPLETADO: 'Completado',
+  CANCELADO: 'Cancelado',
+});
+
+export const ESTADOS_HITO = Object.freeze({
+  PENDIENTE: 'Pendiente',
+  COMPLETADO: 'Completado',
+});
+
+export const TIPOS_PROYECTO = Object.freeze({
+  INTERNO: 'interno',
+  CLIENTE: 'cliente',
+  LANZAMIENTO: 'lanzamiento',
+  MEJORA: 'mejora',
 });

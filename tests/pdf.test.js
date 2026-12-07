@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import { assertValidPdf } from './helpers/assertPdf.js';
 import * as authSvc from '../src/modules/base/services/authService.js';
-import * as tareaSvc from '../src/modules/base/services/tareaService.js';
+import * as tareaSvc from '../src/modules/proyectos/services/tareaService.js';
 import { generateCuentaCorrientePdf } from '../src/modules/tesoreria/print/cuentaCorrientePdfService.js';
 import { generateExistenciasPdf } from '../src/modules/inventario/print/existenciasPdfService.js';
 import { generateNominaPdf } from '../src/modules/rrhh/print/nominaPdfService.js';

@@ -1,0 +1,261 @@
+import { api, toast } from '../../../lib/api.js';
+import { ESTADOS_PROYECTO, TIPOS_PROYECTO } from '../../../lib/ssotConstants.js';
+import { esc, fmtDate, fmtMoney, fmtNum, renderActionBtn } from '../../../lib/format.js';
+import { navigate } from '../../../router.js';
+import {
+  mountPageView,
+  renderDataTable,
+  renderFilterBar,
+  createModal,
+  showConfirmModal,
+} from '../../../lib/engine/index.js';
+
+const ESTADO_BADGE = {
+  [ESTADOS_PROYECTO.PLANIFICADO]: 'badge-muted',
+  [ESTADOS_PROYECTO.EN_CURSO]: 'badge-info',
+  [ESTADOS_PROYECTO.EN_PAUSA]: 'badge-warn',
+  [ESTADOS_PROYECTO.COMPLETADO]: 'badge-ok',
+  [ESTADOS_PROYECTO.CANCELADO]: 'badge-danger',
+};
+
+const TIPO_LABEL = {
+  [TIPOS_PROYECTO.INTERNO]: 'Interno',
+  [TIPOS_PROYECTO.CLIENTE]: 'Cliente',
+  [TIPOS_PROYECTO.LANZAMIENTO]: 'Lanzamiento',
+  [TIPOS_PROYECTO.MEJORA]: 'Mejora',
+};
+
+export async function renderProyectosView() {
+  const root = document.getElementById('app-view');
+  const [responsables, contactos] = await Promise.all([
+    api('/api/tareas/responsables').catch(() => []),
+    api('/api/contactos?limit=200').catch(() => []),
+  ]);
+  const filters = { estado: '', tipo: '', q: '' };
+  let proyectos = [];
+
+  const fetchProyectos = async () => {
+    const qs = new URLSearchParams();
+    if (filters.estado) qs.set('estado', filters.estado);
+    if (filters.tipo) qs.set('tipo', filters.tipo);
+    if (filters.q) qs.set('q', filters.q);
+    proyectos = await api(`/api/proyectos${qs.toString() ? `?${qs.toString()}` : ''}`).catch(() => []);
+  };
+
+  const openProyectoModal = (pry = null) => {
+    const isEdit = Boolean(pry?.id);
+    const hoy = new Date().toISOString().slice(0, 10);
+    createModal({
+      title: isEdit ? `Editar ${pry.codigo}` : 'Nuevo Proyecto',
+      size: 'lg',
+      bodyHtml: `
+        <form id="form-proyecto-modal" class="form-grid">
+          <label class="full">
+            <span>Nombre *</span>
+            <input type="text" name="nombre" required value="${esc(pry?.nombre || '')}" placeholder="Ej: Implementación Sucursal Norte" />
+          </label>
+          <label>
+            <span>Código ${isEdit ? '' : '(auto si queda vacío)'}</span>
+            <input type="text" name="codigo" value="${esc(pry?.codigo || '')}" placeholder="PRY-2026-001" />
+          </label>
+          <label>
+            <span>Tipo</span>
+            <select name="tipo">
+              ${Object.entries(TIPO_LABEL).map(([k, lbl]) => `<option value="${k}" ${(pry?.tipo || 'interno') === k ? 'selected' : ''}>${lbl}</option>`).join('')}
+            </select>
+          </label>
+          <label>
+            <span>Responsable</span>
+            <select name="responsable_id">
+              <option value="">-- Sin asignar --</option>
+              ${responsables.map(u => `<option value="${u.id}" ${String(pry?.responsable_id || '') === String(u.id) ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}
+            </select>
+          </label>
+          <label>
+            <span>Cliente / Contacto</span>
+            <select name="contacto_id">
+              <option value="">-- Interno / Sin contacto --</option>
+              ${(Array.isArray(contactos) ? contactos : []).map(c => `<option value="${c.id}" ${String(pry?.contacto_id || '') === String(c.id) ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}
+            </select>
+          </label>
+          <label>
+            <span>Fecha Inicio</span>
+            <input type="date" name="fecha_inicio" value="${esc(pry?.fecha_inicio || hoy)}" />
+          </label>
+          <label>
+            <span>Fecha Fin Estimada</span>
+            <input type="date" name="fecha_fin_estimada" value="${esc(pry?.fecha_fin_estimada || '')}" />
+          </label>
+          <label>
+            <span>Presupuesto (horas)</span>
+            <input type="number" step="0.5" min="0" name="presupuesto_horas" value="${esc(pry?.presupuesto_horas ?? 0)}" />
+          </label>
+          <label>
+            <span>Presupuesto ($)</span>
+            <input type="number" step="0.01" min="0" name="presupuesto_monto" value="${esc(pry?.presupuesto_monto ?? 0)}" />
+          </label>
+          <label class="full">
+            <span>Descripción</span>
+            <textarea name="descripcion" rows="3" placeholder="Alcance, objetivos y entregables del proyecto...">${esc(pry?.descripcion || '')}</textarea>
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <div class="actions">
+          <button type="button" class="btn" data-ve-cancel>Cancelar</button>
+          <button type="submit" form="form-proyecto-modal" class="btn btn-primary">${isEdit ? 'Guardar Cambios' : 'Crear Proyecto'}</button>
+        </div>
+      `,
+      onMount: (el, cleanup) => {
+        el.querySelector('[data-ve-cancel]')?.addEventListener('click', cleanup);
+        el.querySelector('input[name="nombre"]')?.focus();
+        el.querySelector('#form-proyecto-modal')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const payload = {
+            nombre: fd.get('nombre'),
+            codigo: fd.get('codigo') || undefined,
+            tipo: fd.get('tipo'),
+            responsable_id: fd.get('responsable_id') ? Number(fd.get('responsable_id')) : null,
+            contacto_id: fd.get('contacto_id') ? Number(fd.get('contacto_id')) : null,
+            fecha_inicio: fd.get('fecha_inicio') || '',
+            fecha_fin_estimada: fd.get('fecha_fin_estimada') || '',
+            presupuesto_horas: Number(fd.get('presupuesto_horas') || 0),
+            presupuesto_monto: Number(fd.get('presupuesto_monto') || 0),
+            descripcion: fd.get('descripcion') || '',
+          };
+          try {
+            if (isEdit) {
+              await api(`/api/proyectos/${pry.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+              toast('Proyecto actualizado');
+              cleanup();
+              await draw();
+            } else {
+              const res = await api('/api/proyectos', { method: 'POST', body: JSON.stringify(payload) });
+              toast('Proyecto creado');
+              cleanup();
+              navigate(`/proyectos/${res.id}`);
+            }
+          } catch (err) {
+            toast(err.message, true);
+          }
+        });
+      },
+    });
+  };
+
+  const draw = async () => {
+    await fetchProyectos();
+    const enCurso = proyectos.filter(p => p.estado === ESTADOS_PROYECTO.EN_CURSO).length;
+    const atrasadas = proyectos.reduce((s, p) => s + Number(p.tareas_atrasadas || 0), 0);
+    const horasReales = proyectos.reduce((s, p) => s + Number(p.horas_reales || 0), 0);
+
+    mountPageView(root, {
+      title: 'Proyectos',
+      subtitle: 'Gestión de proyectos, hitos, tareas con subtareas/dependencias y partes de horas.',
+      actions: [
+        { label: 'Mi Día', href: '/mi-dia' },
+        { label: '+ Nuevo Proyecto', primary: true, onClick: () => openProyectoModal() },
+      ],
+      kpis: [
+        { label: 'Proyectos', value: String(proyectos.length) },
+        { label: 'En Curso', value: String(enCurso), tone: 'info' },
+        { label: 'Tareas Atrasadas', value: String(atrasadas), tone: atrasadas ? 'danger' : '' },
+        { label: 'Horas Registradas', value: `${fmtNum(horasReales, 1)} h` },
+      ],
+      tabs: [
+        {
+          id: 'listado',
+          label: 'Listado de Proyectos',
+          badge: proyectos.length,
+          html: `
+            <div class="card">
+              <div id="pry-filters"></div>
+              <div id="pry-table-host"></div>
+            </div>
+          `,
+        },
+      ],
+      onAfterMount: () => {
+        renderFilterBar(root.querySelector('#pry-filters'), {
+          fields: [
+            {
+              key: 'estado',
+              label: 'Estado',
+              type: 'select',
+              value: filters.estado,
+              options: [{ value: '', label: 'Todos' }, ...Object.values(ESTADOS_PROYECTO).map(v => ({ value: v, label: v }))],
+            },
+            {
+              key: 'tipo',
+              label: 'Tipo',
+              type: 'select',
+              value: filters.tipo,
+              options: [{ value: '', label: 'Todos' }, ...Object.entries(TIPO_LABEL).map(([value, label]) => ({ value, label }))],
+            },
+            { key: 'q', label: 'Buscar', type: 'text', value: filters.q, placeholder: 'Código, nombre o cliente...' },
+          ],
+          onChange: (vals) => {
+            Object.assign(filters, vals);
+            draw();
+          },
+        });
+
+        renderDataTable(root.querySelector('#pry-table-host'), {
+          tableKey: 'proyectos_list',
+          emptyText: 'No hay proyectos registrados.',
+          rows: proyectos,
+          onRowClick: (r) => navigate(`/proyectos/${r.id}`),
+          columns: [
+            { key: 'codigo', label: 'Código', render: (r) => `<strong>${esc(r.codigo)}</strong>` },
+            { key: 'nombre', label: 'Proyecto', render: (r) => `<div><strong>${esc(r.nombre)}</strong>${r.contacto_nombre ? `<div class="muted">${esc(r.contacto_nombre)}</div>` : ''}</div>` },
+            { key: 'tipo', label: 'Tipo', render: (r) => esc(TIPO_LABEL[r.tipo] || r.tipo) },
+            { key: 'estado', label: 'Estado', render: (r) => `<span class="badge ${ESTADO_BADGE[r.estado] || 'badge-muted'}">${esc(r.estado)}</span>` },
+            { key: 'responsable_nombre', label: 'Responsable' },
+            { key: 'avance_pct', label: 'Avance', align: 'right', render: (r) => `${r.tareas_completadas || 0}/${r.tareas_total || 0} (${r.avance_pct || 0}%)` },
+            { key: 'horas_reales', label: 'Horas', align: 'right', render: (r) => `${fmtNum(r.horas_reales || 0, 1)}${r.presupuesto_horas ? ` / ${fmtNum(r.presupuesto_horas, 0)}h` : 'h'}` },
+            { key: 'fecha_fin_estimada', label: 'Entrega Est.', render: (r) => (r.fecha_fin_estimada ? fmtDate(r.fecha_fin_estimada) : '-') },
+            {
+              key: 'acciones',
+              label: '',
+              align: 'right',
+              render: (r) => `
+                <div class="actions">
+                  ${renderActionBtn({ icon: 'view', title: 'Abrir ficha', href: `/proyectos/${r.id}` })}
+                  ${renderActionBtn({ icon: 'edit', title: 'Editar', attrs: { 'data-pry-edit': r.id } })}
+                  ${renderActionBtn({ icon: 'delete', title: 'Eliminar', variant: 'danger', attrs: { 'data-pry-del': r.id } })}
+                </div>
+              `,
+            },
+          ],
+        });
+
+        root.querySelectorAll('[data-pry-edit]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const item = proyectos.find(x => String(x.id) === btn.dataset.pryEdit);
+            if (item) openProyectoModal(item);
+          });
+        });
+
+        root.querySelectorAll('[data-pry-del]').forEach((btn) => {
+          btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            const item = proyectos.find(x => String(x.id) === btn.dataset.pryDel);
+            if (!item) return;
+            if (!(await showConfirmModal(`¿Eliminar el proyecto "${item.nombre}"?`))) return;
+            try {
+              await api(`/api/proyectos/${item.id}`, { method: 'DELETE' });
+              toast('Proyecto eliminado');
+              await draw();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          });
+        });
+      },
+    });
+  };
+
+  await draw();
+}

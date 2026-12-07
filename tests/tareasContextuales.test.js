@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
-import * as tareaSvc from '../src/modules/base/services/tareaService.js';
+import * as tareaSvc from '../src/modules/proyectos/services/tareaService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_ctx_tasks_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

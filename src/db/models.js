@@ -13,6 +13,7 @@ import { CRM_MODELS } from '../modules/crm/models.js';
 import { ETIQUETAS_MODELS } from '../modules/etiquetas/models.js';
 import { WOO_MODELS } from '../modules/woocommerce/models.js';
 import { MELI_MODELS } from '../modules/mercadolibre/models.js';
+import { PROYECTOS_MODELS } from '../modules/proyectos/models.js';
 
 export const MODELS = {
   ...BASE_MODELS,
@@ -30,6 +31,7 @@ export const MODELS = {
   ...ETIQUETAS_MODELS,
   ...WOO_MODELS,
   ...MELI_MODELS,
+...PROYECTOS_MODELS,
 };
 
 const SCOPED_BY_EMPRESA_MODELS = [
@@ -39,7 +41,7 @@ const SCOPED_BY_EMPRESA_MODELS = [
   'empleados', 'empleado_contratos', 'feriados', 'empleado_asignaciones_licencia', 'nomina_entradas_trabajo',
   'liquidaciones_sueldos', 'activos_fijos', 'operaciones_stock',
   'movimientos_stock', 'stock_quants', 'pedidos', 'ordenes_produccion',
-  'presupuestos', 'recetas', 'tareas',
+  'presupuestos', 'recetas', 'tareas', 'proyectos', 'proyecto_hitos', 'tarea_tiempos',
   'caja_sesiones', 'caja_movimientos',
   'impresoras_config', 'etiqueta_plantillas', 'print_jobs',
   'crm_oportunidades', 'crm_interacciones', 'crm_lista_espera_stock',

@@ -38,7 +38,7 @@ import { ContabilidadAvanzadaService } from '../src/modules/contabilidad/service
 import { TesoreriaService } from '../src/modules/tesoreria/services/tesoreriaService.js';
 import { CurvaService } from '../src/modules/mrp/services/curvaService.js';
 import { RecetaService } from '../src/modules/mrp/services/recetaService.js';
-import { TareaService } from '../src/modules/base/services/tareaService.js';
+import { TareaService } from '../src/modules/proyectos/services/tareaService.js';
 
 /**
  * Repositorio en memoria (Liskov Substitution + Dependency Inversion):

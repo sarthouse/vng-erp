@@ -80,6 +80,16 @@ export const NAV_GROUPS = [
     ],
   },
   {
+    key: 'proyectos',
+    moduleId: 'proyectos',
+    title: 'Proyectos y Documentos',
+    items: [
+      { href: '/proyectos', label: 'Proyectos', perm: 'proyectos.ver' },
+      { href: '/mi-dia', label: 'Mi Día', perm: 'proyectos.ver' },
+      { href: '/tareas', label: 'Todas las Tareas', perm: 'proyectos.ver' },
+    ],
+  },
+  {
     key: 'canales',
     title: 'Canales Online',
     items: [

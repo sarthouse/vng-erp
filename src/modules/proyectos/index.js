@@ -1,0 +1,8 @@
+export { PROYECTOS_MODELS } from './models.js';
+export * as tareaSvc from './services/tareaService.js';
+export * as proyectoSvc from './services/proyectoService.js';
+export * as tiempoSvc from './services/tiempoService.js';
+
+import { handleTareaRoutes, handleProyectoRoutes } from './routes/proyectoRoutes.js';
+
+export const routeHandlers = [handleTareaRoutes, handleProyectoRoutes];

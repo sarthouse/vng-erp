@@ -51,6 +51,9 @@ export const ALL_PERMISSIONS = [
   { key: 'contabilidad.editar', label: 'Contabilidad · Asientos y Plan de Cuentas' },
   { key: 'rrhh.ver', label: 'RRHH / Nómina · Ver' },
   { key: 'rrhh.editar', label: 'RRHH / Nómina · Editar y Liquidar' },
+  { key: 'proyectos.ver', label: 'Proyectos · Ver proyectos, hitos y horas' },
+  { key: 'proyectos.editar', label: 'Proyectos · Editar proyectos y registrar horas' },
+  { key: 'proyectos.informes', label: 'Proyectos · Informes y documentos' },
   { key: 'sistema.config', label: 'Sistema · Configuración' },
   { key: 'sistema.usuarios', label: 'Sistema · Usuarios y Grupos' },
 ];

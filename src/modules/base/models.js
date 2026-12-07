@@ -219,37 +219,6 @@ export const BASE_MODELS = {
     indexes: [{ name: 'idx_adjuntos_entidad', columns: ['entidad_tipo', 'entidad_id'] }],
   },
 
-  tareas: {
-    table: 'tareas',
-    defaultOrder: 'orden ASC, id DESC',
-    audit: true,
-    fields: {
-      titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
-      descripcion: { type: 'TEXT', default: '' },
-      estado: {
-        type: 'TEXT',
-        notNull: true,
-        default: 'Pendiente',
-        enum: ['Pendiente', 'En Proceso', 'En Revisión', 'Completada', 'Cancelada'],
-      },
-      prioridad: {
-        type: 'TEXT',
-        notNull: true,
-        default: 'Media',
-        enum: ['Baja', 'Media', 'Alta', 'Urgente'],
-      },
-      fecha_inicio: { type: 'TEXT', default: '' },
-      fecha_vencimiento: { type: 'TEXT', default: '' },
-      responsable_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
-      contacto_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'SET NULL' },
-      referencia_tipo: { type: 'TEXT', default: '' },
-      referencia_id: { type: 'INTEGER' },
-      orden: { type: 'INTEGER', notNull: true, default: 0 },
-      completada_en: { type: 'TEXT' },
-    },
-    indexes: [{ name: 'idx_tareas_estado_resp', columns: ['estado', 'responsable_id', 'fecha_vencimiento'] }],
-  },
-
   custom_field_defs: {
     table: 'custom_field_defs',
     defaultOrder: 'entidad ASC, orden ASC, id ASC',

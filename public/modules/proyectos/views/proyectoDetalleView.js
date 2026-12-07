@@ -1,0 +1,522 @@
+import { api, toast } from '../../../lib/api.js';
+import { ESTADOS_PROYECTO, ESTADOS_HITO, ESTADOS_TAREA } from '../../../lib/ssotConstants.js';
+import { esc, fmtDate, fmtMoney, fmtNum, renderActionBtn } from '../../../lib/format.js';
+import { mountRichEditor } from '../../../lib/engine/richEditorEngine.js';
+import { navigate } from '../../../router.js';
+import {
+  mountDetailView,
+  renderDataTable,
+  renderKanbanBoard,
+  renderGanttChart,
+  createModal,
+  showConfirmModal,
+} from '../../../lib/engine/index.js';
+
+const ESTADOS_TAREA_LIST = [
+  ESTADOS_TAREA.PENDIENTE,
+  ESTADOS_TAREA.EN_PROCESO,
+  ESTADOS_TAREA.EN_REVISION,
+  ESTADOS_TAREA.COMPLETADA,
+  ESTADOS_TAREA.CANCELADA,
+];
+const PRIORIDADES = ['Baja', 'Media', 'Alta', 'Urgente'];
+const NEXT_ESTADOS_PROYECTO = {
+  [ESTADOS_PROYECTO.PLANIFICADO]: [ESTADOS_PROYECTO.EN_CURSO, ESTADOS_PROYECTO.CANCELADO],
+  [ESTADOS_PROYECTO.EN_CURSO]: [ESTADOS_PROYECTO.EN_PAUSA, ESTADOS_PROYECTO.COMPLETADO, ESTADOS_PROYECTO.CANCELADO],
+  [ESTADOS_PROYECTO.EN_PAUSA]: [ESTADOS_PROYECTO.EN_CURSO, ESTADOS_PROYECTO.CANCELADO],
+  [ESTADOS_PROYECTO.COMPLETADO]: [ESTADOS_PROYECTO.EN_CURSO],
+  [ESTADOS_PROYECTO.CANCELADO]: [ESTADOS_PROYECTO.PLANIFICADO],
+};
+
+export async function renderProyectoDetalleView(proyectoId) {
+  const root = document.getElementById('app-view');
+  const id = Number(proyectoId);
+  const responsables = await api('/api/tareas/responsables').catch(() => []);
+
+  const draw = async () => {
+    const [pry, tareas, tiempos] = await Promise.all([
+      api(`/api/proyectos/${id}`).catch(() => null),
+      api(`/api/tareas?proyecto_id=${id}`).catch(() => []),
+      api(`/api/proyecto-tiempos?proyecto_id=${id}`).catch(() => []),
+    ]);
+
+    if (!pry) {
+      root.innerHTML = '<div class="card"><h2>Proyecto no encontrado</h2><a class="btn" href="/proyectos" data-link>Volver al listado</a></div>';
+      return;
+    }
+
+    const hitos = pry.hitos || [];
+
+    const openHitoModal = (hito = null) => {
+      const isEdit = Boolean(hito?.id);
+      createModal({
+        title: isEdit ? 'Editar Hito' : 'Nuevo Hito',
+        size: 'md',
+        bodyHtml: `
+          <form id="form-hito-modal" class="form-grid">
+            <label class="full">
+              <span>Nombre *</span>
+              <input type="text" name="nombre" required value="${esc(hito?.nombre || '')}" placeholder="Ej: Entrega Fase 1" />
+            </label>
+            <label>
+              <span>Fecha Objetivo</span>
+              <input type="date" name="fecha_objetivo" value="${esc(hito?.fecha_objetivo || '')}" />
+            </label>
+            <label>
+              <span>Orden</span>
+              <input type="number" name="orden" value="${esc(hito?.orden ?? hitos.length + 1)}" />
+            </label>
+            <label class="full">
+              <span>Descripción</span>
+              <textarea name="descripcion" rows="2">${esc(hito?.descripcion || '')}</textarea>
+            </label>
+          </form>
+        `,
+        footerHtml: `
+          <div class="actions">
+            <button type="button" class="btn" data-ve-cancel>Cancelar</button>
+            <button type="submit" form="form-hito-modal" class="btn btn-primary">${isEdit ? 'Guardar' : 'Crear Hito'}</button>
+          </div>
+        `,
+        onMount: (el, cleanup) => {
+          el.querySelector('[data-ve-cancel]')?.addEventListener('click', cleanup);
+          el.querySelector('input[name="nombre"]')?.focus();
+          el.querySelector('#form-hito-modal')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const payload = {
+              nombre: fd.get('nombre'),
+              fecha_objetivo: fd.get('fecha_objetivo') || '',
+              orden: Number(fd.get('orden') || 0),
+              descripcion: fd.get('descripcion') || '',
+            };
+            try {
+              if (isEdit) await api(`/api/proyectos/hitos/${hito.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+              else await api(`/api/proyectos/${id}/hitos`, { method: 'POST', body: JSON.stringify(payload) });
+              toast(isEdit ? 'Hito actualizado' : 'Hito creado');
+              cleanup();
+              await draw();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          });
+        },
+      });
+    };
+
+    const openTareaModal = (tarea = null, defaultEstado = ESTADOS_TAREA.PENDIENTE) => {
+      const isEdit = Boolean(tarea?.id);
+      const hoy = new Date().toISOString().slice(0, 10);
+      const otrasTareas = tareas.filter(t => !isEdit || t.id !== tarea.id);
+      let descEditor = null;
+
+      createModal({
+        title: isEdit ? 'Editar Tarea' : 'Nueva Tarea del Proyecto',
+        size: 'lg',
+        bodyHtml: `
+          <form id="form-pry-tarea" class="form-grid">
+            <label class="full">
+              <span>Título *</span>
+              <input type="text" name="titulo" required value="${esc(tarea?.titulo || '')}" />
+            </label>
+            <label>
+              <span>Estado</span>
+              <select name="estado">
+                ${ESTADOS_TAREA_LIST.map(e => `<option value="${e}" ${(tarea?.estado || defaultEstado) === e ? 'selected' : ''}>${e}</option>`).join('')}
+              </select>
+            </label>
+            <label>
+              <span>Prioridad</span>
+              <select name="prioridad">
+                ${PRIORIDADES.map(p => `<option value="${p}" ${(tarea?.prioridad || 'Media') === p ? 'selected' : ''}>${p}</option>`).join('')}
+              </select>
+            </label>
+            <label>
+              <span>Hito</span>
+              <select name="hito_id">
+                <option value="">-- Sin hito --</option>
+                ${hitos.map(h => `<option value="${h.id}" ${String(tarea?.hito_id || '') === String(h.id) ? 'selected' : ''}>${esc(h.nombre)}</option>`).join('')}
+              </select>
+            </label>
+            <label>
+              <span>Responsable</span>
+              <select name="responsable_id">
+                <option value="">-- Sin asignar --</option>
+                ${responsables.map(u => `<option value="${u.id}" ${String(tarea?.responsable_id || '') === String(u.id) ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}
+              </select>
+            </label>
+            <label>
+              <span>Tarea Padre (subtarea de)</span>
+              <select name="parent_tarea_id">
+                <option value="">-- Tarea principal --</option>
+                ${otrasTareas.map(t => `<option value="${t.id}" ${String(tarea?.parent_tarea_id || '') === String(t.id) ? 'selected' : ''}>${esc(t.titulo)}</option>`).join('')}
+              </select>
+            </label>
+            <label>
+              <span>Bloqueada por</span>
+              <select name="bloqueada_por_id">
+                <option value="">-- Sin dependencia --</option>
+                ${otrasTareas.map(t => `<option value="${t.id}" ${String(tarea?.bloqueada_por_id || '') === String(t.id) ? 'selected' : ''}>${esc(t.titulo)}</option>`).join('')}
+              </select>
+            </label>
+            <label>
+              <span>Fecha Inicio</span>
+              <input type="date" name="fecha_inicio" value="${esc(tarea?.fecha_inicio || hoy)}" />
+            </label>
+            <label>
+              <span>Fecha Vencimiento</span>
+              <input type="date" name="fecha_vencimiento" value="${esc(tarea?.fecha_vencimiento || '')}" />
+            </label>
+            <label>
+              <span>Horas Estimadas</span>
+              <input type="number" step="0.5" min="0" name="horas_estimadas" value="${esc(tarea?.horas_estimadas ?? 0)}" />
+            </label>
+            <div class="full">
+              <span class="field-title">Descripción</span>
+              <div id="pry-tarea-desc"></div>
+            </div>
+          </form>
+        `,
+        footerHtml: `
+          <div class="sx-dc0d28">
+            <div>${isEdit ? '<button type="button" id="btn-pry-tarea-del" class="btn btn-danger">Eliminar</button>' : ''}</div>
+            <div class="actions">
+              <button type="button" class="btn" data-ve-cancel>Cancelar</button>
+              <button type="submit" form="form-pry-tarea" class="btn btn-primary">${isEdit ? 'Guardar' : 'Crear Tarea'}</button>
+            </div>
+          </div>
+        `,
+        onMount: (el, cleanup) => {
+          descEditor = mountRichEditor(el.querySelector('#pry-tarea-desc'), { value: tarea?.descripcion || '' });
+          el.querySelector('[data-ve-cancel]')?.addEventListener('click', cleanup);
+          el.querySelector('input[name="titulo"]')?.focus();
+
+          el.querySelector('#btn-pry-tarea-del')?.addEventListener('click', async () => {
+            if (!(await showConfirmModal(`¿Eliminar "${tarea.titulo}"?`))) return;
+            await api(`/api/tareas/${tarea.id}`, { method: 'DELETE' });
+            toast('Tarea eliminada');
+            cleanup();
+            await draw();
+          });
+
+          el.querySelector('#form-pry-tarea')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const payload = {
+              proyecto_id: id,
+              titulo: fd.get('titulo'),
+              estado: fd.get('estado'),
+              prioridad: fd.get('prioridad'),
+              hito_id: fd.get('hito_id') ? Number(fd.get('hito_id')) : null,
+              responsable_id: fd.get('responsable_id') ? Number(fd.get('responsable_id')) : null,
+              parent_tarea_id: fd.get('parent_tarea_id') ? Number(fd.get('parent_tarea_id')) : null,
+              bloqueada_por_id: fd.get('bloqueada_por_id') ? Number(fd.get('bloqueada_por_id')) : null,
+              fecha_inicio: fd.get('fecha_inicio') || '',
+              fecha_vencimiento: fd.get('fecha_vencimiento') || '',
+              horas_estimadas: Number(fd.get('horas_estimadas') || 0),
+              descripcion: descEditor ? descEditor.getHtml() : '',
+            };
+            try {
+              if (isEdit) await api(`/api/tareas/${tarea.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+              else await api('/api/tareas', { method: 'POST', body: JSON.stringify(payload) });
+              toast(isEdit ? 'Tarea actualizada' : 'Tarea creada');
+              cleanup();
+              await draw();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          });
+        },
+      });
+    };
+
+    const openTiempoModal = () => {
+      if (!tareas.length) { toast('Creá primero al menos una tarea en el proyecto', true); return; }
+      const hoy = new Date().toISOString().slice(0, 10);
+      createModal({
+        title: 'Registrar Parte de Horas',
+        size: 'md',
+        bodyHtml: `
+          <form id="form-pry-tiempo" class="form-grid">
+            <label class="full">
+              <span>Tarea *</span>
+              <select name="tarea_id" required>
+                ${tareas.map(t => `<option value="${t.id}">${esc(t.titulo)}</option>`).join('')}
+              </select>
+            </label>
+            <label>
+              <span>Fecha</span>
+              <input type="date" name="fecha" required value="${hoy}" />
+            </label>
+            <label>
+              <span>Minutos *</span>
+              <input type="number" name="minutos" min="1" max="1440" required value="60" />
+            </label>
+            <label class="full">
+              <span>Descripción</span>
+              <input type="text" name="descripcion" placeholder="Detalle del trabajo realizado..." />
+            </label>
+            <label class="full">
+              <input type="checkbox" name="facturable" value="1" />
+              <span>Facturable</span>
+            </label>
+          </form>
+        `,
+        footerHtml: `
+          <div class="actions">
+            <button type="button" class="btn" data-ve-cancel>Cancelar</button>
+            <button type="submit" form="form-pry-tiempo" class="btn btn-primary">Guardar Horas</button>
+          </div>
+        `,
+        onMount: (el, cleanup) => {
+          el.querySelector('[data-ve-cancel]')?.addEventListener('click', cleanup);
+          el.querySelector('#form-pry-tiempo')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            try {
+              await api('/api/proyecto-tiempos', {
+                method: 'POST',
+                body: JSON.stringify({
+                  tarea_id: Number(fd.get('tarea_id')),
+                  fecha: fd.get('fecha'),
+                  minutos: Number(fd.get('minutos')),
+                  descripcion: fd.get('descripcion') || '',
+                  facturable: fd.get('facturable') === '1',
+                }),
+              });
+              toast('Parte de horas registrado');
+              cleanup();
+              await draw();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          });
+        },
+      });
+    };
+
+    const nextEstados = NEXT_ESTADOS_PROYECTO[pry.estado] || [];
+    const estadoActions = nextEstados.map(est => ({
+      label: `Pasar a ${est}`,
+      primary: est === ESTADOS_PROYECTO.EN_CURSO || est === ESTADOS_PROYECTO.COMPLETADO,
+      danger: est === ESTADOS_PROYECTO.CANCELADO,
+      onClick: async () => {
+        if (est === ESTADOS_PROYECTO.CANCELADO && !(await showConfirmModal(`¿Cancelar el proyecto "${pry.nombre}"?`))) return;
+        try {
+          await api(`/api/proyectos/${id}`, { method: 'PUT', body: JSON.stringify({ estado: est }) });
+          toast(`Proyecto en estado "${est}"`);
+          await draw();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      },
+    }));
+
+    mountDetailView(root, {
+      breadcrumbs: [
+        { label: 'Proyectos', href: '/proyectos' },
+        { label: pry.codigo },
+      ],
+      title: pry.nombre,
+      subtitle: `${pry.codigo} · ${pry.responsable_nombre || 'Sin asignar'}${pry.contacto_nombre ? ` · ${pry.contacto_nombre}` : ''}`,
+      estadoBadge: { label: pry.estado, tone: pry.estado === ESTADOS_PROYECTO.COMPLETADO ? 'success' : (pry.estado === ESTADOS_PROYECTO.CANCELADO ? 'danger' : 'info') },
+      actions: [
+        ...estadoActions,
+        { label: '+ Nueva Tarea', onClick: () => openTareaModal() },
+        { label: 'Volver', onClick: () => navigate('/proyectos') },
+      ],
+      kpis: [
+        { label: 'Avance', value: `${pry.avance_pct || 0}% (${pry.tareas_completadas || 0}/${pry.tareas_total || 0})`, tone: 'success' },
+        { label: 'Atrasadas', value: String(pry.tareas_atrasadas || 0), tone: pry.tareas_atrasadas ? 'danger' : '' },
+        { label: 'Horas Reales / Est.', value: `${fmtNum(pry.horas_reales || 0, 1)} / ${fmtNum(pry.horas_estimadas || 0, 1)} h` },
+        { label: 'Facturables', value: `${fmtNum(pry.horas_facturables || 0, 1)} h`, tone: 'info' },
+      ],
+      meta: { entidadTipo: 'proyecto', entidadId: id },
+      tabs: [
+        {
+          id: 'resumen',
+          label: 'Resumen y Hitos',
+          badge: hitos.length,
+          html: `
+            <div class="card">
+              <div class="card-header"><h2>Datos del Proyecto</h2></div>
+              <div class="kv-grid">
+                <div><span class="muted">Inicio</span><strong>${pry.fecha_inicio ? fmtDate(pry.fecha_inicio) : '-'}</strong></div>
+                <div><span class="muted">Entrega Est.</span><strong>${pry.fecha_fin_estimada ? fmtDate(pry.fecha_fin_estimada) : '-'}</strong></div>
+                <div><span class="muted">Presupuesto Horas</span><strong>${fmtNum(pry.presupuesto_horas || 0, 1)} h</strong></div>
+                <div><span class="muted">Presupuesto ($)</span><strong>${fmtMoney(pry.presupuesto_monto || 0)}</strong></div>
+              </div>
+              ${pry.descripcion ? `<p class="muted">${esc(pry.descripcion)}</p>` : ''}
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <h2>Hitos</h2>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-nuevo-hito">+ Nuevo Hito</button>
+              </div>
+              <div id="pry-hitos-table"></div>
+            </div>
+          `,
+          onMount: (panel) => {
+            panel.querySelector('#btn-nuevo-hito')?.addEventListener('click', () => openHitoModal());
+            renderDataTable(panel.querySelector('#pry-hitos-table'), {
+              tableKey: `pry_hitos_${id}`,
+              emptyText: 'Sin hitos cargados todavía.',
+              rows: hitos,
+              columns: [
+                { key: 'nombre', label: 'Hito', render: (h) => `<strong>${esc(h.nombre)}</strong>` },
+                { key: 'fecha_objetivo', label: 'Fecha Objetivo', render: (h) => (h.fecha_objetivo ? fmtDate(h.fecha_objetivo) : '-') },
+                { key: 'avance_pct', label: 'Avance', align: 'right', render: (h) => `${h.tareas_completadas}/${h.tareas_total} (${h.avance_pct}%)` },
+                {
+                  key: 'estado',
+                  label: 'Estado',
+                  render: (h) => `<span class="badge ${h.estado === ESTADOS_HITO.COMPLETADO ? 'badge-ok' : 'badge-muted'}">${esc(h.estado)}</span>`,
+                },
+                {
+                  key: 'acciones',
+                  label: '',
+                  align: 'right',
+                  render: (h) => `
+                    <div class="actions">
+                      ${renderActionBtn({
+                        icon: 'confirm',
+                        title: h.estado === ESTADOS_HITO.COMPLETADO ? 'Reabrir hito' : 'Marcar completado',
+                        variant: 'success',
+                        attrs: { 'data-hito-toggle': h.id },
+                      })}
+                      ${renderActionBtn({ icon: 'edit', title: 'Editar hito', attrs: { 'data-hito-edit': h.id } })}
+                      ${renderActionBtn({ icon: 'delete', title: 'Eliminar hito', variant: 'danger', attrs: { 'data-hito-del': h.id } })}
+                    </div>
+                  `,
+                },
+              ],
+            });
+            panel.querySelectorAll('[data-hito-toggle]').forEach(btn => {
+              btn.addEventListener('click', async () => {
+                const h = hitos.find(x => String(x.id) === btn.dataset.hitoToggle);
+                if (!h) return;
+                const next = h.estado === ESTADOS_HITO.COMPLETADO ? ESTADOS_HITO.PENDIENTE : ESTADOS_HITO.COMPLETADO;
+                await api(`/api/proyectos/hitos/${h.id}`, { method: 'PUT', body: JSON.stringify({ estado: next }) });
+                await draw();
+              });
+            });
+            panel.querySelectorAll('[data-hito-edit]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                const h = hitos.find(x => String(x.id) === btn.dataset.hitoEdit);
+                if (h) openHitoModal(h);
+              });
+            });
+            panel.querySelectorAll('[data-hito-del]').forEach(btn => {
+              btn.addEventListener('click', async () => {
+                const h = hitos.find(x => String(x.id) === btn.dataset.hitoDel);
+                if (!h || !(await showConfirmModal(`¿Eliminar el hito "${h.nombre}"?`))) return;
+                await api(`/api/proyectos/hitos/${h.id}`, { method: 'DELETE' });
+                await draw();
+              });
+            });
+          },
+        },
+        {
+          id: 'kanban',
+          label: 'Tablero Kanban',
+          badge: tareas.length,
+          html: '<div id="pry-kanban-host"></div>',
+          onMount: (panel) => {
+            renderKanbanBoard(panel.querySelector('#pry-kanban-host'), {
+              columns: ESTADOS_TAREA_LIST.map(est => ({ key: est, label: est })),
+              items: tareas,
+              getColumnKey: (t) => t.estado,
+              getItemId: (t) => t.id,
+              renderCard: (t) => `
+                <div class="kanban-card-title"><strong>${esc(t.titulo)}</strong></div>
+                <div class="kanban-card-meta">
+                  <span>${esc(t.responsable_nombre || 'Sin asignar')}</span>
+                  ${t.horas_estimadas || t.horas_reales ? `<span>${fmtNum(t.horas_reales || 0, 1)}/${fmtNum(t.horas_estimadas || 0, 1)}h</span>` : ''}
+                </div>
+                ${t.hito_nombre ? `<div class="muted">${esc(t.hito_nombre)}</div>` : ''}
+              `,
+              onCardClick: (t) => openTareaModal(t),
+              onMove: async (itemId, newEstado) => {
+                try {
+                  await api(`/api/tareas/${itemId}`, { method: 'PUT', body: JSON.stringify({ estado: newEstado }) });
+                  await draw();
+                } catch (err) {
+                  toast(err.message, true);
+                  await draw();
+                }
+              },
+              onQuickAdd: (colKey) => openTareaModal(null, colKey),
+            });
+          },
+        },
+        {
+          id: 'gantt',
+          label: 'Cronograma Gantt',
+          html: '<div class="card"><div id="pry-gantt-host"></div></div>',
+          onMount: (panel) => {
+            const ganttItems = tareas
+              .filter(t => t.fecha_inicio || t.fecha_vencimiento)
+              .map(t => ({
+                id: t.id,
+                label: t.titulo,
+                startDate: t.fecha_inicio || t.fecha_vencimiento,
+                endDate: t.fecha_vencimiento || t.fecha_inicio,
+                progress: t.estado === ESTADOS_TAREA.COMPLETADA ? 100 : (t.estado === ESTADOS_TAREA.EN_PROCESO ? 50 : 0),
+                tone: t.estado === ESTADOS_TAREA.COMPLETADA ? 'success' : 'info',
+                raw: t,
+              }));
+            renderGanttChart(panel.querySelector('#pry-gantt-host'), {
+              items: ganttItems,
+              onItemClick: (it) => openTareaModal(it.raw),
+            });
+          },
+        },
+        {
+          id: 'horas',
+          label: 'Partes de Horas',
+          badge: tiempos.length,
+          html: `
+            <div class="card">
+              <div class="card-header">
+                <h2>Registro de Horas</h2>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-nuevo-parte">+ Registrar Horas</button>
+              </div>
+              <div id="pry-horas-table"></div>
+            </div>
+          `,
+          onMount: (panel) => {
+            panel.querySelector('#btn-nuevo-parte')?.addEventListener('click', openTiempoModal);
+            renderDataTable(panel.querySelector('#pry-horas-table'), {
+              tableKey: `pry_horas_${id}`,
+              emptyText: 'Sin partes de horas registrados.',
+              rows: tiempos,
+              columns: [
+                { key: 'fecha', label: 'Fecha', render: (r) => fmtDate(r.fecha) },
+                { key: 'tarea_titulo', label: 'Tarea' },
+                { key: 'usuario_nombre', label: 'Usuario' },
+                { key: 'descripcion', label: 'Detalle' },
+                { key: 'facturable', label: 'Facturable', render: (r) => (r.facturable ? '<span class="badge badge-ok">Sí</span>' : '<span class="badge badge-muted">No</span>') },
+                { key: 'minutos', label: 'Duración', align: 'right', render: (r) => `${fmtNum(r.minutos / 60, 2)} h (${r.minutos}m)` },
+                {
+                  key: 'acciones',
+                  label: '',
+                  align: 'right',
+                  render: (r) => renderActionBtn({ icon: 'delete', title: 'Eliminar parte', variant: 'danger', attrs: { 'data-parte-del': r.id } }),
+                },
+              ],
+            });
+            panel.querySelectorAll('[data-parte-del]').forEach(btn => {
+              btn.addEventListener('click', async () => {
+                if (!(await showConfirmModal('¿Eliminar este parte de horas?'))) return;
+                await api(`/api/proyecto-tiempos/${btn.dataset.parteDel}`, { method: 'DELETE' });
+                toast('Parte eliminado');
+                await draw();
+              });
+            });
+          },
+        },
+      ],
+    });
+  };
+
+  await draw();
+}

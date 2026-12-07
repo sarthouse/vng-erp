@@ -1,0 +1,133 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import { MODELS } from '../src/db/models.js';
+import { BaseRepository } from '../src/core/BaseRepository.js';
+import { runWithEmpresa } from '../src/core/empresaContext.js';
+import * as authSvc from '../src/modules/base/services/authService.js';
+import { ProyectoService, PROYECTO_SM } from '../src/modules/proyectos/services/proyectoService.js';
+import { TareaService } from '../src/modules/proyectos/services/tareaService.js';
+import { TiempoService } from '../src/modules/proyectos/services/tiempoService.js';
+
+async function withIsolatedDb(fn) {
+  const dbName = `test_proyectos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  initDb(dbName);
+  try {
+    return await runWithDatabase(dbName, () => fn());
+  } finally {
+    closeConnection(dbName);
+    for (const ext of ['', '-shm', '-wal']) {
+      try { fs.rmSync(`${getDbPath(dbName)}${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* lock transitorio en Windows */ }
+    }
+  }
+}
+
+const mk = () => {
+  const tareas = new TareaService();
+  return { proyectos: new ProyectoService(), tareas, tiempos: new TiempoService({ tareaService: tareas }) };
+};
+
+test('Proyectos: CRUD, código automático, unicidad y máquina de estados PROYECTO_SM', async () => {
+  await withIsolatedDb(() => {
+    const { proyectos } = mk();
+    const id = proyectos.createProyecto({ nombre: 'Lanzamiento Otoño', tipo: 'lanzamiento', presupuesto_horas: 100 });
+    const p = proyectos.getProyecto(id);
+    assert.match(p.codigo, /^PRY-\d{4}-001$/);
+    assert.equal(p.estado, 'Planificado');
+    assert.equal(proyectos.getProyecto(proyectos.createProyecto({ nombre: 'Segundo' })).codigo.endsWith('-002'), true);
+    assert.throws(() => proyectos.createProyecto({ nombre: 'Dup', codigo: p.codigo }), /Ya existe un proyecto/);
+    assert.throws(() => proyectos.createProyecto({ nombre: '  ' }), /nombre del proyecto es obligatorio/);
+
+    assert.throws(() => proyectos.updateProyecto(id, { estado: 'Completado' }), /Transición inválida/);
+    proyectos.updateProyecto(id, { estado: 'En Curso' });
+    proyectos.updateProyecto(id, { estado: 'Completado' });
+    assert.ok(proyectos.getProyecto(id).fecha_fin_real);
+    proyectos.updateProyecto(id, { estado: 'En Curso' });
+    assert.equal(proyectos.getProyecto(id).fecha_fin_real, '');
+    assert.equal(PROYECTO_SM.canTransition('Cancelado', 'Completado'), false);
+  });
+});
+
+test('Proyectos: hitos con avance, tareas con subtareas y bloqueo por dependencia', async () => {
+  await withIsolatedDb(() => {
+    const { proyectos, tareas } = mk();
+    const pid = proyectos.createProyecto({ nombre: 'ERP Cliente' });
+    const hid = proyectos.createHito(pid, { nombre: 'Relevamiento', fecha_objetivo: '2026-12-31' });
+
+    const t1 = tareas.createTarea({ titulo: 'Entrevistas', proyecto_id: pid, hito_id: hid, horas_estimadas: 8 });
+    const sub = tareas.createTarea({ titulo: 'Entrevista gerencia', parent_tarea_id: t1 });
+    assert.equal(tareas.getTareaById(sub).proyecto_id, pid, 'la subtarea hereda el proyecto del padre');
+    const t2 = tareas.createTarea({ titulo: 'Informe', proyecto_id: pid, hito_id: hid, bloqueada_por_id: t1 });
+
+    assert.throws(() => tareas.updateTarea(t2, { estado: 'En Proceso' }), /bloqueada/);
+    assert.throws(() => tareas.updateTarea(t1, { estado: 'Completada' }), /subtarea/);
+    assert.throws(() => tareas.updateTarea(t1, { parent_tarea_id: sub }), /ciclo/);
+    assert.throws(() => tareas.updateTarea(t1, { bloqueada_por_id: t1 }), /sí misma/);
+    assert.throws(() => tareas.createTarea({ titulo: 'X', proyecto_id: 9999 }), /proyecto indicado no existe/);
+
+    tareas.updateTarea(sub, { estado: 'Completada' });
+    tareas.updateTarea(t1, { estado: 'Completada' });
+    tareas.updateTarea(t2, { estado: 'En Proceso' });
+
+    const hito = proyectos.listHitos(pid)[0];
+    assert.equal(hito.tareas_total, 2);
+    assert.equal(hito.tareas_completadas, 1);
+    assert.equal(hito.avance_pct, 50);
+    const resumen = proyectos.getProyecto(pid);
+    assert.equal(resumen.tareas_total, 3);
+    assert.equal(resumen.avance_pct, 67);
+    assert.equal(tareas.listTareas({ proyecto_id: pid, parent_tarea_id: 'raiz' }).length, 2);
+    assert.throws(() => proyectos.deleteProyecto(pid), /Cancelalo/);
+  });
+});
+
+test('Proyectos: partes de horas acumulan horas_reales, validan límites y alimentan "Mi Día"', async () => {
+  await withIsolatedDb(() => {
+    const admin = authSvc.setupInitialAdmin({ username: 'admin_pry', nombre: 'Admin Proyectos', password: 'Password123!' });
+    const uid = admin.user.id;
+    const { proyectos, tareas, tiempos } = mk();
+    const pid = proyectos.createProyecto({ nombre: 'Soporte', presupuesto_horas: 10 });
+    const ayer = '2020-01-01';
+    const tid = tareas.createTarea({ titulo: 'Ajustar reportes', proyecto_id: pid, responsable_id: uid, fecha_vencimiento: ayer });
+
+    tiempos.registrarTiempo({ tarea_id: tid, minutos: 90, facturable: true });
+    const t2 = tiempos.registrarTiempo({ tarea_id: tid, minutos: 30 });
+    assert.equal(tareas.getTareaById(tid).horas_reales, 2);
+    assert.throws(() => tiempos.registrarTiempo({ tarea_id: tid, minutos: 0 }), /mayores a cero/);
+    assert.throws(() => tiempos.registrarTiempo({ tarea_id: tid, minutos: 2000 }), /24 horas/);
+    assert.throws(() => tiempos.registrarTiempo({ tarea_id: 9999, minutos: 10 }), /no existe/);
+
+    const p = proyectos.getProyecto(pid);
+    assert.equal(p.horas_reales, 2);
+    assert.equal(p.horas_facturables, 1.5);
+    assert.equal(p.consumo_presupuesto_pct, 20);
+    assert.equal(p.tareas_atrasadas, 1);
+
+    tiempos.deleteTiempo(t2);
+    assert.equal(tareas.getTareaById(tid).horas_reales, 1.5);
+
+    const miDia = tareas.listTareas({ mi_dia: true, usuario_id: uid });
+    assert.equal(miDia.length, 1, 'la tarea vencida del usuario aparece en Mi Día');
+    assert.equal(tareas.listTareas({ mi_dia: true, usuario_id: uid + 99 }).length, 0);
+  });
+});
+
+test('Proyectos: aislamiento multiempresa de proyectos, hitos y partes de horas', async () => {
+  await withIsolatedDb(() => {
+    const empresaRepo = new BaseRepository({ model: MODELS.empresas });
+    const emp2 = empresaRepo.create({ nombre: 'Emp 2', razon_social: 'Emp 2', cuit: '30711111119', condicion_iva: 'responsable_inscripto', activa: 1 });
+    const { proyectos } = mk();
+
+    const idEmp1 = runWithEmpresa(1, () => proyectos.createProyecto({ nombre: 'Solo Emp 1', codigo: 'PRY-X' }));
+    const idEmp2 = runWithEmpresa(emp2, () => proyectos.createProyecto({ nombre: 'Solo Emp 2', codigo: 'PRY-X' }));
+    assert.notEqual(idEmp1, idEmp2, 'el mismo código se admite en empresas distintas');
+
+    runWithEmpresa(emp2, () => {
+      assert.equal(proyectos.listProyectos().length, 1);
+      assert.equal(proyectos.getProyecto(idEmp1), null);
+      assert.throws(() => proyectos.createHito(idEmp1, { nombre: 'Intruso' }), /no existe/);
+    });
+  });
+});

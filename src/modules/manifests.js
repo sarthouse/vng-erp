@@ -14,6 +14,7 @@ import { CRM_MODELS } from './crm/models.js';
 import { ETIQUETAS_MODELS } from './etiquetas/models.js';
 import { WOO_MODELS } from './woocommerce/models.js';
 import { MELI_MODELS } from './mercadolibre/models.js';
+import { PROYECTOS_MODELS } from './proyectos/models.js';
 
 export function registerCoreManifests(registry = defaultModuleRegistry) {
   if (registry.manifests.size > 0) return registry;
@@ -42,16 +43,6 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     routePrefixes: ['/api/config', '/api/custom-fields', '/api/uploads', '/api/notas', '/api/adjuntos'],
   });
   registry.register({
-    id: 'base-tareas',
-    name: 'Tareas Contextuales',
-    category: 'Base',
-    description: 'Seguimiento de tareas vinculadas a pedidos, órdenes, contactos o comprobantes.',
-    kind: MODULE_KINDS.BASE,
-    requires: ['base-auth'],
-    models: { tareas: BASE_MODELS.tareas },
-    routePrefixes: ['/api/tareas'],
-  });
-  registry.register({
     id: 'contactos',
     name: 'Contactos y Jurisdicciones',
     category: 'Base',
@@ -64,6 +55,17 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
   });
 
   // Capa 2: Módulos Operativos separados
+  registry.register({
+    id: 'proyectos',
+    name: 'Proyectos y Productividad',
+    category: 'Operación',
+    description: 'Proyectos, hitos, tareas con subtareas y dependencias, partes de horas y Mi Día.',
+    kind: MODULE_KINDS.APP,
+    requires: ['base-auth', 'base-config', 'contactos'],
+    models: PROYECTOS_MODELS,
+    permissions: ['proyectos.ver', 'proyectos.editar', 'proyectos.informes'],
+    routePrefixes: ['/api/proyectos', '/api/tareas', '/api/proyecto-tiempos'],
+  });
   registry.register({
     id: 'inventario',
     name: 'Inventario, Catálogo y Stock',

@@ -11,6 +11,7 @@ import { registerAfipFrontend } from './afip/index.js';
 import { registerRrhhFrontend } from './rrhh/index.js';
 import { registerPosFrontend } from './pos/index.js';
 import { registerCrmFrontend } from './crm/index.js';
+import { registerProyectosFrontend } from './proyectos/index.js';
 import { registerWoocommerceFrontend } from './woocommerce/index.js';
 import { registerMercadolibreFrontend } from './mercadolibre/index.js';
 
@@ -28,6 +29,7 @@ export function registerFrontendModules(registry, addRoute, helpers = {}) {
   registerRrhhFrontend(registry, addRoute, helpers);
   registerPosFrontend(registry, addRoute, helpers);
   registerCrmFrontend(registry, addRoute, helpers);
+  registerProyectosFrontend(registry, addRoute, helpers);
   registerWoocommerceFrontend(registry, addRoute, helpers);
   registerMercadolibreFrontend(registry, addRoute, helpers);
   registry.register({ id: 'etiquetas-spool', label: 'Etiquetas e Impresión Térmica', kind: 'app' });
