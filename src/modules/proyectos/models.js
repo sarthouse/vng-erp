@@ -140,4 +140,35 @@ export const PROYECTOS_MODELS = {
       { name: 'idx_eventos_resp_fecha', columns: ['responsable_id', 'fecha_inicio'] },
     ],
   },
+
+  proyecto_documentos: {
+    table: 'proyecto_documentos',
+    defaultOrder: 'id DESC',
+    audit: true,
+    fields: {
+      proyecto_id: { type: 'INTEGER', references: 'proyectos(id)', onDelete: 'CASCADE' },
+      parent_id: { type: 'INTEGER', references: 'proyecto_documentos(id)', onDelete: 'SET NULL' },
+      tipo: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'articulo',
+        enum: ['informe', 'articulo', 'minuta', 'guia'],
+      },
+      titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
+      contenido_html: { type: 'TEXT', default: '' },
+      metricas_json: { type: 'TEXT', default: '{}' },
+      periodo_desde: { type: 'TEXT', default: '' },
+      periodo_hasta: { type: 'TEXT', default: '' },
+      estado: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'Borrador',
+        enum: ['Borrador', 'Publicado'],
+      },
+    },
+    indexes: [
+      { name: 'idx_doc_pry_tipo', columns: ['proyecto_id', 'tipo', 'estado'] },
+      { name: 'idx_doc_parent', columns: ['parent_id'] },
+    ],
+  },
 };

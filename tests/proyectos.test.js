@@ -11,6 +11,8 @@ import { ProyectoService, PROYECTO_SM } from '../src/modules/proyectos/services/
 import { TareaService } from '../src/modules/proyectos/services/tareaService.js';
 import { TiempoService } from '../src/modules/proyectos/services/tiempoService.js';
 import { ProyectoEventoService } from '../src/modules/proyectos/services/eventoService.js';
+import { ProyectoDocumentoService } from '../src/modules/proyectos/services/documentoService.js';
+import { ProyectoInformePdfService } from '../src/modules/proyectos/print/proyectoInformePdfService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_proyectos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -32,6 +34,7 @@ const mk = () => {
     tareas,
     tiempos: new TiempoService({ tareaService: tareas }),
     eventos: new ProyectoEventoService(),
+    docs: new ProyectoDocumentoService(),
   };
 };
 
@@ -169,5 +172,40 @@ test('Proyectos Fase 2: eventos de calendario, validaciones y calendario unifica
     });
 
     assert.equal(eventos.deleteEvento(evId), true);
+  });
+});
+
+test('Proyectos Fase 3: documentos wiki, snapshot de métricas, sanitización HTML y exportación PDF', async () => {
+  await withIsolatedDb(() => {
+    const empresaRepo = new BaseRepository({ model: MODELS.empresas });
+    const emp2 = empresaRepo.create({ nombre: 'Emp 2', razon_social: 'Emp 2', cuit: '30711111119', condicion_iva: 'responsable_inscripto', activa: 1 });
+    const { proyectos, tareas, tiempos, docs } = mk();
+
+    const pid = proyectos.createProyecto({ nombre: 'Wiki Test', presupuesto_horas: 20 });
+    const tid = tareas.createTarea({ titulo: 'Redactar manual', proyecto_id: pid, estado: 'Completada', horas_estimadas: 4 });
+    tiempos.registrarTiempo({ tarea_id: tid, minutos: 120, facturable: true });
+
+    const artRoot = docs.createDocumento({ proyecto_id: pid, tipo: 'articulo', titulo: 'Manual Raíz', contenido_html: '<p>Hola</p><script>alert(1)</script>' });
+    const artChild = docs.createDocumento({ proyecto_id: pid, parent_id: artRoot, tipo: 'guia', titulo: 'Subguía' });
+    assert.ok(!docs.getDocumento(artRoot).contenido_html.includes('<script'), 'debe sanitizar HTML');
+    assert.throws(() => docs.updateDocumento(artRoot, { parent_id: artChild }), /ciclos/);
+
+    const infId = docs.createDocumento({ proyecto_id: pid, tipo: 'informe', titulo: 'Informe Avance', contenido_html: '<h2>Resumen</h2><ul><li>Hito OK</li></ul>' });
+    const inf = docs.getDocumento(infId);
+    assert.equal(inf.metricas.tareas_total, 1);
+    assert.equal(inf.metricas.horas_reales, 2);
+
+    docs.publicarDocumento(infId);
+    assert.equal(docs.getDocumento(infId).estado, 'Publicado');
+    assert.throws(() => docs.deleteDocumento(infId), /Publicado/);
+
+    const pdfSvc = new ProyectoInformePdfService();
+    const pdfBuf = pdfSvc.render(docs.getDocumento(infId), { nombre: 'Vanguard Test' });
+    assert.ok(Buffer.isBuffer(pdfBuf) && pdfBuf.subarray(0, 5).toString('ascii') === '%PDF-', 'debe generar un PDF válido');
+
+    runWithEmpresa(emp2, () => {
+      assert.equal(docs.listDocumentos().length, 0);
+      assert.equal(docs.getDocumento(infId), null);
+    });
   });
 });

@@ -513,3 +513,15 @@ export const TIPOS_PROYECTO = Object.freeze({
   LANZAMIENTO: 'lanzamiento',
   MEJORA: 'mejora',
 });
+
+export const ESTADOS_DOCUMENTO_PROYECTO = Object.freeze({
+  BORRADOR: 'Borrador',
+  PUBLICADO: 'Publicado',
+});
+
+export const TIPOS_DOCUMENTO_PROYECTO = Object.freeze({
+  INFORME: 'informe',
+  ARTICULO: 'articulo',
+  MINUTA: 'minuta',
+  GUIA: 'guia',
+});

@@ -3,6 +3,9 @@ import { defaultTareaService } from '../services/tareaService.js';
 import { defaultProyectoService } from '../services/proyectoService.js';
 import { defaultTiempoService } from '../services/tiempoService.js';
 import { defaultProyectoEventoService } from '../services/eventoService.js';
+import { defaultProyectoDocumentoService } from '../services/documentoService.js';
+import { defaultProyectoInformePdfService } from '../print/proyectoInformePdfService.js';
+import { getEmpresaConfig } from '../../base/services/configService.js';
 
 const asNumber = (v) => (v ? Number(v) : null);
 
@@ -64,13 +67,74 @@ export async function handleTareaRoutes(req, res, pathname, user = null) {
 }
 
 export async function handleProyectoRoutes(req, res, pathname, user = null) {
-  if (!pathname.startsWith('/api/proyectos') && !pathname.startsWith('/api/proyecto-tiempos') && !pathname.startsWith('/api/proyecto-eventos')) return false;
+  if (!pathname.startsWith('/api/proyectos') && !pathname.startsWith('/api/proyecto-tiempos') && !pathname.startsWith('/api/proyecto-eventos') && !pathname.startsWith('/api/proyecto-documentos')) return false;
   const qs = new URL(req.url, 'http://localhost').searchParams;
   const proyectos = defaultProyectoService;
   const tiempos = defaultTiempoService;
   const eventos = defaultProyectoEventoService;
+  const docs = defaultProyectoDocumentoService;
 
   try {
+    // ---- Documentos e Informes ----
+    if (pathname === '/api/proyecto-documentos/metricas' && req.method === 'GET') {
+      json(res, 200, docs.generarSnapshotMetricas({
+        proyecto_id: asNumber(qs.get('proyecto_id')),
+        periodo_desde: qs.get('periodo_desde') || '',
+        periodo_hasta: qs.get('periodo_hasta') || '',
+      }));
+      return true;
+    }
+    if (pathname === '/api/proyecto-documentos' && req.method === 'GET') {
+      json(res, 200, docs.listDocumentos({
+        proyecto_id: qs.get('proyecto_id') || '',
+        tipo: qs.get('tipo') || '',
+        estado: qs.get('estado') || '',
+        q: qs.get('q') || '',
+      }));
+      return true;
+    }
+    if (pathname === '/api/proyecto-documentos' && req.method === 'POST') {
+      json(res, 201, { id: docs.createDocumento(await parseBody(req), user) });
+      return true;
+    }
+    const docPdfMatch = pathname.match(/^\/api\/proyecto-documentos\/(\d+)\/pdf$/);
+    if (docPdfMatch && req.method === 'GET') {
+      const docData = docs.getDocumento(Number(docPdfMatch[1]));
+      if (!docData) { json(res, 404, { error: 'Documento no encontrado' }); return true; }
+      const emp = getEmpresaConfig();
+      const pdfBuf = defaultProyectoInformePdfService.render(docData, emp);
+      res.writeHead(200, {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `inline; filename="documento-${docData.id}.pdf"`,
+        'Content-Length': pdfBuf.length,
+      });
+      res.end(pdfBuf);
+      return true;
+    }
+    const docPubMatch = pathname.match(/^\/api\/proyecto-documentos\/(\d+)\/publicar$/);
+    if (docPubMatch && req.method === 'POST') {
+      if (!docs.publicarDocumento(Number(docPubMatch[1]), user)) { json(res, 404, { error: 'Documento no encontrado' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+    const dm = pathname.match(/^\/api\/proyecto-documentos\/(\d+)$/);
+    if (dm && req.method === 'GET') {
+      const row = docs.getDocumento(Number(dm[1]));
+      if (!row) { json(res, 404, { error: 'Documento no encontrado' }); return true; }
+      json(res, 200, row);
+      return true;
+    }
+    if (dm && (req.method === 'PUT' || req.method === 'PATCH')) {
+      if (!docs.updateDocumento(Number(dm[1]), await parseBody(req), user)) { json(res, 404, { error: 'Documento no encontrado' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+    if (dm && req.method === 'DELETE') {
+      if (!docs.deleteDocumento(Number(dm[1]))) { json(res, 404, { error: 'Documento no encontrado' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     // ---- Calendario y Eventos ----
     if (pathname === '/api/proyectos/calendario' && req.method === 'GET') {
       json(res, 200, eventos.getCalendarioUnificado({

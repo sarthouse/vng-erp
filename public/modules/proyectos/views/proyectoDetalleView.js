@@ -1,7 +1,8 @@
 import { api, toast } from '../../../lib/api.js';
-import { ESTADOS_PROYECTO, ESTADOS_HITO, ESTADOS_TAREA } from '../../../lib/ssotConstants.js';
+import { ESTADOS_PROYECTO, ESTADOS_HITO, ESTADOS_TAREA, ESTADOS_DOCUMENTO_PROYECTO } from '../../../lib/ssotConstants.js';
 import { esc, fmtDate, fmtMoney, fmtNum, renderActionBtn } from '../../../lib/format.js';
 import { mountRichEditor } from '../../../lib/engine/richEditorEngine.js';
+import { openPdfFromEndpoint } from '../../../lib/printClient.js';
 import { navigate } from '../../../router.js';
 import {
   mountDetailView,
@@ -13,6 +14,8 @@ import {
   showConfirmModal,
 } from '../../../lib/engine/index.js';
 import { openEventoModal } from '../components/eventoModal.js';
+import { openDocumentoModal } from '../components/documentoModal.js';
+import { mountArchivosTab } from '../components/archivosTab.js';
 
 const ESTADOS_TAREA_LIST = [
   ESTADOS_TAREA.PENDIENTE,
@@ -36,11 +39,12 @@ export async function renderProyectoDetalleView(proyectoId) {
   const responsables = await api('/api/tareas/responsables').catch(() => []);
 
   const draw = async () => {
-    const [pry, tareas, tiempos, calItems] = await Promise.all([
+    const [pry, tareas, tiempos, calItems, docs] = await Promise.all([
       api(`/api/proyectos/${id}`).catch(() => null),
       api(`/api/tareas?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyecto-tiempos?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyectos/calendario?proyecto_id=${id}`).catch(() => []),
+      api(`/api/proyecto-documentos?proyecto_id=${id}`).catch(() => []),
     ]);
 
     if (!pry) {
@@ -546,6 +550,88 @@ export async function renderProyectoDetalleView(proyectoId) {
                 await draw();
               });
             });
+          },
+        },
+        {
+          id: 'documentos',
+          label: 'Documentos e Informes',
+          badge: docs.length,
+          html: `
+            <div class="card">
+              <div class="card-header">
+                <h2>Artículos, Minutas e Informes</h2>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-pry-nuevo-doc">+ Nuevo Documento</button>
+              </div>
+              <div id="pry-docs-table"></div>
+            </div>
+          `,
+          onMount: (panel) => {
+            panel.querySelector('#btn-pry-nuevo-doc')?.addEventListener('click', () => {
+              openDocumentoModal({ proyectoId: id, proyectos: [pry], documentos: docs, onSaved: draw });
+            });
+            renderDataTable(panel.querySelector('#pry-docs-table'), {
+              tableKey: `pry_docs_${id}`,
+              emptyText: 'No hay artículos ni informes en este proyecto.',
+              rows: docs,
+              onRowClick: (d) => openDocumentoModal({ doc: d, proyectoId: id, proyectos: [pry], documentos: docs, onSaved: draw }),
+              columns: [
+                { key: 'titulo', label: 'Título', render: (d) => `<strong>${esc(d.titulo)}</strong>` },
+                { key: 'tipo', label: 'Tipo', render: (d) => `<span class="badge badge-info">${esc(d.tipo)}</span>` },
+                { key: 'estado', label: 'Estado', render: (d) => `<span class="badge ${d.estado === ESTADOS_DOCUMENTO_PROYECTO.PUBLICADO ? 'badge-ok' : 'badge-muted'}">${esc(d.estado)}</span>` },
+                { key: 'autor_nombre', label: 'Autor', render: (d) => esc(d.autor_nombre || '-') },
+                {
+                  key: 'acciones',
+                  label: '',
+                  align: 'right',
+                  render: (d) => `
+                    <div class="actions">
+                      ${renderActionBtn({ icon: 'edit', title: 'Editar', attrs: { 'data-pdoc-edit': d.id } })}
+                      ${renderActionBtn({ icon: 'pdf', title: 'PDF', attrs: { 'data-pdoc-pdf': d.id } })}
+                    </div>
+                  `,
+                },
+              ],
+            });
+            panel.querySelectorAll('[data-pdoc-edit]').forEach(btn => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const d = docs.find(x => String(x.id) === btn.dataset.pdocEdit);
+                if (d) openDocumentoModal({ doc: d, proyectoId: id, proyectos: [pry], documentos: docs, onSaved: draw });
+              });
+            });
+            panel.querySelectorAll('[data-pdoc-pdf]').forEach(btn => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                openPdfFromEndpoint(`/api/proyecto-documentos/${btn.dataset.pdocPdf}/pdf`, { filename: `informe-${btn.dataset.pdocPdf}.pdf` });
+              });
+            });
+          },
+        },
+        {
+          id: 'archivos',
+          label: 'Archivos',
+          html: `
+            <div class="card">
+              <div class="card-header">
+                <h2>Archivos del Proyecto</h2>
+                <div class="ve-toolbar-actions">
+                  <select id="pry-archivo-cat" class="input-sm">
+                    <option value="">Todos los tipos</option>
+                    <option value="Imágenes">Imágenes</option>
+                    <option value="PDFs">PDFs</option>
+                    <option value="Otros archivos">Otros archivos</option>
+                  </select>
+                  <label class="btn btn-sm btn-primary">
+                    + Subir Archivo
+                    <input type="file" id="pry-archivo-input" class="hidden" />
+                  </label>
+                </div>
+              </div>
+              <div id="pry-archivos-table"></div>
+            </div>
+          `,
+          onMount: (panel) => {
+            mountArchivosTab(panel, id, draw);
           },
         },
       ],

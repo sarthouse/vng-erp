@@ -41,7 +41,7 @@ const SCOPED_BY_EMPRESA_MODELS = [
   'empleados', 'empleado_contratos', 'feriados', 'empleado_asignaciones_licencia', 'nomina_entradas_trabajo',
   'liquidaciones_sueldos', 'activos_fijos', 'operaciones_stock',
   'movimientos_stock', 'stock_quants', 'pedidos', 'ordenes_produccion',
-  'presupuestos', 'recetas', 'tareas', 'proyectos', 'proyecto_hitos', 'tarea_tiempos', 'proyecto_eventos',
+  'presupuestos', 'recetas', 'tareas', 'proyectos', 'proyecto_hitos', 'tarea_tiempos', 'proyecto_eventos', 'proyecto_documentos',
   'caja_sesiones', 'caja_movimientos',
   'impresoras_config', 'etiqueta_plantillas', 'print_jobs',
   'crm_oportunidades', 'crm_interacciones', 'crm_lista_espera_stock',
