@@ -6,6 +6,7 @@ import { defaultProyectoEventoService } from '../services/eventoService.js';
 import { defaultProyectoDocumentoService } from '../services/documentoService.js';
 import { defaultProyectoHojaService } from '../services/hojaService.js';
 import { defaultProyectoTableroService } from '../services/tableroService.js';
+import { defaultFirmaElectronicaService } from '../services/firmaService.js';
 import { defaultProyectoInformePdfService } from '../print/proyectoInformePdfService.js';
 import { getEmpresaConfig } from '../../base/services/configService.js';
 
@@ -182,7 +183,8 @@ export async function handleProyectoRoutes(req, res, pathname, user = null) {
       const docData = docs.getDocumento(Number(docPdfMatch[1]));
       if (!docData) { json(res, 404, { error: 'Documento no encontrado' }); return true; }
       const emp = getEmpresaConfig();
-      const pdfBuf = defaultProyectoInformePdfService.render(docData, emp);
+      const firmas = defaultFirmaElectronicaService.listarFirmas('proyecto_documento', docData.id);
+      const pdfBuf = defaultProyectoInformePdfService.render({ ...docData, firmas }, emp);
       res.writeHead(200, {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `inline; filename="documento-${docData.id}.pdf"`,

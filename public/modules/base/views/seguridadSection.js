@@ -35,15 +35,17 @@ export async function renderSeguridadSection(container) {
   let permisos = [];
   let grupos = [];
   let usuarios = [];
+  let contactos = [];
   let editingGrupo = null;
   let editingUsuario = null;
 
   async function loadAndDraw() {
     try {
-      [permisos, grupos, usuarios] = await Promise.all([
+      [permisos, grupos, usuarios, contactos] = await Promise.all([
         api('/api/permisos'),
         api('/api/grupos'),
         api('/api/usuarios'),
+        api('/api/contactos?limit=200').catch(() => []),
       ]);
     } catch (err) {
       container.innerHTML = `
@@ -145,6 +147,11 @@ export async function renderSeguridadSection(container) {
           email: usr?.email || '',
           password: '',
           grupo_id: usr?.grupo_id ? String(usr.grupo_id) : (grupos[0]?.id ? String(grupos[0].id) : ''),
+          contacto_id: usr?.contacto_id ? String(usr.contacto_id) : '',
+          crear_contacto: !usr,
+          tipo_documento: usr?.contacto_tipo_doc || 'DNI',
+          cuit: usr?.contacto_cuit || '',
+          direccion: usr?.contacto_direccion || '',
           activo: usr ? Boolean(usr.activo) : true,
         },
         fields: [
@@ -159,6 +166,21 @@ export async function renderSeguridadSection(container) {
             required: true,
             options: grupos.map(g => ({ value: String(g.id), label: g.nombre })),
           },
+          {
+            name: 'contacto_id',
+            label: 'Contacto vinculado (DNI/CUIT y domicilio para firma)',
+            type: 'select',
+            options: [{ value: '', label: '-- Sin vincular / Crear nuevo --' }, ...(Array.isArray(contactos) ? contactos : []).map(c => ({ value: String(c.id), label: `${c.nombre}${c.cuit ? ` (${c.cuit})` : ''}` }))],
+          },
+          { name: 'crear_contacto', label: 'Crear contacto automático si no se eligió uno', type: 'checkbox' },
+          {
+            name: 'tipo_documento',
+            label: 'Tipo Doc. (si crea contacto)',
+            type: 'select',
+            options: ['DNI', 'CUIL', 'CUIT', 'Pasaporte', 'Otro'].map(v => ({ value: v, label: v })),
+          },
+          { name: 'cuit', label: 'N° Documento / CUIT', type: 'text', placeholder: 'Ej: 30123456' },
+          { name: 'direccion', label: 'Dirección', type: 'text', placeholder: 'Av. Siempre Viva 123' },
           { name: 'activo', label: 'Usuario activo', type: 'checkbox' },
         ],
         onSubmit: async (data) => {
@@ -169,6 +191,13 @@ export async function renderSeguridadSection(container) {
             grupo_id: Number(data.grupo_id),
             activo: Boolean(data.activo),
           };
+          if (data.contacto_id) payload.contacto_id = Number(data.contacto_id);
+          else {
+            payload.crear_contacto = Boolean(data.crear_contacto);
+            payload.tipo_documento = data.tipo_documento;
+            payload.cuit = data.cuit;
+            payload.direccion = data.direccion;
+          }
           if (String(data.password || '')) payload.password = String(data.password);
           try {
             if (usr) {
@@ -243,6 +272,7 @@ export async function renderSeguridadSection(container) {
       columns: [
         { label: 'Usuario', render: u => `<strong>${esc(u.username)}</strong>` },
         { label: 'Nombre', render: u => esc(u.nombre) },
+        { label: 'Contacto / Doc.', render: u => u.contacto_id ? `${esc(u.contacto_nombre || u.nombre)}${u.contacto_cuit ? ` <span class="muted">(${esc(u.contacto_tipo_doc)} ${esc(u.contacto_cuit)})</span>` : ''}` : '<span class="muted">Sin vincular</span>' },
         { label: 'Email', render: u => `<span class="muted">${esc(u.email || '—')}</span>` },
         { label: 'Grupo', render: u => `<span class="badge badge-confirmado">${esc(u.grupo_nombre || '—')}</span>` },
         { label: 'Estado', render: u => u.activo ? '<span class="badge badge-ok">Activo</span>' : '<span class="badge badge-muted">Inactivo</span>' },

@@ -525,3 +525,9 @@ export const TIPOS_DOCUMENTO_PROYECTO = Object.freeze({
   MINUTA: 'minuta',
   GUIA: 'guia',
 });
+
+export const TIPOS_FIRMA_ELECTRONICA = Object.freeze({
+  INTERNA_REAUTH: 'interna_reauth',
+  TRAZO_CANVAS: 'trazo_canvas',
+  ENLACE_EXTERNO: 'enlace_externo',
+});

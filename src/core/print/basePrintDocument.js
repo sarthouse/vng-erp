@@ -6,6 +6,7 @@ import {
   drawTicketHeader,
 } from './printLayout.js';
 import { PdfTheme, fmtMoneyAr, resolveCopyLabels, resolvePrintFormat } from './pdfTheme.js';
+import { encodeQrMatrix } from './qrEncoder.js';
 
 /**
  * Clase base abstracta (Template Method) para generadores PDF nativos sobre PdfDocument.
@@ -217,6 +218,54 @@ export class BasePrintDocument {
 
   stampFooter(doc, emp = {}, opts = {}) {
     stampUnifiedFooter(doc, emp, opts);
+  }
+
+  /**
+   * Estampa constancia de firmas electrónicas (Ley 25.506 Art. 5) con QR de verificación y hash SHA-256.
+   */
+  stampElectronicSignatures(doc, firmas = [], { m = 14, w = 182, y = 240 } = {}) {
+    if (!Array.isArray(firmas) || !firmas.length) return y;
+    let curY = y;
+    if (curY > 252) {
+      doc.addPage(210, 297);
+      curY = 16;
+    }
+    doc.line(m, curY, m + w, curY, { color: '#CBD5E1', lineWidth: 0.4 });
+    curY += 4;
+    doc.text('CONSTANCIA DE FIRMA ELECTRÓNICA (LEY 25.506)', m, curY, { size: 7.5, bold: true, color: '#1D5FA8' });
+    curY += 4;
+
+    for (const f of firmas) {
+      if (curY > 266) {
+        doc.addPage(210, 297);
+        curY = 16;
+      }
+      const boxH = 18;
+      doc.rect(m, curY, w, boxH, { fill: '#F8FAFC', stroke: f.integridad_valida === false ? '#C93B3B' : '#CBD5E1', lineWidth: 0.35 });
+      const docInfo = f.firmante_dni ? ` · ${f.firmante_tipo_doc || 'Doc'}: ${f.firmante_dni}` : '';
+      doc.text(`${f.firmante_nombre}${docInfo}`, m + 3, curY + 5, { size: 8.5, bold: true });
+      doc.text(`Método: ${f.tipo_firma} · Fecha: ${String(f.firmado_at || '').replace('T', ' ').slice(0, 19)} UTC`, m + 3, curY + 10, { size: 7.2, color: '#475569' });
+      const hashShort = String(f.documento_hash_sha256 || '').slice(0, 24);
+      const estadoTxt = f.integridad_valida === false ? 'ALERTA: DOCUMENTO MODIFICADO POST-FIRMA' : `SHA-256: ${hashShort}...`;
+      doc.text(estadoTxt, m + 3, curY + 14.5, { size: 6.8, color: f.integridad_valida === false ? '#C93B3B' : '#64748B' });
+
+      // QR de verificación a la derecha
+      try {
+        const matrix = encodeQrMatrix(`VNG-FIRMA|${f.entidad_tipo}:${f.entidad_id}|${f.documento_hash_sha256}`);
+        const qrSize = 14;
+        const cell = qrSize / matrix.length;
+        const qx = m + w - qrSize - 2;
+        const qy = curY + 2;
+        for (let r = 0; r < matrix.length; r++) {
+          for (let c = 0; c < matrix.length; c++) {
+            if (matrix[r][c]) doc.rect(qx + c * cell, qy + r * cell, cell, cell, { fill: '#0F1F2A' });
+          }
+        }
+      } catch { /* fallback sin QR si payload excede */ }
+
+      curY += boxH + 3;
+    }
+    return curY;
   }
 
   /**

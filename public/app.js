@@ -114,6 +114,12 @@ function setAuthenticatedUI(user) {
     if (userBox) userBox.style.display = 'none';
     if (sidebar) sidebar.style.display = 'none';
     const appView = document.getElementById('app-view');
+    const pubFirma = window.location.pathname.match(/^\/firmar\/([a-f0-9]{16,128})$/i);
+    if (pubFirma && !routerInitialized) {
+      routerInitialized = true;
+      initRouter();
+      return;
+    }
     if (appView) renderAuthView(appView, (loggedUser) => setAuthenticatedUI(loggedUser));
   }
 }

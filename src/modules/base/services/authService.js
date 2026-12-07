@@ -9,8 +9,9 @@ const empresaRepo = new BaseRepository({ model: MODELS.empresas });
 const usuarioEmpresaRepo = new BaseRepository({ model: MODELS.usuario_empresas });
 const usuarioRepo = new BaseRepository({
   table: 'usuarios',
-  columns: ['username', 'nombre', 'email', 'password_hash', 'grupo_id', 'activo'],
+  columns: ['username', 'nombre', 'email', 'password_hash', 'grupo_id', 'contacto_id', 'activo'],
 });
+const contactoRepo = new BaseRepository({ table: 'contactos' });
 const grupoRepo = new BaseRepository({
   table: 'grupos',
   columns: ['nombre', 'descripcion', 'permisos_json', 'es_admin'],
@@ -483,23 +484,49 @@ export function deleteGrupo(id) {
 
 export function listUsuarios() {
   return usuarioRepo.query('u')
-    .select("u.id, u.username, u.nombre, u.email, u.grupo_id, u.activo, u.created_at, u.updated_at, COALESCE(g.nombre, 'Sin grupo') as grupo_nombre, COALESCE(g.es_admin, 0) as es_admin")
+    .select(
+      "u.id, u.username, u.nombre, u.email, u.grupo_id, u.contacto_id, u.activo, u.created_at, u.updated_at",
+      "COALESCE(g.nombre, 'Sin grupo') as grupo_nombre, COALESCE(g.es_admin, 0) as es_admin",
+      "COALESCE(c.nombre, '') as contacto_nombre, COALESCE(c.tipo_documento, 'DNI') as contacto_tipo_doc, COALESCE(c.cuit, '') as contacto_cuit, COALESCE(c.direccion, '') as contacto_direccion"
+    )
     .leftJoin('grupos', 'g', 'g.id', 'u.grupo_id')
+    .leftJoin('contactos', 'c', 'c.id', 'u.contacto_id')
     .orderBy('u.id', 'ASC')
     .all();
+}
+
+function resolveOrCreateUsuarioContacto(b, nombre, email, fallbackId = null) {
+  if (b.contacto_id !== undefined) {
+    const cid = b.contacto_id ? Number(b.contacto_id) : null;
+    if (cid && !contactoRepo.findById(cid)) throw new Error('El contacto seleccionado no existe.');
+    return cid;
+  }
+  const hasDocData = Boolean(String(b.cuit || b.documento || '').trim() || String(b.direccion || '').trim());
+  if (!b.crear_contacto && !hasDocData) return fallbackId;
+  return contactoRepo.create({
+    nombre: String(b.contacto_nombre || nombre).trim(),
+    tipo_documento: String(b.tipo_documento || 'DNI').trim() || 'DNI',
+    cuit: String(b.cuit || b.documento || '').trim(),
+    direccion: String(b.direccion || '').trim(),
+    email: String(email || '').trim(),
+  });
 }
 
 export function createUsuario(b) {
   const uname = String(b.username || '').trim().toLowerCase();
   const nombre = String(b.nombre || '').trim();
   if (!uname || !nombre || !b.password) throw new Error('Usuario, nombre y contraseña obligatorios');
-  return usuarioRepo.create({
-    username: uname,
-    nombre,
-    email: (b.email || '').trim(),
-    password_hash: hashPassword(b.password),
-    grupo_id: b.grupo_id ? Number(b.grupo_id) : null,
-    activo: b.activo === false ? 0 : 1,
+  return usuarioRepo.transaction(() => {
+    const contactoId = resolveOrCreateUsuarioContacto(b, nombre, b.email, null);
+    return usuarioRepo.create({
+      username: uname,
+      nombre,
+      email: (b.email || '').trim(),
+      password_hash: hashPassword(b.password),
+      grupo_id: b.grupo_id ? Number(b.grupo_id) : null,
+      contacto_id: contactoId,
+      activo: b.activo === false ? 0 : 1,
+    });
   });
 }
 
@@ -524,10 +551,12 @@ export function updateUsuario(id, b) {
     }
   }
   const pwHash = b.password && String(b.password).length >= 4 ? hashPassword(b.password) : ex.password_hash;
+  const contactoId = resolveOrCreateUsuarioContacto(b, b.nombre !== undefined ? b.nombre.trim() : ex.nombre, b.email !== undefined ? b.email.trim() : ex.email, ex.contacto_id);
   usuarioRepo.update(id, {
     nombre: b.nombre !== undefined ? b.nombre.trim() : ex.nombre,
     email: b.email !== undefined ? b.email.trim() : ex.email,
     grupo_id: nextGrupoId,
+    contacto_id: contactoId,
     activo: nextActivo,
     password_hash: pwHash,
   });

@@ -6,6 +6,7 @@ import { renderCalendarioView } from './views/calendarioView.js';
 import { renderDocumentosView } from './views/documentosView.js';
 import { renderHojasView } from './views/hojasView.js';
 import { renderTableroPersonalizadoView } from './views/tableroPersonalizadoView.js';
+import { renderFirmarPublicView } from './views/firmarPublicView.js';
 import { renderTareasView } from './views/tareasView.js';
 import { registerProyectosTours } from './tour.js';
 
@@ -21,6 +22,8 @@ export function registerProyectosFrontend(registry, addRoute) {
   addRoute('/proyectos/tableros', guard(() => renderTableroPersonalizadoView()), 'proyectos.ver');
   addRoute(/^\/proyectos\/(\d+)$/, guard(([, id]) => renderProyectoDetalleView(id)), 'proyectos.ver');
   addRoute('/mi-dia', guard(() => renderMiDiaView()), 'proyectos.ver');
+  // Portal público de firma electrónica (Ley 25.506)
+  addRoute(/^\/firmar\/([a-f0-9]{16,128})$/i, ([, token]) => renderFirmarPublicView(document.getElementById('app-view'), token));
   // Retrocompatibilidad: /tareas sigue disponible sin exigir permiso proyectos.ver
   addRoute('/tareas', renderTareasView);
 }

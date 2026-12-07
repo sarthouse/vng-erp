@@ -136,6 +136,11 @@ export class ProyectoInformePdfService extends BasePrintDocument {
       }
     }
 
+    if (Array.isArray(documento.firmas) && documento.firmas.length) {
+      y += 4;
+      this.stampElectronicSignatures(doc, documento.firmas, { m: M, w: W, y });
+    }
+
     // Pie con fecha de emisión
     doc.text(`Emitido el ${this.fmtDate(new Date().toISOString().slice(0, 10))}`, M, 287, { size: 7.5, color: theme.mutedCol });
   }

@@ -14,6 +14,7 @@ import { ProyectoEventoService } from '../src/modules/proyectos/services/eventoS
 import { ProyectoDocumentoService } from '../src/modules/proyectos/services/documentoService.js';
 import { ProyectoHojaService } from '../src/modules/proyectos/services/hojaService.js';
 import { ProyectoTableroService } from '../src/modules/proyectos/services/tableroService.js';
+import { FirmaElectronicaService } from '../src/modules/proyectos/services/firmaService.js';
 import { ProyectoInformePdfService } from '../src/modules/proyectos/print/proyectoInformePdfService.js';
 import { evaluateGrid } from '../public/modules/proyectos/lib/formulaEngine.js';
 
@@ -40,6 +41,7 @@ const mk = () => {
     docs: new ProyectoDocumentoService(),
     hojas: new ProyectoHojaService(),
     tableros: new ProyectoTableroService(),
+    firmas: new FirmaElectronicaService(),
   };
 };
 
@@ -297,5 +299,59 @@ test('Proyectos Fase 5: tableros personalizados, métricas de productividad de e
       assert.equal(tableros.listTableros().length, 0);
       assert.equal(tableros.getTablero(tbId), null);
     });
+  });
+});
+
+test('Proyectos Fase 6: vínculo Usuario->Contacto, firma electrónica (Ley 25.506), integridad SHA-256, portal externo y PDF', async () => {
+  await withIsolatedDb(() => {
+    const admin = authSvc.setupInitialAdmin({ username: 'admin_firma', nombre: 'Admin Firma', password: 'Password123!' });
+    const uid = authSvc.createUsuario({
+      username: 'firmante1',
+      nombre: 'María López',
+      email: 'maria@empresa.com',
+      password: 'ClaveUser1!',
+      grupo_id: admin.user.grupo_id,
+      crear_contacto: true,
+      tipo_documento: 'CUIL',
+      cuit: '27301112224',
+      direccion: 'Av. Corrientes 1234',
+    });
+    const usrRow = authSvc.listUsuarios().find(u => u.id === uid);
+    assert.ok(usrRow.contacto_id, 'createUsuario debe vincular contacto automático');
+    assert.equal(usrRow.contacto_cuit, '27301112224');
+
+    const { proyectos, docs, firmas } = mk();
+    const pid = proyectos.createProyecto({ nombre: 'Contrato Legal' });
+    const docId = docs.createDocumento({ proyecto_id: pid, tipo: 'informe', titulo: 'Informe Final', contenido_html: '<p>Versión original</p>' });
+
+    // Contraseña incorrecta rechazada
+    assert.throws(() => firmas.firmarInterno({ entidad_tipo: 'proyecto_documento', entidad_id: docId, tipo_firma: 'interna_reauth', password: 'mal' }, usrRow), /incorrecta/);
+
+    // Firma interna válida toma snapshot del contacto
+    const f1 = firmas.firmarInterno({ entidad_tipo: 'proyecto_documento', entidad_id: docId, tipo_firma: 'interna_reauth', password: 'ClaveUser1!' }, usrRow, { ip: '127.0.0.1' });
+    assert.equal(f1.firmante_nombre, 'María López');
+    assert.equal(f1.firmante_tipo_doc, 'CUIL');
+    assert.equal(f1.firmante_dni, '27301112224');
+    assert.equal(f1.firmante_direccion, 'Av. Corrientes 1234');
+
+    // Enlace externo y firma única
+    const link = firmas.crearEnlaceExterno({ entidad_tipo: 'proyecto_documento', entidad_id: docId, firmante_nombre: 'Cliente Externo', firmante_dni: '30711111119', firmante_tipo_doc: 'CUIT' }, usrRow);
+    const resumen = firmas.getResumenPorToken(link.token);
+    assert.equal(resumen.documento_titulo, 'Informe Final');
+    firmas.firmarConToken(link.token, { firmante_nombre: 'Cliente Externo', firmante_dni: '30711111119', trazo_svg_data: 'M 10 10 L 50 40' });
+    assert.throws(() => firmas.getResumenPorToken(link.token), /ya fue utilizado/);
+
+    let lista = firmas.listarFirmas('proyecto_documento', docId);
+    assert.equal(lista.length, 2);
+    assert.ok(lista.every(f => f.integridad_valida === true));
+
+    // PDF estampado con firmas y QR
+    const pdfBuf = new ProyectoInformePdfService().render({ ...docs.getDocumento(docId), firmas: lista }, { nombre: 'Vanguard' });
+    assert.ok(Buffer.isBuffer(pdfBuf) && pdfBuf.subarray(0, 5).toString('ascii') === '%PDF-');
+
+    // Modificar el documento invalida la integridad
+    docs.updateDocumento(docId, { contenido_html: '<p>Versión alterada</p>' });
+    lista = firmas.listarFirmas('proyecto_documento', docId);
+    assert.ok(lista.every(f => f.integridad_valida === false), 'debe detectar modificación posterior a la firma');
   });
 });

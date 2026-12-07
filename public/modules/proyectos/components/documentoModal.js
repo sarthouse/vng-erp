@@ -4,6 +4,7 @@ import { esc, fmtNum } from '../../../lib/format.js';
 import { mountRichEditor } from '../../../lib/engine/richEditorEngine.js';
 import { openPdfFromEndpoint } from '../../../lib/printClient.js';
 import { createModal, showConfirmModal } from '../../../lib/engine/index.js';
+import { openFirmaModal } from './firmaModal.js';
 
 const TIPOS_DOC = [
   { value: TIPOS_DOCUMENTO_PROYECTO.ARTICULO, label: 'Artículo / Wiki' },
@@ -93,6 +94,7 @@ export function openDocumentoModal({ doc = null, proyectoId = null, proyectos = 
     footerHtml: `
       <div class="sx-dc0d28">
         <div class="actions">
+          ${isEdit ? '<button type="button" id="btn-doc-firmas" class="btn">Firmar / Firmas</button>' : ''}
           ${isEdit ? '<button type="button" id="btn-doc-pdf" class="btn">Exportar PDF</button>' : ''}
           ${isEdit && doc.estado !== ESTADOS_DOCUMENTO_PROYECTO.PUBLICADO ? '<button type="button" id="btn-doc-del" class="btn btn-danger">Eliminar</button>' : ''}
         </div>
@@ -126,6 +128,9 @@ export function openDocumentoModal({ doc = null, proyectoId = null, proyectos = 
 
       el.querySelector('#btn-doc-pdf')?.addEventListener('click', () => {
         openPdfFromEndpoint(`/api/proyecto-documentos/${doc.id}/pdf`, { filename: `informe-${doc.id}.pdf` });
+      });
+      el.querySelector('#btn-doc-firmas')?.addEventListener('click', () => {
+        openFirmaModal({ entidadTipo: 'proyecto_documento', entidadId: doc.id, titulo: doc.titulo });
       });
 
       el.querySelector('#btn-doc-del')?.addEventListener('click', async () => {

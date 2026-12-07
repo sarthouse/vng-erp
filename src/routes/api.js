@@ -2,6 +2,7 @@ import { hasActiveDatabase } from '../db.js';
 import { ENV } from '../config/env.js';
 import { runWithEmpresa } from '../core/empresaContext.js';
 import { authSvc, handleDbRoutes, handlePublicAuthRoutes } from '../modules/base/index.js';
+import { handlePublicFirmaRoutes } from '../modules/proyectos/index.js';
 import { json, parseBody } from './http.js';
 import { registerCoreManifests } from '../modules/manifests.js';
 import { getEnabledModuleIdsForCurrentDb, toggleModuleForCurrentDb } from '../modules/moduleConfigService.js';
@@ -54,7 +55,7 @@ const ACL_RULES = [
     read: ['comercial.ver', 'ventas.ver', 'compras.ver', 'inventario.ver', 'configuracion.ver'],
     write: ['comercial.editar', 'ventas.editar', 'compras.editar', 'configuracion.editar'],
   },
-  { prefixes: ['/api/proyecto-documentos'], read: 'proyectos.ver', write: ['proyectos.informes', 'proyectos.editar'] },
+  { prefixes: ['/api/proyecto-documentos', '/api/firmas'], read: 'proyectos.ver', write: ['proyectos.informes', 'proyectos.editar', 'comercial.editar', 'inventario.editar', 'rrhh.editar'] },
   { prefixes: ['/api/proyectos', '/api/proyecto-tiempos', '/api/proyecto-eventos', '/api/proyecto-hojas', '/api/proyecto-tableros'], read: 'proyectos.ver', write: 'proyectos.editar' },
   { prefixes: ['/api/nomina'], read: ['rrhh.ver', 'contabilidad.ver'], write: ['rrhh.editar', 'contabilidad.editar'] },
   { prefixes: ['/api/contabilidad/'], read: 'contabilidad.ver', write: 'contabilidad.editar' },
@@ -147,6 +148,7 @@ export async function handleApi(req, res, pathname) {
   }
 
   if (await handlePublicAuthRoutes(req, res, pathname)) return;
+  if (await handlePublicFirmaRoutes(req, res, pathname)) return;
 
   const user = authSvc.getSessionUser(req);
   if (!user) {
