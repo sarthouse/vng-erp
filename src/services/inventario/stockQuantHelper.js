@@ -8,7 +8,7 @@ import {
   ESTADOS_ORDEN,
 } from '../../core/stateMachine.js';
 import { convertUnitFromDb } from '../config/configService.js';
-import { applicableQtyForLine, getActiveRecetaForPlantilla } from '../produccion/recetaService.js';
+import { defaultModuleRegistry } from '../../core/moduleRegistry.js';
 
 export class UbicacionRepository extends BaseRepository {
   constructor() {
@@ -274,6 +274,10 @@ export function computeStockReservadoPorOrdenes(repos = null) {
 
     const pendingEtapaIds = new Set(etapasPendientes.map(e => e.etapa_id).filter(Boolean));
     const pendingRecetaEtapaIds = new Set(etapasPendientes.map(e => e.receta_etapa_id).filter(Boolean));
+    const {
+      applicableQtyForLine = (_ol, qty) => Number(qty || 0),
+      getActiveRecetaForPlantilla = () => null,
+    } = defaultModuleRegistry.getProvider('produccion.receta') || {};
     const recetaId = op.receta_id || getActiveRecetaForPlantilla(op.plantilla_id)?.id;
 
     const ordenLineas = olRepo.query('ol')

@@ -14,7 +14,7 @@ import * as pedidoSvc from '../src/services/produccion/pedidoService.js';
 import * as produccionSvc from '../src/services/produccion/produccionService.js';
 import * as invSvc from '../src/services/inventario/inventarioService.js';
 import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import * as importSvc from '../src/services/config/importService.js';
+import * as importSvc from '../src/services/exchange/importService.js';
 import * as configSvc from '../src/services/config/configService.js';
 import * as compraSvc from '../src/services/comercial/compraService.js';
 import * as asientoSvc from '../src/services/finanzas/asientoService.js';

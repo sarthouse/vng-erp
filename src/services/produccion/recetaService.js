@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../core/BaseRepository.js';
+import { defaultModuleRegistry } from '../../core/moduleRegistry.js';
 import { MODELS } from '../../db/models.js';
 import { REFERENCIAS_TIPO } from '../../core/stateMachine.js';
 import { convertUnitFromDb } from '../config/configService.js';
@@ -678,3 +679,8 @@ export class RecetaService {
 }
 
 export const defaultRecetaService = new RecetaService();
+
+defaultModuleRegistry.registerProvider('produccion.receta', {
+  applicableQtyForLine,
+  getActiveRecetaForPlantilla,
+});
