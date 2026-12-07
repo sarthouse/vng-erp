@@ -186,4 +186,18 @@ export const PROYECTOS_MODELS = {
     },
     indexes: [{ name: 'idx_hojas_proyecto', columns: ['proyecto_id', 'orden'] }],
   },
+
+  proyecto_tableros: {
+    table: 'proyecto_tableros',
+    defaultOrder: 'es_default DESC, id DESC',
+    audit: true,
+    fields: {
+      proyecto_id: { type: 'INTEGER', references: 'proyectos(id)', onDelete: 'CASCADE' },
+      usuario_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
+      nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
+      es_default: { type: 'INTEGER', notNull: true, default: 0 },
+      widgets_json: { type: 'TEXT', notNull: true, default: '[]' },
+    },
+    indexes: [{ name: 'idx_tableros_pry_usr', columns: ['proyecto_id', 'usuario_id'] }],
+  },
 };

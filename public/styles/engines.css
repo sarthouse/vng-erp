@@ -732,3 +732,7 @@ select.ve-group-select {
 
 .hoja-cell-wrap { display: flex; flex-direction: column; gap: 2px; }
 .hoja-cell-eval { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+
+.tb-widgets-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: var(--sp-3); }
+.tb-widgets-cfg { display: flex; flex-direction: column; gap: var(--sp-2); }
+.tb-widget-cfg-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--sp-2); align-items: center; }

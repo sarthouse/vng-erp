@@ -88,6 +88,7 @@ export const NAV_GROUPS = [
       { href: '/proyectos/calendario', label: 'Calendario', perm: 'proyectos.ver' },
       { href: '/proyectos/documentos', label: 'Documentos y Wiki', perm: 'proyectos.ver' },
       { href: '/proyectos/hojas', label: 'Tablas y Hojas', perm: 'proyectos.ver' },
+      { href: '/proyectos/tableros', label: 'Tableros y Productividad', perm: 'proyectos.ver' },
       { href: '/mi-dia', label: 'Mi Día', perm: 'proyectos.ver' },
       { href: '/tareas', label: 'Todas las Tareas', perm: 'proyectos.ver' },
     ],

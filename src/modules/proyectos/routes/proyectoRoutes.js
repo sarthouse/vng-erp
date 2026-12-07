@@ -5,6 +5,7 @@ import { defaultTiempoService } from '../services/tiempoService.js';
 import { defaultProyectoEventoService } from '../services/eventoService.js';
 import { defaultProyectoDocumentoService } from '../services/documentoService.js';
 import { defaultProyectoHojaService } from '../services/hojaService.js';
+import { defaultProyectoTableroService } from '../services/tableroService.js';
 import { defaultProyectoInformePdfService } from '../print/proyectoInformePdfService.js';
 import { getEmpresaConfig } from '../../base/services/configService.js';
 
@@ -68,15 +69,54 @@ export async function handleTareaRoutes(req, res, pathname, user = null) {
 }
 
 export async function handleProyectoRoutes(req, res, pathname, user = null) {
-  if (!pathname.startsWith('/api/proyectos') && !pathname.startsWith('/api/proyecto-tiempos') && !pathname.startsWith('/api/proyecto-eventos') && !pathname.startsWith('/api/proyecto-documentos') && !pathname.startsWith('/api/proyecto-hojas')) return false;
+  if (!pathname.startsWith('/api/proyectos') && !pathname.startsWith('/api/proyecto-tiempos') && !pathname.startsWith('/api/proyecto-eventos') && !pathname.startsWith('/api/proyecto-documentos') && !pathname.startsWith('/api/proyecto-hojas') && !pathname.startsWith('/api/proyecto-tableros')) return false;
   const qs = new URL(req.url, 'http://localhost').searchParams;
   const proyectos = defaultProyectoService;
   const tiempos = defaultTiempoService;
   const eventos = defaultProyectoEventoService;
   const docs = defaultProyectoDocumentoService;
   const hojas = defaultProyectoHojaService;
+  const tableros = defaultProyectoTableroService;
 
   try {
+    // ---- Tableros Personalizados y Productividad ----
+    if (pathname === '/api/proyectos/productividad' && req.method === 'GET') {
+      json(res, 200, tableros.getMetricasEquipo({
+        proyecto_id: asNumber(qs.get('proyecto_id')),
+        desde: qs.get('desde') || '',
+        hasta: qs.get('hasta') || '',
+      }));
+      return true;
+    }
+    if (pathname === '/api/proyecto-tableros' && req.method === 'GET') {
+      json(res, 200, tableros.listTableros({
+        proyecto_id: qs.get('proyecto_id') || '',
+        usuario_id: user?.id || null,
+      }));
+      return true;
+    }
+    if (pathname === '/api/proyecto-tableros' && req.method === 'POST') {
+      json(res, 201, { id: tableros.createTablero(await parseBody(req), user) });
+      return true;
+    }
+    const tbm = pathname.match(/^\/api\/proyecto-tableros\/(\d+)$/);
+    if (tbm && req.method === 'GET') {
+      const row = tableros.getTablero(Number(tbm[1]));
+      if (!row) { json(res, 404, { error: 'Tablero no encontrado' }); return true; }
+      json(res, 200, row);
+      return true;
+    }
+    if (tbm && (req.method === 'PUT' || req.method === 'PATCH')) {
+      if (!tableros.updateTablero(Number(tbm[1]), await parseBody(req), user)) { json(res, 404, { error: 'Tablero no encontrado' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+    if (tbm && req.method === 'DELETE') {
+      if (!tableros.deleteTablero(Number(tbm[1]))) { json(res, 404, { error: 'Tablero no encontrado' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     // ---- Tablas y Hojas de cálculo ----
     if (pathname === '/api/proyecto-hojas' && req.method === 'GET') {
       json(res, 200, hojas.listHojas({ proyecto_id: qs.get('proyecto_id') || '' }));

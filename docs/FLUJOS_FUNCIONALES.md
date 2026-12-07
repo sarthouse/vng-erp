@@ -243,3 +243,8 @@ stateDiagram-v2
 | `nomina.anulada` | `NominaService` | `nomina.anulada:reversion` (10) | Revierte asiento de nómina |
 | `operacion_stock.confirmada` | `OperacionStockService` | `operacion_stock.confirmada:crm_waitlist` (30) | Notifica lista de espera de stock (`crm_lista_espera_stock` → `crm_interacciones` + `crm_outbox`) |
 | `operacion_stock.confirmada` | `OperacionStockService` | `operacion_stock.confirmada:woo_stock_sync` (90) | Post-commit (`setImmediate` + `runWithDatabase`): sincroniza stock saliente a WooCommerce y Mercado Libre |
+
+## Módulo Proyectos y Productividad
+- **Ciclo de proyecto:** `Planificado` -> `En Curso` -> `Completado` (o `En Pausa` / `Cancelado`) vía `PROYECTO_SM`.
+- **Tareas y horas:** subtareas heredan proyecto, dependencias bloquean avance hasta completar la tarea bloqueante, y `TiempoService` recalcula `horas_reales` transaccionalmente.
+- **Informes y hojas:** `ProyectoDocumentoService` genera snapshots de métricas y PDFs en A4; `ProyectoHojaService` + `formulaEngine.js` evalúan fórmulas sin `eval()`.

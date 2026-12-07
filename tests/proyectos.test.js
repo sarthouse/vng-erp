@@ -13,6 +13,7 @@ import { TiempoService } from '../src/modules/proyectos/services/tiempoService.j
 import { ProyectoEventoService } from '../src/modules/proyectos/services/eventoService.js';
 import { ProyectoDocumentoService } from '../src/modules/proyectos/services/documentoService.js';
 import { ProyectoHojaService } from '../src/modules/proyectos/services/hojaService.js';
+import { ProyectoTableroService } from '../src/modules/proyectos/services/tableroService.js';
 import { ProyectoInformePdfService } from '../src/modules/proyectos/print/proyectoInformePdfService.js';
 import { evaluateGrid } from '../public/modules/proyectos/lib/formulaEngine.js';
 
@@ -38,6 +39,7 @@ const mk = () => {
     eventos: new ProyectoEventoService(),
     docs: new ProyectoDocumentoService(),
     hojas: new ProyectoHojaService(),
+    tableros: new ProyectoTableroService(),
   };
 };
 
@@ -254,6 +256,46 @@ test('Proyectos Fase 4: formulaEngine seguro (sin eval) y ProyectoHojaService co
     runWithEmpresa(emp2, () => {
       assert.equal(hojas.listHojas().length, 0);
       assert.equal(hojas.getHoja(hid), null);
+    });
+  });
+});
+
+test('Proyectos Fase 5: tableros personalizados, métricas de productividad de equipo y aislamiento multiempresa', async () => {
+  await withIsolatedDb(() => {
+    const admin = authSvc.setupInitialAdmin({ username: 'admin_tb', nombre: 'Admin Tablero', password: 'Password123!' });
+    const empresaRepo = new BaseRepository({ model: MODELS.empresas });
+    const emp2 = empresaRepo.create({ nombre: 'Emp 2', razon_social: 'Emp 2', cuit: '30711111119', condicion_iva: 'responsable_inscripto', activa: 1 });
+    const { proyectos, tareas, tiempos, tableros } = mk();
+
+    const pid = proyectos.createProyecto({ nombre: 'Tablero Test' });
+    const t1 = tareas.createTarea({ titulo: 'En término', proyecto_id: pid, responsable_id: admin.user.id, fecha_vencimiento: '2099-12-31', estado: 'Completada' });
+    const t2 = tareas.createTarea({ titulo: 'Activa', proyecto_id: pid, responsable_id: admin.user.id });
+    tiempos.registrarTiempo({ tarea_id: t1, minutos: 120, facturable: true }, admin.user);
+    tiempos.registrarTiempo({ tarea_id: t2, minutos: 60, facturable: false }, admin.user);
+
+    const tbId = tableros.createTablero({
+      proyecto_id: pid,
+      nombre: 'Tablero Semanal',
+      widgets: [
+        { id: 'w1', tipo: 'kpis', titulo: 'KPIs' },
+        { id: 'w_invalid', tipo: 'desconocido', titulo: 'Ignorado' },
+        { id: 'w2', tipo: 'grafico_carga', titulo: 'Carga' },
+      ],
+    }, admin.user);
+    const tb = tableros.getTablero(tbId);
+    assert.equal(tb.widgets.length, 2, 'filtra tipos de widget desconocidos');
+
+    const prod = tableros.getMetricasEquipo({ proyecto_id: pid });
+    assert.equal(prod.tareas_total, 2);
+    assert.equal(prod.tareas_completadas, 1);
+    assert.equal(prod.cumplimiento_pct, 100);
+    assert.equal(prod.horas_facturables, 2);
+    assert.equal(prod.horas_internas, 1);
+    assert.equal(prod.por_miembro.length, 1);
+
+    runWithEmpresa(emp2, () => {
+      assert.equal(tableros.listTableros().length, 0);
+      assert.equal(tableros.getTablero(tbId), null);
     });
   });
 });
