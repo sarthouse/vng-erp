@@ -29,10 +29,10 @@ flowchart TD
 | `server.js` | Servidor `node:http`, estáticos SPA desde `public/`, logging HTTP (`hrtime`), arranque de workers (`startWooPollingWorker`, `startMeliPollingWorker`) y `shutdown` ordenado |
 | `src/config/env.js` | Carga `.env` y expone `ENV` |
 | `src/middlewares/security.js` | Cabeceras de seguridad HTTP, resolución de IP y rate limiting |
-| `src/core/` | `BaseRepository.js` (CRUD tipado, auditoría, `SAVEPOINT`), `QueryBuilder.js` (SQL parametrizado con whitelisting), `schemaBuilder.js` (DDL desde `MODELS`), `stateMachine.js`, `eventBus.js`, `logger.js` |
-| `src/db/` | `models.js` (SSOT de tablas/vistas), `schema.js` (migración idempotente al abrir base), `seed.js` (`seedBase` vs `seedDemo`), `connection.js` (pool por archivo + `AsyncLocalStorage`) |
-| `src/routes/` | `api.js` (despachador, gate RBAC, `handlePdfPrint`) y 15 módulos `*Routes.js` |
-| `src/services/` | Reglas de negocio por dominio + `domainEvents.js` (suscriptores cross-domain) + `print/` (maquetación PDF nativa POO sobre `BasePrintDocument` y `PdfTheme`) |
+| `src/core/` | `BaseRepository.js` (CRUD tipado, auditoría, `SAVEPOINT`), `QueryBuilder.js` (SQL parametrizado con whitelisting), `schemaBuilder.js` (DDL desde `MODELS`), `stateMachine.js`, `eventBus.js`, `moduleRegistry.js`, `logger.js` y `print/` (`BasePrintDocument`, `pdfBuilder`, `PdfTheme`) |
+| `src/db/` | `models.js` (agregador de `src/modules/*/models.js`), `schema.js` + `migrations.js` (migración idempotente al abrir base), `seed.js` (`seedBase` vs `seedDemo`), `connection.js` (pool por archivo + `AsyncLocalStorage`, aislado en `os.tmpdir()` en tests) |
+| `src/routes/` | `api.js` (pipeline HTTP, `ACL_RULES` declarativo y gate de módulos activos) y `http.js` (`json`, `parseBody`, `handlePdfPrint`) |
+| `src/modules/` | Arquitectura **Monolito Modular Vertical**: cada dominio (`base`, `contactos`, `inventario`, `tesoreria`, `contabilidad`, `compras`, `ventas`, `mrp`, `afip`, `rrhh`, `pos`, `crm`, `etiquetas`, `woocommerce`, `mercadolibre`) agrupa `models.js`, `services/`, `routes/`, `print/` e `index.js`, orquestados por `manifests.js`, `routeRegistry.js` y `domainEvents.js` |
 
 ---
 
@@ -79,9 +79,10 @@ sequenceDiagram
 El frontend es una Single Page Application en **Vanilla ESM** sin bundler ni framework externo.
 
 ### Shell, Navegación y Ciclo de Vida
-- **`public/index.html` + `public/app.js`**: montan el shell lateral (`public/lib/appShell.js`, donde `NAV_GROUPS` define secciones filtradas por `perm` del usuario) y registran las rutas de vistas.
+- **`public/index.html` + `public/app.js`**: montan el shell lateral (`public/lib/appShell.js`, donde `NAV_GROUPS` define secciones filtradas por `perm` y módulos activos) y delegan el registro de módulos y rutas a `public/modules/index.js` (`registerFrontendModules`).
+- **Módulos Frontend (`public/modules/<mod>/`)**: cada módulo agrupa `views/`, `components/` / `print/`, `tour.js` (guías paso a paso para principiantes) e `index.js`.
 - **`public/router.js`**: resuelve rutas SPA y expone `registerRouteUnmount(fn)` para ejecutar limpieza de listeners/timers al navegar fuera de una vista, además de re-observar selects mejorados (`enhanceAllSelects`, `observeSelects`).
-- **Impresión**: toda salida imprimible llama a `/api/print/*-pdf` mediante `openPdfFromEndpoint` (sin ventanas `about:blank`).
+- **Impresión**: toda salida imprimible llama a `/api/print/*-pdf` mediante `openPdfFromEndpoint` (`public/lib/printClient.js`, sin ventanas `about:blank`).
 
 ### Motores Declarativos (`public/lib/engine/`, exportados desde `index.js`)
 
@@ -94,7 +95,7 @@ El frontend es una Single Page Application en **Vanilla ESM** sin bundler ni fra
 | Vistas Alternativas | `viewsEngine.js` | `renderKanbanBoard` (drag & drop), `renderGanttChart`, `renderGroupedList`, `renderHierarchyTree` |
 | Modales | `modalEngine.js` | Único sistema de diálogos (`createModal`, `showAlertModal`, `showConfirmModal`, `showPromptModal`, `showFormModal`) |
 | Formularios | `formEngine.js` | `mountFormFields` declarativo |
-| Matrices y Gráficos | `matrixEngine.js`, `chartEngine.js` | `renderMatrixTable` (flujo de stock) y `renderComboFlowChart` |
+| Matrices, Gráficos y Tours | `matrixEngine.js`, `chartEngine.js`, `tourEngine.js` | `renderMatrixTable` (flujo de stock), `renderComboFlowChart` y Centro de Tutoriales / recorridos guiados (`localStorage`) |
 
 ### Arquitectura CSS Modular (`public/styles/`)
 
@@ -111,14 +112,14 @@ El frontend es una Single Page Application en **Vanilla ESM** sin bundler ni fra
 
 ## 4. Módulos Transversales Recientes (SSOT, Shortcuts, POS, Etiquetas y Spool)
 
-- **SSOT Compartido (`public/lib/ssotConstants.js`)**: diccionarios puros (`ESTADOS_*`, `CLASES_DOCUMENTO`, `DOMINIOS_COMERCIALES`, `TIPOS_*`, `CONDICIONES_IVA`, `CARACTERES_DOCUMENTO`, etc.) consumidos tanto por `public/views/**` como por el backend vía re-export en `src/core/stateMachine.js`.
+- **SSOT Compartido (`public/lib/ssotConstants.js`)**: diccionarios puros (`ESTADOS_*`, `CLASES_DOCUMENTO`, `DOMINIOS_COMERCIALES`, `TIPOS_*`, `CONDICIONES_IVA`, `CARACTERES_DOCUMENTO`, etc.) consumidos tanto por `public/modules/**` como por el backend vía re-export en `src/core/stateMachine.js`.
 - **Atajos de Teclado (`public/lib/shortcuts.js`)**: registro centralizado con limpieza automática por ruta en `public/router.js`, prioridad sobre modales/paleta (`Ctrl+K`) y soporte declarativo `data-shortcut="..."`.
-- **Punto de Venta (`src/services/comercial/posService.js` + `public/views/comercial/posView.js`)**: sesiones de caja (`caja_sesiones`, `caja_movimientos`, `CAJA_SESION_SM`), búsqueda por código de barras/SKU, cobro multipago atómico y ticket `ticket80`.
-- **Etiquetas y Spool (`src/services/print/labelExporters.js`, `printerAdapters.js` + `src/services/config/labelService.js`, `printSpoolService.js`)**: exportadores puros ZPL, TSPL y PDF (`BasePrintDocument`) compatibles con `utils/btw`, presets con/sin precio, listas de precios, entidades `ubicacion`, `stock_quant`, `venta` y `activo_fijo`, adaptadores TCP/IP (9100), Windows RAW (`winspool.Drv`) y navegador, y cola persistente `print_jobs` (`PRINT_JOB_SM`).
-- **Lector de Barras y Tareas Contextuales (`public/lib/barcodeScanner.js`, `public/lib/engine/contextTasksTab.js`)**: captura unificada HID/input con generación EAN-13 e impresión rápida, y pestaña automática de tareas vinculadas (`referencia_tipo`/`referencia_id`) en `mountDetailView`.
-- **CRM Omnicanal, Comunicaciones, Analíticas y Comisiones (`src/services/crm/`, `src/services/comercial/comisionService.js`)**:
+- **Punto de Venta (`src/modules/pos/services/posService.js` + `public/modules/pos/views/posView.js`)**: sesiones de caja (`caja_sesiones`, `caja_movimientos`, `CAJA_SESION_SM`), búsqueda por código de barras/SKU, cobro multipago atómico y ticket `ticket80`.
+- **Etiquetas y Spool (`src/modules/etiquetas/print/labelExporters.js`, `printerAdapters.js` + `src/modules/etiquetas/services/labelService.js`, `printSpoolService.js`)**: exportadores puros ZPL, TSPL y PDF (`BasePrintDocument`) compatibles con `utils/btw`, presets con/sin precio, listas de precios, entidades `ubicacion`, `stock_quant`, `venta` y `activo_fijo`, adaptadores TCP/IP (9100), Windows RAW (`winspool.Drv`) y navegador, y cola persistente `print_jobs` (`PRINT_JOB_SM`).
+- **Lector de Barras y Tareas Contextuales (`public/lib/barcodeScanner.js`, `public/modules/base/components/contextTasksTab.js`)**: captura unificada HID/input con generación EAN-13 e impresión rápida, y pestaña automática de tareas vinculadas (`referencia_tipo`/`referencia_id`) en `mountDetailView`.
+- **CRM Omnicanal, Comunicaciones, Analíticas y Comisiones (`src/modules/crm/services/`, `src/modules/ventas/services/comisionService.js`)**:
   - `CrmPipelineService` (`OPORTUNIDAD_SM`), motivos de pérdida y lista de espera automática por reposición de stock.
   - `CrmComunicacionesService` + `crmChannelAdapters.js` (Outbox idempotente con `FluentCRM`, `Mailchimp`, `WhatsApp`, `Telegram` y supresión `opt-out`).
   - `CrmAnalyticsService` (embudo, Pareto de pérdidas, ventas por canal, RFM y campañas de reactivación).
   - `ComisionService` (`COMISION_SM`), vínculo unificado `Contacto ↔ Usuario ↔ Empleado`, cálculo por producto/categoría y liquidación dual a Nómina o Proveedores.
-- **Cobertura de Arquitectura:** 45 servicios POO+DI (`0` pendientes procedurales en `scripts/auditRules.mjs`) y 132 tests automatizados.
+- **Cobertura de Arquitectura:** 47 servicios POO+DI (`0` pendientes procedurales en `scripts/auditRules.mjs`) y 147 tests automatizados.

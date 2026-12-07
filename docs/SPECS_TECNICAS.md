@@ -60,7 +60,7 @@ erDiagram
 
 ## 2. Catálogo de Endpoints REST (`/api/*`)
 
-La autorización RBAC por prefijo se resuelve en `src/routes/api.js` (donde `GET` exige `*.ver` y `POST/PUT/DELETE` exigen `*.editar`, salvo excepciones explícitas).
+La autorización RBAC por prefijo se resuelve de forma declarativa en `src/routes/api.js` (`ACL_RULES` + `checkAclPolicy`, donde `GET` exige `*.ver` y `POST/PUT/DELETE` exigen `*.editar`, salvo excepciones explícitas), y los routers de dominio se despachan vía `src/modules/routeRegistry.js`.
 
 ### Auth, Bases de Datos y Meta
 

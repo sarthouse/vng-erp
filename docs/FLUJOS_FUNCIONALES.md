@@ -224,7 +224,7 @@ stateDiagram-v2
 | **CRM (`OPORTUNIDAD_SM`)** | Alta en `crm_lista_espera_stock` si pierde por `Stock / Talle` | Encola aviso en `crm_outbox` al ingresar stock | Motivo de pérdida obligatorio; `Ganado` bloquea retrocesos |
 | **Comisiones (`COMISION_SM`)** | Crea `nomina_entradas_trabajo` o `compras` al liquidar | Reversión negativa ante `nota_credito` | Idempotente por venta/plan/cobro; `Liquidada` inmutable |
 
-### Catálogo de Eventos (`src/services/domainEvents.js`)
+### Catálogo de Eventos (`src/modules/domainEvents.js`)
 
 | Evento | Emisor | Listener ID (Prioridad) | Efecto síncrono dentro del `SAVEPOINT` |
 |---|---|---|---|

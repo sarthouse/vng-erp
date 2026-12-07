@@ -82,8 +82,8 @@
 
 ## 6. Deuda Técnica Arquitectónica (POO + Frontend SSOT)
 
-- **Backend POO (`src/services/`):** `45` servicios con clase POO+DI (`0` pendientes procedurales detectados por `scripts/auditRules.mjs`).
-- **Frontend SSOT (`public/views/`):** 0 usos restantes de `toLocaleString()` (limpieza completada).
+- **Backend POO (`src/modules/*/services/`):** `47` servicios con clase POO+DI (`0` pendientes procedurales detectados por `scripts/auditRules.mjs`).
+- **Frontend SSOT (`public/modules/*/views/`):** 0 usos restantes de `toLocaleString()` (limpieza completada), más motor de tutoriales `tourEngine.js` con cobertura en los 16 módulos.
 
 ---
 
