@@ -238,7 +238,15 @@ function setAuthenticatedUI(user) {
           const enabledApps = res.modules.filter(m => m.kind === 'app' && m.enabled).map(m => m.id);
           defaultFrontendRegistry.setEnabledApps(enabledApps);
           sidebar.querySelectorAll('[data-module-id]').forEach(el => {
-            el.style.display = defaultFrontendRegistry.isEnabled(el.dataset.moduleId) ? '' : 'none';
+            const modId = el.dataset.moduleId;
+            if (defaultFrontendRegistry.modules.has(modId)) {
+              el.style.display = defaultFrontendRegistry.isEnabled(modId) ? '' : 'none';
+            }
+          });
+          sidebar.querySelectorAll('details.nav-group').forEach(grp => {
+            if (grp.style.display === 'none') return;
+            const visibleTabs = Array.from(grp.querySelectorAll('a.tab')).some(a => a.style.display !== 'none');
+            if (!visibleTabs) grp.style.display = 'none';
           });
         }
       }).catch(() => {});

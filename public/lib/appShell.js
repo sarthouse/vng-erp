@@ -5,6 +5,7 @@ import { toast } from './api.js';
 export const NAV_GROUPS = [
   {
     key: 'produccion',
+    moduleId: 'mrp',
     title: 'Producción',
     items: [
       { href: '/pedidos', label: 'Pedidos', perm: 'produccion.ver' },
@@ -16,6 +17,7 @@ export const NAV_GROUPS = [
   },
   {
     key: 'inventario',
+    moduleId: 'inventario',
     title: 'Inventario',
     items: [
       { href: '/productos', label: 'Productos', perm: 'inventario.ver' },
@@ -29,43 +31,65 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    key: 'comercial',
-    title: 'Comercial',
+    key: 'ventas',
+    moduleId: 'ventas',
+    title: 'Ventas',
     items: [
-      {
-        label: 'Ventas',
-        key: 'comercial-ventas',
-        perm: 'comercial.ver',
-        children: [
-          { href: '/crm/pipeline', label: 'Pipeline CRM', perm: 'comercial.ver' },
-          { href: '/crm/analiticas', label: 'Analíticas CRM', perm: 'comercial.ver' },
-          { href: '/crm/comisiones', label: 'Comisiones', perm: 'comercial.ver' },
-          { href: '/pos', label: 'Punto de Venta (POS)', perm: 'comercial.ver' },
-          { href: '/ventas', label: 'Facturas', perm: 'comercial.ver' },
-          { href: '/ventas/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
-          { href: '/ventas/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
-        ],
-      },
-      {
-        label: 'Compras',
-        key: 'comercial-compras',
-        perm: 'comercial.ver',
-        children: [
-          { href: '/ordenes-compra', label: 'Órdenes de Compra', perm: 'comercial.ver' },
-          { href: '/compras', label: 'Facturas', perm: 'comercial.ver' },
-          { href: '/compras/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
-          { href: '/compras/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
-        ],
-      },
-      { href: '/cronograma', label: 'Abastecimiento', perm: 'comercial.ver' },
-      { href: '/contactos', label: 'Contactos', perm: 'comercial.ver' },
+      { href: '/ventas', label: 'Facturas', perm: 'comercial.ver' },
+      { href: '/ventas/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
+      { href: '/ventas/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
+      { href: '/crm/comisiones', label: 'Comisiones', perm: 'comercial.ver' },
       { href: '/condiciones-comerciales', label: 'Condiciones', perm: 'comercial.ver' },
-      { href: '/woo', label: 'WooCommerce', perm: 'comercial.ver' },
-      { href: '/mercadolibre', label: 'Mercado Libre', perm: 'comercial.ver' },
+    ],
+  },
+  {
+    key: 'compras',
+    moduleId: 'compras',
+    title: 'Compras',
+    items: [
+      { href: '/ordenes-compra', label: 'Órdenes de Compra', perm: 'comercial.ver' },
+      { href: '/compras', label: 'Facturas', perm: 'comercial.ver' },
+      { href: '/compras/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
+      { href: '/compras/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
+      { href: '/cronograma', label: 'Abastecimiento', perm: 'comercial.ver' },
+    ],
+  },
+  {
+    key: 'contactos',
+    moduleId: 'contactos',
+    title: 'Contactos',
+    items: [
+      { href: '/contactos', label: 'Contactos', perm: 'comercial.ver' },
+    ],
+  },
+  {
+    key: 'pos',
+    moduleId: 'pos',
+    title: 'Punto de Venta',
+    items: [
+      { href: '/pos', label: 'Punto de Venta (POS)', perm: 'comercial.ver' },
+    ],
+  },
+  {
+    key: 'crm',
+    moduleId: 'crm',
+    title: 'CRM',
+    items: [
+      { href: '/crm/pipeline', label: 'Pipeline CRM', perm: 'comercial.ver' },
+      { href: '/crm/analiticas', label: 'Analíticas CRM', perm: 'comercial.ver' },
+    ],
+  },
+  {
+    key: 'canales',
+    title: 'Canales Online',
+    items: [
+      { href: '/woo', label: 'WooCommerce', perm: 'comercial.ver', moduleId: 'woocommerce' },
+      { href: '/mercadolibre', label: 'Mercado Libre', perm: 'comercial.ver', moduleId: 'mercadolibre' },
     ],
   },
   {
     key: 'tesoreria',
+    moduleId: 'tesoreria',
     title: 'Tesorería',
     items: [
       { href: '/tesoreria', label: 'Cuentas y Pagos', perm: 'tesoreria.ver' },
@@ -76,15 +100,16 @@ export const NAV_GROUPS = [
   },
   {
     key: 'contabilidad',
+    moduleId: 'contabilidad',
     title: 'Contabilidad',
     items: [
       { href: '/contabilidad', label: 'Libro Diario', perm: 'contabilidad.ver' },
       { href: '/contabilidad/mayor', label: 'Libro Mayor', perm: 'contabilidad.ver' },
       { href: '/contabilidad/balance', label: 'Balance', perm: 'contabilidad.ver' },
       { href: '/contabilidad/plan-cuentas', label: 'Plan de Cuentas', perm: 'contabilidad.ver' },
-      { href: '/contabilidad/impuestos', label: 'Impuestos', perm: 'contabilidad.ver' },
-      { href: '/contabilidad/libros-fiscales', label: 'Libros IVA', perm: 'contabilidad.ver' },
-      { href: '/contabilidad/posicion-iva', label: 'Posición IVA', perm: 'contabilidad.ver' },
+      { href: '/contabilidad/impuestos', label: 'Impuestos', perm: 'contabilidad.ver', moduleId: 'afip' },
+      { href: '/contabilidad/libros-fiscales', label: 'Libros IVA', perm: 'contabilidad.ver', moduleId: 'afip' },
+      { href: '/contabilidad/posicion-iva', label: 'Posición IVA', perm: 'contabilidad.ver', moduleId: 'afip' },
       { href: '/contabilidad/activos-fijos', label: 'Activos Fijos', perm: 'contabilidad.ver' },
       { href: '/contabilidad/cierres', label: 'Cierres', perm: 'contabilidad.ver' },
     ],
@@ -105,7 +130,7 @@ export const NAV_GROUPS = [
     title: 'Sistema',
     items: [
       { href: '/configuracion', label: 'Ajustes de Empresa' },
-      { href: '/config/afip', label: 'Facturación Electrónica (ARCA)', perm: 'sistema.config' },
+      { href: '/config/afip', label: 'Facturación Electrónica (ARCA)', perm: 'sistema.config', moduleId: 'afip' },
       { href: '/config/comprobantes', label: 'Comprobantes y Secuencias', perm: 'sistema.config' },
       { href: '/sistema/usuarios', label: 'Usuarios y Permisos', perm: 'sistema.config' },
       { href: '/sistema/importacion', label: 'Importación y Exportación', perm: 'sistema.config' },
@@ -168,7 +193,7 @@ export function mountAppShell(targetEl = document.body) {
         </details>
       `;
     }
-    return `<a class="tab" href="${it.href}" data-link${it.perm ? ` data-perm="${it.perm}"` : ''}>${it.label}</a>`;
+    return `<a class="tab" href="${it.href}" data-link${it.perm ? ` data-perm="${it.perm}"` : ''}${it.moduleId ? ` data-module-id="${it.moduleId}"` : ''}>${it.label}</a>`;
   };
   const navHtml = NAV_GROUPS.map(g => `
     <details class="nav-group" data-group="${g.key}"${g.moduleId ? ` data-module-id="${g.moduleId}"` : ''}>
@@ -256,7 +281,11 @@ function initCommandPalette() {
   const getRoutes = () => {
     const links = Array.from(document.querySelectorAll('#main-nav a.tab[data-link]'));
     const routeItems = links
-      .filter(a => a.style.display !== 'none')
+      .filter(a => {
+        if (a.style.display === 'none') return false;
+        const grp = a.closest('details.nav-group');
+        return !grp || grp.style.display !== 'none';
+      })
       .map(a => {
         const groupEl = a.closest('details.nav-group')?.querySelector('.nav-group-title');
         return {
