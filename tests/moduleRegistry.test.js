@@ -8,10 +8,11 @@ test('ModuleRegistry valida grafo acíclico completo de Vanguard sin ciclos', ()
   const reg = registerCoreManifests(new ModuleRegistry());
   assert.equal(reg.validateGraph(), true);
   const sorted = reg.topoSort();
-  assert.ok(sorted.length >= 15);
+  assert.ok(sorted.length >= 17);
   const ids = sorted.map(m => m.id);
   assert.ok(ids.indexOf('base-auth') < ids.indexOf('rrhh'));
-  assert.ok(ids.indexOf('comercial') < ids.indexOf('mercadolibre'));
+  assert.ok(ids.indexOf('ventas') < ids.indexOf('mercadolibre'));
+  assert.ok(ids.indexOf('contabilidad') < ids.indexOf('afip'));
 });
 
 test('ModuleRegistry detecta y rechaza dependencias circulares', () => {
@@ -21,15 +22,18 @@ test('ModuleRegistry detecta y rechaza dependencias circulares', () => {
   assert.throws(() => reg.validateGraph(), /Dependencia circular/i);
 });
 
-test('ModuleRegistry filtra apps opcionales según INSTALLED_APPS manteniendo base y core', () => {
+test('ModuleRegistry filtra apps opcionales según INSTALLED_APPS manteniendo base, core y dependencias transitivas', () => {
   const reg = registerCoreManifests(new ModuleRegistry());
-  const enabled = reg.getEnabledIds('rrhh,mercadolibre');
+  const enabled = reg.getEnabledIds('afip');
   assert.equal(enabled.has('base-auth'), true);
   assert.equal(enabled.has('inventario'), true);
-  assert.equal(enabled.has('rrhh'), true);
-  assert.equal(enabled.has('mercadolibre'), true);
+  assert.equal(enabled.has('ventas'), true);
+  assert.equal(enabled.has('compras'), true);
+  assert.equal(enabled.has('contabilidad'), true);
+  assert.equal(enabled.has('afip'), true);
+  assert.equal(enabled.has('rrhh'), false);
+  assert.equal(enabled.has('mrp'), false);
   assert.equal(enabled.has('woocommerce'), false);
-  assert.equal(enabled.has('pos'), false);
 });
 
 test('FrontendModuleRegistry habilita y deshabilita rutas de apps dinámicamente', () => {
