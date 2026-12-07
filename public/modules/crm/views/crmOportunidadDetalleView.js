@@ -1,7 +1,7 @@
 import { api, toast } from '../../../lib/api.js';
 import { esc, fmtMoney, fmtDateTime } from '../../../lib/format.js';
 import { mountDetailView } from '../../../lib/engine/detailEngine.js';
-import { openConfirmModal } from '../../../lib/engine/modalEngine.js';
+import { showFormModal } from '../../../lib/engine/modalEngine.js';
 import { navigate } from '../../../router.js';
 
 const ETAPAS = ['Lead', 'Calificado', 'Presupuesto', 'Seguimiento', 'Ganado', 'Perdido'];
@@ -153,11 +153,12 @@ export async function renderCrmOportunidadDetalleView(container, id) {
               const target = btn.dataset.setEtapa;
               if (target === op.etapa) return;
               if (target === 'Perdido') {
-                const motivo = await openConfirmModal({
+                const motivo = await showFormModal({
                   title: 'Marcar como Perdido',
-                  message: 'Seleccioná el motivo de pérdida:',
+                  submitText: 'Confirmar pérdida',
+                  initialState: { motivo_perdida: MOTIVOS_PERDIDA[0] },
                   fields: [
-                    { name: 'motivo_perdida', label: 'Motivo *', type: 'select', options: MOTIVOS_PERDIDA.map(m => ({ value: m, label: m })) },
+                    { name: 'motivo_perdida', label: 'Motivo de pérdida *', type: 'select', options: MOTIVOS_PERDIDA.map(m => ({ value: m, label: m })) },
                   ],
                 });
                 if (!motivo) return;

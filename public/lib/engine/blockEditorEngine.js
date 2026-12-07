@@ -1,5 +1,4 @@
-import { esc } from '../format.js';
-import { sanitizeRichHtml } from './richEditorEngine.js';
+import { esc, sanitizeRichHtml } from '../format.js';
 
 const BLOCK_COMMANDS = [
   { type: 'paragraph', label: 'Texto', hint: 'Párrafo normal', cmd: '/texto' },
