@@ -4,6 +4,9 @@ import * as importSvc from '../../exchange/services/importService.js';
 import * as jsonExSvc from '../../exchange/services/jsonExchangeService.js';
 import * as afipSvc from '../../afip/services/afipService.js';
 import * as smtpSvc from '../services/smtpService.js';
+import * as apiKeySvc from '../services/apiKeyService.js';
+import * as webhookSvc from '../services/webhookService.js';
+import * as apiDocsSvc from '../services/apiDocsService.js';
 import { saveUploadedImage } from '../services/uploadService.js';
 import { requirePasswordConfirmation } from '../../../middlewares/security.js';
 import { json, parseBody, parseBinaryBody, createRouter, orNotFound, mountCrud } from '../../../routes/http.js';
@@ -170,7 +173,60 @@ const router = createRouter()
     entorno: query.get('entorno') || undefined,
   }))
 
-  .post('/api/config/smtp/test', ({ body }) => smtpSvc.testSmtpConnection(body, { testTo: body.test_to || '' }), { status: 200 });
+  .post('/api/config/smtp/test', ({ body }) => smtpSvc.testSmtpConnection(body, { testTo: body.test_to || '' }), { status: 200 })
+
+  // --- REST API KEYS ---
+  .get('/api/api-keys', () => apiKeySvc.listApiKeys())
+  .post('/api/api-keys', ({ req, res, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'crear API Key' })) return;
+    return apiKeySvc.createApiKey(body, user);
+  })
+  .post('/api/api-keys/:id/rotar', ({ req, res, params, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'rotar API Key' })) return;
+    return orNotFound(apiKeySvc.rotateApiKey(Number(params.id)), 'API Key no encontrada');
+  }, { status: 200 })
+  .put('/api/api-keys/:id', ({ params, body, user }) => {
+    orNotFound(apiKeySvc.updateApiKey(Number(params.id), body, user), 'API Key no encontrada');
+    return { ok: true };
+  })
+  .del('/api/api-keys/:id', ({ params }) => {
+    orNotFound(apiKeySvc.deleteApiKey(Number(params.id)), 'API Key no encontrada');
+    return { ok: true };
+  })
+
+  // --- WEBHOOKS SALIENTES ---
+  .get('/api/webhooks', () => webhookSvc.listWebhooks())
+  .post('/api/webhooks', ({ req, res, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'crear Webhook' })) return;
+    return webhookSvc.createWebhook(body);
+  })
+  .post('/api/webhooks/:id/rotar-secret', ({ req, res, params, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'rotar secreto de Webhook' })) return;
+    return orNotFound(webhookSvc.rotateWebhookSecret(Number(params.id)), 'Webhook no encontrado');
+  }, { status: 200 })
+  .post('/api/webhooks/:id/test', ({ params }) => webhookSvc.testWebhook(Number(params.id)), { status: 200 })
+  .get('/api/webhooks/:id/deliveries', ({ params, query }) => webhookSvc.listWebhookDeliveries(Number(params.id), { limit: query.get('limit') || 50 }))
+  .post('/api/webhooks/deliveries/:deliveryId/retry', ({ params }) => orNotFound(webhookSvc.retryWebhookDelivery(Number(params.deliveryId)), 'Entrega no encontrada'), { status: 200 })
+  .put('/api/webhooks/:id', ({ params, body }) => {
+    orNotFound(webhookSvc.updateWebhook(Number(params.id), body), 'Webhook no encontrado');
+    return { ok: true };
+  })
+  .del('/api/webhooks/:id', ({ params }) => {
+    orNotFound(webhookSvc.deleteWebhook(Number(params.id)), 'Webhook no encontrada');
+    return { ok: true };
+  })
+
+  // --- DOCUMENTACIÓN API & OPENAPI ---
+  .get('/api/integraciones/docs', ({ req }) => {
+    const proto = req.headers['x-forwarded-proto'] || 'http';
+    const host = req.headers.host || 'localhost:3000';
+    return apiDocsSvc.getIntegracionesDocs({ baseUrl: `${proto}://${host}` });
+  })
+  .get('/api/docs/openapi.json', ({ req }) => {
+    const proto = req.headers['x-forwarded-proto'] || 'http';
+    const host = req.headers.host || 'localhost:3000';
+    return apiDocsSvc.buildOpenApiSpec({ baseUrl: `${proto}://${host}` });
+  });
 
 mountCrud(router, '/api/secuencias', {
   list: (query) => configSvc.listSecuencias({ dominio: query.get('dominio') || undefined }),

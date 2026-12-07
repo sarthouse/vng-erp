@@ -28,6 +28,7 @@ export class QueryBuilder {
     this._groups = [];
     this._orders = [];
     this._limit = null;
+    this._offset = null;
   }
 
   _safeCol(col) {
@@ -187,8 +188,23 @@ export class QueryBuilder {
     return this;
   }
 
+  searchWhere(cols = [], term = '') {
+    const clean = String(term || '').trim();
+    if (!clean || !Array.isArray(cols) || !cols.length) return this;
+    const like = `%${clean}%`;
+    const parts = cols.map(c => `${this._safeCol(c)} LIKE ?`);
+    this._wheres.push(`(${parts.join(' OR ')})`);
+    for (let i = 0; i < cols.length; i++) this._params.push(like);
+    return this;
+  }
+
   limit(n) {
     this._limit = Math.max(0, Number(n) || 0);
+    return this;
+  }
+
+  offset(n) {
+    this._offset = Math.max(0, Number(n) || 0);
     return this;
   }
 
@@ -219,6 +235,7 @@ export class QueryBuilder {
     if (this._groups.length) parts.push(`GROUP BY ${this._groups.join(', ')}`);
     if (this._orders.length) parts.push(`ORDER BY ${this._orders.join(', ')}`);
     if (this._limit !== null) parts.push(`LIMIT ${this._limit}`);
+    if (this._offset !== null) parts.push(`OFFSET ${this._offset}`);
     return { sql: parts.join(' '), params };
   }
 
@@ -277,11 +294,35 @@ export class QueryBuilder {
   }
 
   count(col = '*') {
-    const prev = this._selects;
+    const prevSelects = this._selects;
+    const prevOrders = this._orders;
+    const prevLimit = this._limit;
+    const prevOffset = this._offset;
     this._selects = [`COUNT(${col === '*' ? '*' : safeIdent(col)}) as total`];
-    const row = this.get();
-    this._selects = prev;
-    return Number(row?.total || 0);
+    this._orders = [];
+    this._limit = null;
+    this._offset = null;
+    try {
+      const row = this.get();
+      return Number(row?.total || 0);
+    } finally {
+      this._selects = prevSelects;
+      this._orders = prevOrders;
+      this._limit = prevLimit;
+      this._offset = prevOffset;
+    }
+  }
+
+  paginate({ page = 1, pageSize = 50, sortBy = null, sortDir = 'DESC', allowedSortCols = null } = {}) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeSize = Math.min(500, Math.max(1, Number(pageSize) || 50));
+    const total = this.count();
+    if (sortBy && allowedSortCols && allowedSortCols[sortBy]) {
+      this._orders = [];
+      this.orderBy(allowedSortCols[sortBy], String(sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC');
+    }
+    this.limit(safeSize).offset((safePage - 1) * safeSize);
+    return { items: this.all(), total, page: safePage, pageSize: safeSize };
   }
 
   sum(col) {

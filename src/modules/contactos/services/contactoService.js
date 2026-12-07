@@ -2,6 +2,7 @@ import { db } from '../../../db.js';
 import { BaseRepository } from '../../../core/BaseRepository.js';
 import { ESTADOS_VENTA, ESTADOS_COMPRA, ESTADOS_PAGO, ESTADOS_COBRO, CLASES_DOCUMENTO } from '../../../core/stateMachine.js';
 import { MODELS } from '../../../db/models.js';
+import { applyListOptions } from '../../../routes/http.js';
 import { getJurisdiccionByProvincia } from '../../../../public/lib/jurisdicciones.js';
 import { canonicalizeCondicionIva, normalizeRegimenIibb } from '../../afip/services/fiscalRules.js';
 
@@ -94,19 +95,19 @@ export class ContactoService {
     this.remitoRepo = remitoRepo;
   }
 
-  listContactos({ es_proveedor, es_cliente, es_taller, search, include_subcontactos = false } = {}) {
+  listContactos({ es_proveedor, es_cliente, es_taller, search, include_subcontactos = false, pagination = null, customFields = null } = {}) {
     let rows = this.contactoRepo.findAll();
     if (!include_subcontactos || include_subcontactos === '0' || include_subcontactos === false) {
       rows = rows.filter(c => !c.parent_id);
     }
 
-    if (es_proveedor === '1' || es_proveedor === true) {
+    if (Number(es_proveedor) === 1 || es_proveedor === true) {
       rows = rows.filter(c => Number(c.es_proveedor) === 1 || Number(c.es_taller) === 1);
     }
-    if (es_cliente === '1' || es_cliente === true) {
+    if (Number(es_cliente) === 1 || es_cliente === true) {
       rows = rows.filter(c => Number(c.es_cliente) === 1);
     }
-    if (es_taller === '1' || es_taller === true) {
+    if (Number(es_taller) === 1 || es_taller === true) {
       rows = rows.filter(c => Number(c.es_taller) === 1);
     }
     if (search) {
@@ -131,7 +132,7 @@ export class ContactoService {
     const cobrosMap = sumByContacto(this.cobroRepo.findWhere({ estado: ESTADOS_COBRO.CONFIRMADO }), 'monto');
 
     const byId = new Map(this.contactoRepo.findAll().map(c => [Number(c.id), c.nombre]));
-    return rows.map(c => {
+    const mapped = rows.map(c => {
       const id = Number(c.id);
       const total_compras = comprasMap.get(id) || 0;
       const total_pagos = pagosMap.get(id) || 0;
@@ -148,6 +149,7 @@ export class ContactoService {
         saldo_cliente: Number((total_ventas - total_cobros).toFixed(2)),
       };
     });
+    return applyListOptions(mapped, { pagination, customFields, searchFields: ['nombre', 'razon_social', 'cuit', 'categoria'] });
   }
 
   getContactoById(id) {

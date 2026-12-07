@@ -34,12 +34,6 @@ export async function renderArchivosView() {
         { label: 'Fusionar PDFs', onClick: () => openMergePdfModal(pdfs, { onSaved: draw }) },
         { label: 'Expedientes', href: '/proyectos/expedientes' },
       ],
-      kpis: [
-        { label: 'Total Archivos', value: String(archivos.length) },
-        { label: 'PDFs', value: String(pdfs.length), tone: 'info' },
-        { label: 'Imágenes', value: String(archivos.filter(a => a.categoria === 'imagen').length), tone: 'success' },
-        { label: 'Otros', value: String(archivos.filter(a => a.categoria === 'otro').length) },
-      ],
       tabs: [
         {
           id: 'archivos',

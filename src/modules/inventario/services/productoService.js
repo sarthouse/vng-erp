@@ -1,6 +1,7 @@
 import { BaseRepository } from '../../../core/BaseRepository.js';
 import { getActiveEmpresaId } from '../../../core/empresaContext.js';
 import { MODELS } from '../../../db/models.js';
+import { applyListOptions } from '../../../routes/http.js';
 import { TIPOS_IMPUESTO } from '../../../core/stateMachine.js';
 
 class PlantillaRepository extends BaseRepository {
@@ -446,7 +447,7 @@ export class ProductoService {
     return this.plantillaRepo.delete(id);
   }
 
-  listProductos({ plantilla_id, se_compra, se_fabrica, se_vende, tipo } = {}) {
+  listProductos({ plantilla_id, se_compra, se_fabrica, se_vende, tipo, pagination = null, customFields = null } = {}) {
   const rows = vProductoRepo.query('p')
     .select(
       'p.*',
@@ -476,7 +477,7 @@ export class ProductoService {
       impuestos_compra_ids: normalizeImpuestoIds(r.impuestos_compra_json),
     }));
 
-  return overlayEmpresaStock(rows).filter(r => {
+  const filtered = overlayEmpresaStock(rows).filter(r => {
     if (plantilla_id && Number(r.plantilla_id) !== Number(plantilla_id)) return false;
     if (se_compra !== undefined && Number(r.se_compra) !== Number(se_compra)) return false;
     if (se_fabrica !== undefined && Number(r.se_fabrica) !== Number(se_fabrica)) return false;
@@ -484,6 +485,7 @@ export class ProductoService {
     if (tipo && r.tipo !== tipo) return false;
     return true;
   });
+  return applyListOptions(filtered, { pagination, customFields, searchFields: ['nombre', 'sku', 'plantilla_nombre', 'categoria'] });
 }
 
   registrarHistorialCostoPrecio({

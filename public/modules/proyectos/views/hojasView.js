@@ -21,12 +21,8 @@ export async function renderHojasView() {
         {
           label: '+ Nueva Hoja',
           primary: true,
-          onClick: () => openHojaModal({ proyectos, onSaved: draw }),
+          href: '/proyectos/hojas/nuevo',
         },
-      ],
-      kpis: [
-        { label: 'Total Hojas', value: String(hojas.length) },
-        { label: 'Total Filas', value: String(hojas.reduce((s, h) => s + (h.filas?.length || 0), 0)), tone: 'info' },
       ],
       tabs: [
         {

@@ -59,14 +59,8 @@ export async function renderDocumentosView() {
         {
           label: '+ Nuevo Documento',
           primary: true,
-          onClick: () => openDocumentoModal({ proyectos, documentos: docs, onSaved: draw }),
+          href: '/proyectos/documentos/nuevo',
         },
-      ],
-      kpis: [
-        { label: 'Total Documentos', value: String(docs.length) },
-        { label: 'Publicados', value: String(docs.filter(d => d.estado === ESTADOS_DOCUMENTO_PROYECTO.PUBLICADO).length), tone: 'success' },
-        { label: 'Informes', value: String(docs.filter(d => d.tipo === TIPOS_DOCUMENTO_PROYECTO.INFORME).length), tone: 'info' },
-        { label: 'Artículos / Guías', value: String(docs.filter(d => d.tipo !== TIPOS_DOCUMENTO_PROYECTO.INFORME).length) },
       ],
       tabs: [
         {

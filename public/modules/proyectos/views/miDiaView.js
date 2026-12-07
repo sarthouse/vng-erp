@@ -109,12 +109,6 @@ export async function renderMiDiaView() {
         },
         { label: 'Ir a Proyectos', href: '/proyectos' },
       ],
-      kpis: [
-        { label: soloMiDia ? 'Foco de Hoy' : 'Mis Tareas', value: String(activas.length), tone: 'info' },
-        { label: 'Vencidas', value: String(vencidas), tone: vencidas ? 'danger' : '' },
-        { label: 'Horas Cargadas Hoy', value: `${fmtNum(resumenHoy.horas_total || 0, 2)} h`, tone: 'success' },
-        { label: 'Partes Hoy', value: String(resumenHoy.partes || 0) },
-      ],
       tabs: [
         {
           id: 'tareas',

@@ -4,7 +4,7 @@ import * as opStockSvc from '../services/operacionStockService.js';
 import * as cfgSvc from '../../base/services/configService.js';
 import { generateRemitoPdf } from '../print/remitoPdfService.js';
 import { generateExistenciasPdf } from '../print/existenciasPdfService.js';
-import { json, handlePdfPrint, createRouter, orNotFound } from '../../../routes/http.js';
+import { json, handlePdfPrint, createRouter, orNotFound, parsePaginationParams, parseCustomFieldFilters, parseBoolParam } from '../../../routes/http.js';
 
 const mapOpToRemito = (op) => ({
   ...op,
@@ -48,7 +48,11 @@ const router = createRouter()
   .get('/api/lotes', ({ query }) => invSvc.listLotes({ producto_id: query.get('producto_id') || undefined, ubicacion_id: query.get('ubicacion_id') || undefined }))
   .post('/api/lotes', ({ body }) => ({ id: invSvc.createLote(body) }))
   .get('/api/stock-quants', ({ query }) => invSvc.listStockQuants({ ubicacion_id: query.get('ubicacion_id') || undefined, solo_internas: query.get('solo_internas') === '1' }))
-  .get('/api/movimientos-stock', ({ query }) => invSvc.listMovimientosStock({ producto_id: query.get('producto_id') || undefined, tipo: query.get('tipo') || undefined }))
+  .get('/api/movimientos-stock', ({ query }) => invSvc.listMovimientosStock({
+    producto_id: query.get('producto_id') || undefined,
+    tipo: query.get('tipo') || undefined,
+    pagination: parsePaginationParams(query),
+  }))
   .post('/api/movimientos-stock', ({ res, body, user }) => {
     const id = invSvc.registrarMovimientoStock({
       producto_id: body.producto_id,
@@ -90,10 +94,12 @@ const router = createRouter()
   })
   .get('/api/productos', ({ query }) => prodCatSvc.listProductos({
     plantilla_id: query.get('plantilla_id') || undefined,
-    se_compra: query.get('se_compra') ?? undefined,
-    se_fabrica: query.get('se_fabrica') ?? undefined,
-    se_vende: query.get('se_vende') ?? undefined,
+    se_compra: parseBoolParam(query.get('se_compra')),
+    se_fabrica: parseBoolParam(query.get('se_fabrica')),
+    se_vende: parseBoolParam(query.get('se_vende')),
     tipo: query.get('tipo') || undefined,
+    pagination: parsePaginationParams(query),
+    customFields: parseCustomFieldFilters(query),
   }))
 
   .get('/api/remitos/:id', ({ params }) => {
@@ -149,7 +155,11 @@ const router = createRouter()
   .get('/api/operaciones-stock/:id', ({ params }) => orNotFound(opStockSvc.getOperacionStockById(Number(params.id)), 'Operación no encontrada'))
   .put('/api/operaciones-stock/:id', ({ params, body, user }) => { orNotFound(opStockSvc.updateOperacionStockMeta(Number(params.id), body, user), 'Operación no encontrada'); return { ok: true }; })
   .del('/api/operaciones-stock/:id', ({ params }) => { orNotFound(opStockSvc.deleteOperacionStock(Number(params.id)), 'Operación no encontrada'); return { ok: true }; })
-  .get('/api/operaciones-stock', ({ query }) => opStockSvc.listOperacionesStock({ tipo: query.get('tipo') || undefined, estado: query.get('estado') || undefined }))
+  .get('/api/operaciones-stock', ({ query }) => opStockSvc.listOperacionesStock({
+    tipo: query.get('tipo') || undefined,
+    estado: query.get('estado') || undefined,
+    pagination: parsePaginationParams(query),
+  }))
   .post('/api/operaciones-stock', ({ body, user }) => ({ id: opStockSvc.createOperacionStock(body, user) }));
 
 export const handleInventarioRoutes = router.handler();

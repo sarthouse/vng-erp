@@ -63,27 +63,37 @@ export class CompraService {
     this.registerSubscribers = registerSubscribers;
   }
 
-  listCompras({ contacto_id, proveedor_id, estado, clase } = {}) {
+  listCompras({ contacto_id, proveedor_id, estado, clase, pagination = null } = {}) {
     const qb = this.compraRepo.query('c')
-    .select('c.*', 'co.nombre as proveedor_nombre', 'co.nombre as contacto_nombre')
-    .innerJoin('contactos', 'co', 'co.id', 'c.contacto_id')
-    .orderBy('c.fecha', 'DESC')
-    .orderBy('c.id', 'DESC');
+      .select('c.*', 'co.nombre as proveedor_nombre', 'co.nombre as contacto_nombre')
+      .innerJoin('contactos', 'co', 'co.id', 'c.contacto_id')
+      .orderBy('c.fecha', 'DESC')
+      .orderBy('c.id', 'DESC');
 
-  const filterId = contacto_id || proveedor_id;
-  if (filterId) qb.where('c.contacto_id', Number(filterId));
-  if (estado) qb.where('c.estado', estado);
-  if (clase) qb.where('c.clase_documento', clase);
+    const filterId = contacto_id || proveedor_id;
+    if (filterId) qb.where('c.contacto_id', Number(filterId));
+    if (estado) qb.where('c.estado', estado);
+    if (clase) qb.where('c.clase_documento', clase);
 
-  return qb.all().map(c => {
-    const pagado = getFacturaImputado('compras', c.id);
-    return {
-      ...c,
-      pagado: Number(pagado.toFixed(2)),
-      saldo_pendiente: Number(Math.max(0, (Number(c.total) || 0) - pagado).toFixed(2)),
+    const mapRow = (c) => {
+      const pagado = getFacturaImputado('compras', c.id);
+      return {
+        ...c,
+        pagado: Number(pagado.toFixed(2)),
+        saldo_pendiente: Number(Math.max(0, (Number(c.total) || 0) - pagado).toFixed(2)),
+      };
     };
-  });
-}
+
+    if (pagination) {
+      qb.searchWhere(['c.numero', 'c.tipo_comprobante', 'co.nombre'], pagination.search);
+      const pageRes = qb.paginate({
+        ...pagination,
+        allowedSortCols: { fecha: 'c.fecha', numero: 'c.numero', total: 'c.total', estado: 'c.estado', proveedor_nombre: 'co.nombre', id: 'c.id' },
+      });
+      return { ...pageRes, items: pageRes.items.map(mapRow) };
+    }
+    return qb.all().map(mapRow);
+  }
 
   getCompraById(id) {
   const compra = compraRepo.query('c')

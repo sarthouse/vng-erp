@@ -167,25 +167,33 @@ export class OperacionStockService {
     this.domainBus = bus;
   }
 
-  listOperacionesStock({ tipo, estado, contacto_id } = {}) {
+  listOperacionesStock({ tipo, estado, contacto_id, pagination = null } = {}) {
     const q = this.operacionStockRepo.query('os')
-    .select(
-      'os.*',
-      "COALESCE(uo.nombre, '') as origen_nombre",
-      "COALESCE(ud.nombre, '') as destino_nombre",
-      "COALESCE(c.nombre, '') as contacto_nombre",
-      '(SELECT COUNT(*) FROM operacion_stock_lineas l WHERE l.operacion_id = os.id) as cantidad_lineas'
-    )
-    .leftJoin('ubicaciones', 'uo', 'uo.id', 'os.ubicacion_origen_id')
-    .leftJoin('ubicaciones', 'ud', 'ud.id', 'os.ubicacion_destino_id')
-    .leftJoin('contactos', 'c', 'c.id', 'os.contacto_id');
+      .select(
+        'os.*',
+        "COALESCE(uo.nombre, '') as origen_nombre",
+        "COALESCE(ud.nombre, '') as destino_nombre",
+        "COALESCE(c.nombre, '') as contacto_nombre",
+        '(SELECT COUNT(*) FROM operacion_stock_lineas l WHERE l.operacion_id = os.id) as cantidad_lineas'
+      )
+      .leftJoin('ubicaciones', 'uo', 'uo.id', 'os.ubicacion_origen_id')
+      .leftJoin('ubicaciones', 'ud', 'ud.id', 'os.ubicacion_destino_id')
+      .leftJoin('contactos', 'c', 'c.id', 'os.contacto_id');
 
-  if (tipo) q.where('os.tipo', tipo);
-  if (estado) q.where('os.estado', estado);
-  if (contacto_id) q.where('os.contacto_id', Number(contacto_id));
+    if (tipo) q.where('os.tipo', tipo);
+    if (estado) q.where('os.estado', estado);
+    if (contacto_id) q.where('os.contacto_id', Number(contacto_id));
+    q.orderBy('os.fecha', 'DESC').orderBy('os.id', 'DESC');
 
-  return q.orderBy('os.fecha', 'DESC').orderBy('os.id', 'DESC').all();
-}
+    if (pagination) {
+      q.searchWhere(['os.numero', 'os.motivo', 'os.observaciones', 'c.nombre'], pagination.search);
+      return q.paginate({
+        ...pagination,
+        allowedSortCols: { fecha: 'os.fecha', numero: 'os.numero', tipo: 'os.tipo', estado: 'os.estado', id: 'os.id' },
+      });
+    }
+    return q.all();
+  }
 
   getOperacionStockById(id) {
   const operacion = operacionStockRepo.query('os')

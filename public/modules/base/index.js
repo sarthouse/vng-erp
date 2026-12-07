@@ -5,6 +5,7 @@ import { renderTiposComprobanteView } from './views/tiposComprobanteView.js';
 import { renderUsuariosPermisosView } from './views/usuariosPermisosView.js';
 import { renderAppsConfigView } from './views/appsView.js';
 import { renderImportacionView } from './views/importacionView.js';
+import { renderIntegracionesView } from './views/integracionesView.js';
 import { registerBaseTours } from './tour.js';
 
 export { renderAuthView };
@@ -19,6 +20,7 @@ export function registerBaseFrontend(registry, addRoute) {
   addRoute('/sistema/usuarios', () => renderUsuariosPermisosView(), 'sistema.config');
   addRoute('/sistema/apps', () => renderAppsConfigView(), 'sistema.config');
   addRoute('/sistema/importacion', () => renderImportacionView(), 'sistema.config');
+  addRoute('/sistema/integraciones', () => renderIntegracionesView(), 'sistema.config');
   addRoute('/bases-datos', (c) => renderDatabasesView(c));
   addRoute('/databases', (c) => renderDatabasesView(c));
 }

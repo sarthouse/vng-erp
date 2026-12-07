@@ -1,0 +1,239 @@
+import { api, toast } from '../../../lib/api.js';
+import { esc, fmtMoney, fmtDateTime } from '../../../lib/format.js';
+import { mountDetailView } from '../../../lib/engine/detailEngine.js';
+import { openConfirmModal } from '../../../lib/engine/modalEngine.js';
+import { navigate } from '../../../router.js';
+
+const ETAPAS = ['Lead', 'Calificado', 'Presupuesto', 'Seguimiento', 'Ganado', 'Perdido'];
+const MOTIVOS_PERDIDA = ['Precio', 'Stock / Talle', 'Demora', 'Competencia', 'Sin respuesta', 'Otro'];
+
+export async function renderCrmOportunidadDetalleView(container, id) {
+  const root = container || document.getElementById('app-view');
+  if (!root) return;
+
+  const [op, timeline, productos] = await Promise.all([
+    api(`/api/crm/oportunidades/${id}`),
+    api(`/api/crm/interacciones?oportunidad_id=${id}`).catch(() => []),
+    api('/api/productos?se_vende=1').catch(() => []),
+  ]);
+
+  const prodVendibles = Array.isArray(productos) ? productos : [];
+  let selectedProdIds = new Set((op.productos_interes_ids || []).map(Number));
+
+  const renderStageBar = () => `
+    <div class="card mb-md">
+      <div class="toolbar">
+        <span class="muted">Etapa del Pipeline:</span>
+        ${ETAPAS.map(et => {
+          const isCur = op.etapa === et;
+          const cls = isCur ? 'btn btn-sm btn-primary' : 'btn btn-sm secondary';
+          return `<button type="button" class="${cls}" data-set-etapa="${esc(et)}" ${op.etapa === 'Ganado' ? 'disabled' : ''}>${esc(et)}</button>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+
+  const renderBody = () => `
+    ${renderStageBar()}
+    <div class="card mb-md">
+      <h3>Propiedades y Productos de Interés (vendibles)</h3>
+      <form id="form-op-det" class="form-grid mt-sm">
+        <label>
+          <span>Título *</span>
+          <input type="text" name="titulo" required value="${esc(op.titulo || '')}" />
+        </label>
+        <label>
+          <span>Valor Estimado</span>
+          <input type="number" step="0.01" min="0" name="valor_estimado" value="${Number(op.valor_estimado || 0)}" />
+        </label>
+        <label>
+          <span>Probabilidad (%)</span>
+          <input type="number" min="0" max="100" name="probabilidad" value="${Number(op.probabilidad || 0)}" />
+        </label>
+        <label>
+          <span>Cierre Estimado</span>
+          <input type="date" name="fecha_cierre_estimada" value="${esc(op.fecha_cierre_estimada || '')}" />
+        </label>
+        <div class="full">
+          <span class="muted">Productos de interés (solo productos marcados como "Se vende")</span>
+          <div class="toolbar mt-xs" id="op-prod-chips">
+            ${Array.from(selectedProdIds).map(pid => {
+              const p = prodVendibles.find(x => Number(x.id) === pid) || (op.productos_interes || []).find(x => Number(x.id) === pid);
+              return `<span class="badge badge-info">${esc(p?.nombre || `#${pid}`)} <button type="button" class="btn-icon-inline" data-rm-prod="${pid}" title="Quitar" aria-label="Quitar producto">×</button></span>`;
+            }).join('') || '<span class="muted">Ninguno seleccionado</span>'}
+          </div>
+          <div class="toolbar mt-xs">
+            <select id="sel-add-prod-interes" class="w-auto">
+              <option value="">+ Agregar producto vendible...</option>
+              ${prodVendibles.map(p => `<option value="${p.id}">${esc(p.nombre)}${p.sku ? ` (${esc(p.sku)})` : ''}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <label class="full">
+          <span>Notas</span>
+          <textarea name="notas" rows="3">${esc(op.notas || '')}</textarea>
+        </label>
+        <div class="full actions">
+          <button type="submit" class="btn btn-primary">Guardar cambios</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h3>Bitácora de Interacciones (${timeline.length})</h3>
+      </div>
+      <form id="form-op-interaccion" class="toolbar mb-md">
+        <select name="canal" class="w-auto">
+          <option value="whatsapp">WhatsApp</option>
+          <option value="email_fluentcrm">Email</option>
+          <option value="llamada">Llamada</option>
+          <option value="reunion">Reunión</option>
+          <option value="nota">Nota interna</option>
+        </select>
+        <input type="text" name="resumen" required placeholder="Registrar avance, llamado o mensaje..." class="sx-39cc94" />
+        <button type="submit" class="btn btn-sm btn-primary">Registrar</button>
+      </form>
+      <div class="stack">
+        ${timeline.length ? timeline.map(it => `
+          <div class="card">
+            <div class="card-header">
+              <strong>${esc(it.canal || 'nota')}</strong>
+              <span class="muted">${esc(fmtDateTime(it.created_at))}</span>
+            </div>
+            <p>${esc(it.resumen || it.detalle || '')}</p>
+          </div>
+        `).join('') : '<p class="muted">Sin interacciones registradas aún.</p>'}
+      </div>
+    </div>
+  `;
+
+  await mountDetailView(root, {
+    backHref: '/crm/pipeline',
+    backLabel: '← Pipeline CRM',
+    title: op.titulo,
+    subtitle: `Cliente: ${op.contacto_nombre || '-'} · Canal: ${op.origen_canal || 'directo'}`,
+    badges: [
+      { label: op.etapa, variant: op.etapa === 'Ganado' ? 'ok' : (op.etapa === 'Perdido' ? 'danger' : 'info') },
+      { label: `${fmtMoney(op.valor_estimado || 0)} (${op.probabilidad || 0}%)`, variant: 'muted' },
+    ],
+    actions: [
+      ...(op.presupuesto_id ? [{
+        label: `Ver Presupuesto #${op.presupuesto_id}`,
+        variant: 'secondary',
+        onClick: () => navigate(`/ventas/${op.presupuesto_id}`),
+      }] : [{
+        label: 'Convertir a Presupuesto',
+        variant: 'primary',
+        onClick: async () => {
+          try {
+            const res = await api(`/api/crm/oportunidades/${op.id}/convertir-presupuesto`, { method: 'POST', body: {} });
+            toast('Presupuesto creado desde oportunidad');
+            if (res?.venta_id) navigate(`/ventas/${res.venta_id}`);
+            else renderCrmOportunidadDetalleView(root, id);
+          } catch (err) {
+            toast(err.message || 'No se pudo convertir', true);
+          }
+        },
+      }]),
+    ],
+    meta: {
+      referencia_tipo: 'crm_oportunidad',
+      referencia_id: op.id,
+      referencia_label: op.titulo,
+    },
+    tabs: [
+      {
+        id: 'resumen',
+        label: 'Pipeline y Seguimiento',
+        html: renderBody(),
+        onMount: (panel) => {
+          panel.querySelectorAll('[data-set-etapa]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              const target = btn.dataset.setEtapa;
+              if (target === op.etapa) return;
+              if (target === 'Perdido') {
+                const motivo = await openConfirmModal({
+                  title: 'Marcar como Perdido',
+                  message: 'Seleccioná el motivo de pérdida:',
+                  fields: [
+                    { name: 'motivo_perdida', label: 'Motivo *', type: 'select', options: MOTIVOS_PERDIDA.map(m => ({ value: m, label: m })) },
+                  ],
+                });
+                if (!motivo) return;
+                await api(`/api/crm/oportunidades/${op.id}/etapa`, {
+                  method: 'POST',
+                  body: { etapa: 'Perdido', motivo_perdida: motivo.motivo_perdida },
+                });
+              } else {
+                await api(`/api/crm/oportunidades/${op.id}/etapa`, { method: 'POST', body: { etapa: target } });
+              }
+              toast(`Etapa actualizada a ${target}`);
+              await renderCrmOportunidadDetalleView(root, id);
+            });
+          });
+
+          const selAdd = panel.querySelector('#sel-add-prod-interes');
+          selAdd?.addEventListener('change', () => {
+            const pid = Number(selAdd.value);
+            if (pid) {
+              selectedProdIds.add(pid);
+              selAdd.value = '';
+              panel.querySelector('#form-op-det')?.requestSubmit();
+            }
+          });
+
+          panel.querySelectorAll('[data-rm-prod]').forEach(b => {
+            b.addEventListener('click', () => {
+              selectedProdIds.delete(Number(b.dataset.rmProd));
+              panel.querySelector('#form-op-det')?.requestSubmit();
+            });
+          });
+
+          panel.querySelector('#form-op-det')?.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const fd = new FormData(ev.currentTarget);
+            try {
+              await api(`/api/crm/oportunidades/${op.id}`, {
+                method: 'PUT',
+                body: {
+                  titulo: String(fd.get('titulo') || '').trim(),
+                  valor_estimado: Number(fd.get('valor_estimado') || 0),
+                  probabilidad: Number(fd.get('probabilidad') || 0),
+                  fecha_cierre_estimada: String(fd.get('fecha_cierre_estimada') || '').trim(),
+                  notas: String(fd.get('notas') || '').trim(),
+                  productos_interes_ids: Array.from(selectedProdIds),
+                },
+              });
+              toast('Oportunidad actualizada');
+              await renderCrmOportunidadDetalleView(root, id);
+            } catch (err) {
+              toast(err.message || 'Error al guardar', true);
+            }
+          });
+
+          panel.querySelector('#form-op-interaccion')?.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const fd = new FormData(ev.currentTarget);
+            try {
+              await api('/api/crm/interacciones', {
+                method: 'POST',
+                body: {
+                  contacto_id: op.contacto_id,
+                  oportunidad_id: op.id,
+                  canal: String(fd.get('canal') || 'nota'),
+                  direccion: 'saliente',
+                  resumen: String(fd.get('resumen') || '').trim(),
+                },
+              });
+              toast('Interacción registrada');
+              await renderCrmOportunidadDetalleView(root, id);
+            } catch (err) {
+              toast(err.message || 'Error al registrar interacción', true);
+            }
+          });
+        },
+      },
+    ],
+  });
+}

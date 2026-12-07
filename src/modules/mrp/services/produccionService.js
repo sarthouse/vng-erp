@@ -9,6 +9,7 @@ import {
   CARACTERES_DOCUMENTO,
 } from '../../../core/stateMachine.js';
 import { MODELS } from '../../../db/models.js';
+import { applyListOptions } from '../../../routes/http.js';
 
 export const ORDEN_SM = createStateMachine({
   [ESTADOS_ORDEN.BORRADOR]: [ESTADOS_ORDEN.PLANIFICADA, ESTADOS_ORDEN.EN_PROCESO, ESTADOS_ORDEN.COMPLETADA, ESTADOS_ORDEN.CANCELADA],
@@ -132,7 +133,7 @@ export class ProduccionService {
     this.operacionStockService = operacionStockService;
   }
 
-  listOrdenes() {
+  listOrdenes({ pagination = null, customFields = null } = {}) {
   const rows = ordenRepo.query('op')
     .select('op.*, pt.nombre as plantilla_nombre, r.nombre as receta_nombre, ped.pedido as pedido_numero')
     .innerJoin('producto_plantillas', 'pt', 'pt.id', 'op.plantilla_id')
@@ -159,7 +160,7 @@ export class ProduccionService {
     etapasByOrden.get(e.orden_id).push(e);
   }
 
-  return rows.map(op => {
+  const mapped = rows.map(op => {
     const etapas = etapasByOrden.get(op.id) || [];
     const completadas = etapas.filter(e => e.estado === ESTADOS_ETAPA.COMPLETADA).length;
     return {
@@ -170,6 +171,7 @@ export class ProduccionService {
       etapas,
     };
   });
+  return applyListOptions(mapped, { pagination, customFields, searchFields: ['codigo', 'plantilla_nombre', 'receta_nombre', 'pedido_numero'] });
 }
 
   getOrdenDetalle(id) {

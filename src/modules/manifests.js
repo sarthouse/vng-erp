@@ -41,10 +41,15 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Ajustes generales de empresa, uploads, SMTP, secuencias documentales, notas y campos personalizados.',
     kind: MODULE_KINDS.BASE,
     requires: ['base-auth'],
-    tables: ['empresa_config', 'secuencias', 'custom_field_defs', 'notas_internas', 'adjuntos'],
+    tables: ['empresa_config', 'secuencias', 'custom_field_defs', 'notas_internas', 'adjuntos', 'api_keys', 'webhooks', 'webhook_deliveries'],
     permissions: ['sistema.config'],
-    routePrefixes: ['/api/config', '/api/custom-fields', '/api/uploads', '/api/notas', '/api/adjuntos'],
+    routePrefixes: ['/api/config', '/api/custom-fields', '/api/uploads', '/api/notas', '/api/adjuntos', '/api/api-keys', '/api/webhooks', '/api/integraciones', '/api/docs'],
     aclRules: [
+      {
+        prefixes: ['/api/api-keys', '/api/webhooks', '/api/integraciones'],
+        read: 'sistema.config',
+        write: 'sistema.config',
+      },
       {
         prefixes: [
           '/api/categorias', '/api/unidades', '/api/variantes', '/api/puntos-venta',

@@ -1,8 +1,41 @@
 import { ENV } from '../config/env.js';
+import { MODELS } from '../db/models.js';
+
+const BOOLEAN_FIELDS = new Set();
+for (const m of Object.values(MODELS)) {
+  for (const [k, def] of Object.entries(m.fields || {})) {
+    if (def?.boolean) BOOLEAN_FIELDS.add(k);
+  }
+}
+
+export function serializeApiBooleans(val) {
+  if (Array.isArray(val)) return val.map(serializeApiBooleans);
+  if (!val || typeof val !== 'object' || val instanceof Date || Buffer.isBuffer(val)) return val;
+  const out = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (BOOLEAN_FIELDS.has(k) && (v === 0 || v === 1 || v === '0' || v === '1' || typeof v === 'boolean')) {
+      out[k] = v === true || Number(v) === 1;
+    } else if (v && typeof v === 'object') {
+      out[k] = serializeApiBooleans(v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function parseBoolParam(val) {
+  if (val === undefined || val === null || val === '') return undefined;
+  const s = String(val).trim().toLowerCase();
+  if (s === '1' || s === 'true') return 1;
+  if (s === '0' || s === 'false') return 0;
+  return val;
+}
 
 export function json(res, status, data) {
+  const payload = typeof res._jsonTransform === 'function' ? res._jsonTransform(data) : data;
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(data));
+  res.end(JSON.stringify(payload));
 }
 
 export function parseBody(req, maxBytes = 2e6) {
@@ -99,6 +132,62 @@ export function orNotFound(val, message = 'Recurso no encontrado') {
     throw err;
   }
   return val;
+}
+
+export function parsePaginationParams(query) {
+  if (!query || (!query.has('page') && !query.has('pageSize'))) return null;
+  return {
+    page: Math.max(1, Number(query.get('page')) || 1),
+    pageSize: Math.min(500, Math.max(1, Number(query.get('pageSize')) || 50)),
+    search: (query.get('search') || '').trim(),
+    sortBy: (query.get('sortBy') || '').trim(),
+    sortDir: (query.get('sortDir') || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC',
+  };
+}
+
+export function parseCustomFieldFilters(query) {
+  if (!query) return null;
+  const out = [];
+  for (const [k, v] of query.entries()) {
+    if (k.startsWith('cf_') && v !== '') {
+      const key = k.slice(3).trim();
+      if (/^[a-z][a-z0-9_]*$/.test(key)) out.push({ key, value: v });
+    }
+  }
+  return out.length ? out : null;
+}
+
+export function applyListOptions(rows, { pagination = null, customFields = null, searchFields = [] } = {}) {
+  let out = rows;
+  if (Array.isArray(customFields) && customFields.length) {
+    out = out.filter(r => customFields.every(f => {
+      const val = r?.custom_fields?.[f.key];
+      return val !== undefined && val !== null && String(val).toLowerCase() === String(f.value).toLowerCase();
+    }));
+  }
+  if (!pagination) return out;
+  if (pagination.search && searchFields.length) {
+    const q = pagination.search.toLowerCase();
+    out = out.filter(r => searchFields.some(f => String(r?.[f] ?? '').toLowerCase().includes(q)));
+  }
+  if (pagination.sortBy) {
+    const k = pagination.sortBy;
+    const dir = pagination.sortDir === 'ASC' ? 1 : -1;
+    out = [...out].sort((a, b) => {
+      const va = a?.[k];
+      const vb = b?.[k];
+      if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+      return String(va ?? '').localeCompare(String(vb ?? ''), 'es', { numeric: true }) * dir;
+    });
+  }
+  const total = out.length;
+  const start = (pagination.page - 1) * pagination.pageSize;
+  return {
+    items: out.slice(start, start + pagination.pageSize),
+    total,
+    page: pagination.page,
+    pageSize: pagination.pageSize,
+  };
 }
 
 function compilePattern(pattern) {

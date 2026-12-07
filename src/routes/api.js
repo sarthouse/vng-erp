@@ -1,9 +1,9 @@
 import { hasActiveDatabase } from '../db.js';
 import { ENV } from '../config/env.js';
 import { runWithEmpresa } from '../core/empresaContext.js';
-import { authSvc, handleDbRoutes, handlePublicAuthRoutes } from '../modules/base/index.js';
+import { authSvc, authenticateApiKeyRequest, handleDbRoutes, handlePublicAuthRoutes } from '../modules/base/index.js';
 import { handlePublicFirmaRoutes } from '../modules/proyectos/index.js';
-import { json, parseBody } from './http.js';
+import { json, parseBody, serializeApiBooleans } from './http.js';
 import { registerCoreManifests } from '../modules/manifests.js';
 import { getEnabledModuleIdsForCurrentDb, toggleModuleForCurrentDb } from '../modules/moduleConfigService.js';
 import { dispatchModuleRoutes } from '../modules/routeRegistry.js';
@@ -60,6 +60,12 @@ async function handleModuleConfigRoutes(req, res, pathname, user) {
   return false;
 }
 
+const API_KEY_BLOCKED_PREFIXES = [
+  '/api/usuarios', '/api/grupos', '/api/permisos', '/api/databases',
+  '/api/api-keys', '/api/webhooks', '/api/modules',
+  '/api/afip/generar-keys', '/api/afip/subir-crt', '/api/afip/entorno',
+];
+
 export async function handleApi(req, res, pathname) {
   if (await handleDbRoutes(req, res, pathname)) return;
 
@@ -76,27 +82,41 @@ export async function handleApi(req, res, pathname) {
   if (await handlePublicAuthRoutes(req, res, pathname)) return;
   if (await handlePublicFirmaRoutes(req, res, pathname)) return;
 
-  const user = authSvc.getSessionUser(req);
+  let user = authSvc.getSessionUser(req);
+  if (!user) {
+    const apiAuth = authenticateApiKeyRequest(req);
+    if (apiAuth) {
+      if (!apiAuth.ok) return json(res, apiAuth.status, { error: apiAuth.error });
+      user = apiAuth.user;
+    }
+  }
   if (!user) {
     return json(res, 401, { error: 'Sesión expirada o no autenticado' });
   }
 
+  const isV1 = pathname.startsWith('/api/v1/');
+  if (isV1) res._jsonTransform = serializeApiBooleans;
+  const apiPath = isV1 ? `/api/${pathname.slice(8)}` : pathname;
+  if (user.es_api_key && API_KEY_BLOCKED_PREFIXES.some(p => apiPath.startsWith(p))) {
+    return json(res, 403, { error: 'Endpoint administrativo no accesible mediante API Key' });
+  }
+
   return runWithEmpresa(user.empresa_id || 1, async () => {
-    const deniedPerm = checkAclPolicy(pathname, req.method !== 'GET', user);
+    const deniedPerm = checkAclPolicy(apiPath, req.method !== 'GET', user);
     if (deniedPerm) {
       return json(res, 403, { error: `Permiso denegado (${deniedPerm})` });
     }
 
-    if (await handleModuleConfigRoutes(req, res, pathname, user)) return;
+    if (await handleModuleConfigRoutes(req, res, apiPath, user)) return;
 
     const enabledSet = getEnabledModuleIdsForCurrentDb(moduleRegistry);
     for (const mod of moduleRegistry.manifests.values()) {
-      if (mod.kind === 'app' && !enabledSet.has(mod.id) && mod.routePrefixes.some(p => pathname.startsWith(p))) {
+      if (mod.kind === 'app' && !enabledSet.has(mod.id) && mod.routePrefixes.some(p => apiPath.startsWith(p))) {
         return json(res, 404, { error: `Módulo "${mod.name}" deshabilitado` });
       }
     }
 
-    if (await dispatchModuleRoutes(req, res, pathname, user)) return;
+    if (await dispatchModuleRoutes(req, res, apiPath, user)) return;
 
     return json(res, 404, { error: 'Endpoint no encontrado' });
   });

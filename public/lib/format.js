@@ -538,5 +538,6 @@ export function buildArchivarBulkActions({ api, toast, endpointPrefix, onDone, s
   return actions;
 }
 
+export const fmtDateTime = fmtDateTimeAr;
 export { ICONS, renderActionBtn } from './icons.js';
 export { mountAvatarUploader } from './avatarUploader.js';

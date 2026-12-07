@@ -43,7 +43,7 @@ mountCrud(router, '/api/plantillas-doc', {
 // Contratos Comerciales
 router.post('/api/contratos/alertas-vencimiento', ({ user }) => ({ alertas: contratos.detectarAlertasVencimiento(user) }), { status: 200 });
 router.post('/api/contratos/:id/facturar', ({ params, body, user }) => contratos.facturarContrato(Number(params.id), body, user));
-router.get('/api/contratos/:id/pdf', ({ params, res }) => {
+const contratoPdfHandler = ({ params, res }) => {
   const ctr = orNotFound(contratos.getContrato(Number(params.id)), 'Contrato no encontrado');
   const firmas = defaultFirmaElectronicaService.listarFirmas('contrato', ctr.id);
   const pdfBuf = defaultProyectoInformePdfService.render({
@@ -56,7 +56,10 @@ router.get('/api/contratos/:id/pdf', ({ params, res }) => {
     firmas,
   }, getEmpresaConfig());
   sendPdf(res, pdfBuf, `contrato-${ctr.numero}.pdf`);
-});
+};
+
+router.get('/api/contratos/:id/pdf', contratoPdfHandler);
+router.post('/api/contratos/:id/pdf', contratoPdfHandler);
 mountCrud(router, '/api/contratos', {
   list: (q) => contratos.listContratos({ estado: q.get('estado') || '', tipo: q.get('tipo') || '', carpeta_id: q.get('carpeta_id') || '', contacto_id: q.get('contacto_id') || '', q: q.get('q') || '' }),
   get: (id) => contratos.getContrato(id),

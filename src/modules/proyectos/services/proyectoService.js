@@ -1,6 +1,7 @@
 import { BaseRepository } from '../../../core/BaseRepository.js';
 import { createStateMachine, ESTADOS_PROYECTO, ESTADOS_HITO, ESTADOS_TAREA } from '../../../core/stateMachine.js';
 import { MODELS } from '../../../db/models.js';
+import { applyListOptions } from '../../../routes/http.js';
 
 export const PROYECTO_SM = createStateMachine({
   [ESTADOS_PROYECTO.PLANIFICADO]: [ESTADOS_PROYECTO.EN_CURSO, ESTADOS_PROYECTO.CANCELADO],
@@ -63,7 +64,7 @@ export class ProyectoService {
     };
   }
 
-  listProyectos({ estado, tipo, responsable_id, q } = {}) {
+  listProyectos({ estado, tipo, responsable_id, q, pagination = null, customFields = null } = {}) {
     const qb = this.proyectoRepo.query('p')
       .select('p.*', "COALESCE(u.nombre, 'Sin asignar') as responsable_nombre", "COALESCE(c.nombre, '') as contacto_nombre")
       .leftJoin('usuarios', 'u', 'u.id', 'p.responsable_id')
@@ -77,14 +78,15 @@ export class ProyectoService {
       const term = String(q).trim().toLowerCase();
       rows = rows.filter((r) => `${r.codigo} ${r.nombre} ${r.contacto_nombre}`.toLowerCase().includes(term));
     }
-    if (!rows.length) return rows;
+    if (!rows.length) return applyListOptions(rows, { pagination, customFields });
     const ids = rows.map((r) => r.id);
     const tareas = this.tareaRepo.query().whereIn('proyecto_id', ids).all();
     const tiempos = this.tiempoRepo.query().whereIn('proyecto_id', ids).all();
-    return rows.map((r) => ({
+    const mapped = rows.map((r) => ({
       ...r,
       ...this.calcularMetricas(tareas.filter((t) => t.proyecto_id === r.id), tiempos.filter((t) => t.proyecto_id === r.id), r.presupuesto_horas),
     }));
+    return applyListOptions(mapped, { pagination, customFields, searchFields: ['codigo', 'nombre', 'contacto_nombre'] });
   }
 
   getProyecto(id) {

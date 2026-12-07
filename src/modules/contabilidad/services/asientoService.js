@@ -186,7 +186,7 @@ export class AsientoService {
     });
   }
 
-  listAsientos({ diario_id, estado, desde, hasta } = {}) {
+  listAsientos({ diario_id, estado, desde, hasta, pagination = null } = {}) {
     const q = this.asientos.query('a')
       .select('a.*', "COALESCE(d.nombre, '') as diario_nombre", "COALESCE(d.codigo, '') as diario_codigo")
       .leftJoin('diarios', 'd', 'd.id', 'a.diario_id');
@@ -194,11 +194,22 @@ export class AsientoService {
     if (estado) q.where('a.estado', estado);
     if (desde) q.where('a.fecha', '>=', desde);
     if (hasta) q.where('a.fecha', '<=', hasta);
-    const rows = q.orderBy('a.fecha', 'DESC').orderBy('a.id', 'DESC').all();
-    return rows.map(a => ({
+    q.orderBy('a.fecha', 'DESC').orderBy('a.id', 'DESC');
+
+    const attachLineas = (rows) => rows.map(a => ({
       ...a,
       lineas: this.lineas.findWhere({ asiento_id: Number(a.id) }, { orderBy: 'id ASC' }),
     }));
+
+    if (pagination) {
+      q.searchWhere(['a.numero', 'a.concepto', 'd.nombre', 'd.codigo'], pagination.search);
+      const pageRes = q.paginate({
+        ...pagination,
+        allowedSortCols: { fecha: 'a.fecha', numero: 'a.numero', estado: 'a.estado', concepto: 'a.concepto', id: 'a.id' },
+      });
+      return { ...pageRes, items: attachLineas(pageRes.items) };
+    }
+    return attachLineas(q.all());
   }
 
   getAsientoById(id) {

@@ -170,12 +170,7 @@ export async function renderExpedientesView() {
       subtitle: 'Organizá contratos, documentos, hojas de cálculo y archivos en carpetas jerárquicas.',
       actions: [
         { label: 'Contratos', href: '/proyectos/contratos' },
-        { label: '+ Nuevo Expediente / Carpeta', primary: true, onClick: () => openCarpetaModal() },
-      ],
-      kpis: [
-        { label: 'Total', value: String(carpetas.length) },
-        { label: 'Expedientes', value: String(carpetas.filter(c => c.tipo === 'expediente').length), tone: 'info' },
-        { label: 'En Trámite', value: String(carpetas.filter(c => c.estado === ESTADOS_CARPETA.EN_TRAMITE).length), tone: 'warn' },
+        { label: '+ Nuevo Expediente / Carpeta', primary: true, href: '/proyectos/expedientes/nuevo' },
       ],
       tabs: [
         {

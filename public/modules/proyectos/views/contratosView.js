@@ -332,13 +332,7 @@ export async function renderContratosView() {
             await draw();
           },
         },
-        { label: '+ Nuevo Contrato', primary: true, onClick: () => openContratoModal() },
-      ],
-      kpis: [
-        { label: 'Contratos', value: String(contratos.length) },
-        { label: 'Vigentes', value: String(contratos.filter(c => c.estado === ESTADOS_CONTRATO_COMERCIAL.VIGENTE).length), tone: 'success' },
-        { label: 'Por Vencer', value: String(contratos.filter(c => c.estado === ESTADOS_CONTRATO_COMERCIAL.POR_VENCER).length), tone: 'warn' },
-        { label: 'Plantillas / Cláusulas', value: `${plantillas.length} / ${clausulas.length}` },
+        { label: '+ Nuevo Contrato', primary: true, href: '/proyectos/contratos/nuevo' },
       ],
       tabs: [
         {

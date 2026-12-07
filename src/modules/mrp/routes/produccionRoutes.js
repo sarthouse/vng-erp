@@ -7,7 +7,7 @@ import { buildRecetaFichaPdf } from '../print/recetaPdfService.js';
 import { generatePresupuestoPdf } from '../print/presupuestoPdfService.js';
 import { generateOrdenPdf } from '../print/ordenPdfService.js';
 import { getEmpresaConfig } from '../../base/services/configService.js';
-import { json, handlePdfPrint, sendPdf, createRouter, orNotFound } from '../../../routes/http.js';
+import { json, handlePdfPrint, sendPdf, createRouter, orNotFound, parsePaginationParams, parseCustomFieldFilters } from '../../../routes/http.js';
 
 const recetaPdfHandler = ({ res, params, query }) => {
   const pdfBuf = orNotFound(
@@ -30,7 +30,10 @@ const router = createRouter()
   })
 
   // --- ORDENES DE PRODUCCION Y CRONOGRAMA ---
-  .get('/api/ordenes', () => prodSvc.listOrdenes())
+  .get('/api/ordenes', ({ query }) => prodSvc.listOrdenes({
+    pagination: parsePaginationParams(query),
+    customFields: parseCustomFieldFilters(query),
+  }))
   .post('/api/ordenes', ({ body, user }) => ({ id: prodSvc.createOrden(body, user) }))
   .post('/api/ordenes/:id/ingresar', ({ params, body, user }) => prodSvc.registrarIngresoParcialOrden(Number(params.id), body, user), { status: 200 })
   .post('/api/ordenes/:id/archivar', ({ params, body, user }) => {

@@ -1,6 +1,6 @@
 import * as contactoSvc from '../services/contactoService.js';
 import { getContactoCondiciones } from '../../comercial/services/condicionesComercialesService.js';
-import { createRouter, mountCrud, orNotFound } from '../../../routes/http.js';
+import { createRouter, mountCrud, orNotFound, parsePaginationParams, parseCustomFieldFilters, parseBoolParam } from '../../../routes/http.js';
 
 const router = createRouter();
 
@@ -9,10 +9,12 @@ router.get('/api/contactos/:id/condiciones', ({ params }) =>
 
 mountCrud(router, '/api/contactos', {
   list: (qs) => contactoSvc.listContactos({
-    es_proveedor: qs.get('es_proveedor') || undefined,
-    es_cliente: qs.get('es_cliente') || undefined,
-    es_taller: qs.get('es_taller') || undefined,
+    es_proveedor: parseBoolParam(qs.get('es_proveedor')),
+    es_cliente: parseBoolParam(qs.get('es_cliente')),
+    es_taller: parseBoolParam(qs.get('es_taller')),
     search: qs.get('search') || undefined,
+    pagination: parsePaginationParams(qs),
+    customFields: parseCustomFieldFilters(qs),
   }),
   get: (id) => contactoSvc.getContactoById(id),
   create: (b) => contactoSvc.createContacto(b),

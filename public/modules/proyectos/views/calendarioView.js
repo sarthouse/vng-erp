@@ -28,12 +28,6 @@ export async function renderCalendarioView() {
           onClick: () => openEventoModal({ proyectos, responsables, onSaved: draw }),
         },
       ],
-      kpis: [
-        { label: 'Total en Calendario', value: String(items.length) },
-        { label: 'Eventos', value: String(items.filter(x => x.origen === 'evento').length), tone: 'info' },
-        { label: 'Hitos', value: String(items.filter(x => x.origen === 'hito').length) },
-        { label: 'Tareas con Fecha', value: String(items.filter(x => x.origen === 'tarea').length) },
-      ],
       tabs: [
         {
           id: 'cal',

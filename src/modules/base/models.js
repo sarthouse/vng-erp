@@ -250,4 +250,76 @@ export const BASE_MODELS = {
       { name: 'idx_cf_entidad_activo', columns: ['entidad', 'activo', 'orden'] },
     ],
   },
+
+  api_keys: {
+    table: 'api_keys',
+    scopedByEmpresa: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1 },
+      nombre: { type: 'TEXT', notNull: true, required: true },
+      key_prefix: { type: 'TEXT', notNull: true, required: true },
+      key_hash: { type: 'TEXT', notNull: true, required: true, trim: false },
+      permisos_json: { type: 'TEXT', notNull: true, default: '[]', trim: false },
+      ip_whitelist: { type: 'TEXT', notNull: true, default: '' },
+      rate_limit_rpm: { type: 'INTEGER', notNull: true, default: 120 },
+      expira_at: { type: 'TEXT', notNull: false, default: null },
+      activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+      ultimo_uso_at: { type: 'TEXT', notNull: false, default: null },
+      ultimo_ip: { type: 'TEXT', notNull: true, default: '' },
+      total_requests: { type: 'INTEGER', notNull: true, default: 0 },
+      usuario_id: { type: 'INTEGER', notNull: false, default: null },
+    },
+    indexes: [
+      { name: 'idx_api_keys_hash', columns: ['key_hash'], unique: true },
+      { name: 'idx_api_keys_empresa', columns: ['empresa_id', 'activo'] },
+    ],
+  },
+
+  webhooks: {
+    table: 'webhooks',
+    scopedByEmpresa: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1 },
+      nombre: { type: 'TEXT', notNull: true, required: true },
+      url: { type: 'TEXT', notNull: true, required: true },
+      secret_enc: { type: 'TEXT', notNull: true, default: '', trim: false },
+      eventos_json: { type: 'TEXT', notNull: true, default: '[]', trim: false },
+      headers_json: { type: 'TEXT', notNull: true, default: '{}', trim: false },
+      activo: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+      max_reintentos: { type: 'INTEGER', notNull: true, default: 5 },
+      timeout_ms: { type: 'INTEGER', notNull: true, default: 8000 },
+    },
+    indexes: [
+      { name: 'idx_webhooks_empresa', columns: ['empresa_id', 'activo'] },
+    ],
+  },
+
+  webhook_deliveries: {
+    table: 'webhook_deliveries',
+    scopedByEmpresa: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1 },
+      webhook_id: { type: 'INTEGER', notNull: true, required: true },
+      evento: { type: 'TEXT', notNull: true, required: true },
+      event_id: { type: 'TEXT', notNull: true, default: '' },
+      payload_json: { type: 'TEXT', notNull: true, default: '{}', trim: false },
+      estado: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'pendiente',
+        enum: ['pendiente', 'enviado', 'reintentando', 'fallido'],
+      },
+      intentos: { type: 'INTEGER', notNull: true, default: 0 },
+      proximo_intento_at: { type: 'TEXT', notNull: false, default: null },
+      http_status: { type: 'INTEGER', notNull: false, default: null },
+      response_preview: { type: 'TEXT', notNull: true, default: '', trim: false },
+      error_msg: { type: 'TEXT', notNull: true, default: '' },
+      duracion_ms: { type: 'INTEGER', notNull: true, default: 0 },
+      enviado_at: { type: 'TEXT', notNull: false, default: null },
+    },
+    indexes: [
+      { name: 'idx_wh_deliv_wh', columns: ['webhook_id', 'created_at'] },
+      { name: 'idx_wh_deliv_estado', columns: ['estado', 'proximo_intento_at'] },
+    ],
+  },
 };

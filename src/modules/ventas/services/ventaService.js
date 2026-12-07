@@ -93,30 +93,33 @@ export class VentaService {
     this.registerSubscribers = registerSubscribers;
   }
 
-  listVentas({ contacto_id, cliente_id, estado, clase } = {}) {
+  listVentas({ contacto_id, cliente_id, estado, clase, pagination = null } = {}) {
     const qb = this.ventaRepo.query('v')
-    .select(
-      'v.*',
-      'c.nombre as cliente_nombre',
-      'c.nombre as contacto_nombre',
-    )
-    .innerJoin('contactos', 'c', 'c.id', 'v.contacto_id')
-    .orderBy('v.fecha', 'DESC')
-    .orderBy('v.id', 'DESC');
+      .select('v.*', 'c.nombre as cliente_nombre', 'c.nombre as contacto_nombre')
+      .innerJoin('contactos', 'c', 'c.id', 'v.contacto_id')
+      .orderBy('v.fecha', 'DESC')
+      .orderBy('v.id', 'DESC');
 
-  const filterId = contacto_id || cliente_id;
-  if (filterId) qb.where('v.contacto_id', Number(filterId));
-  if (estado) qb.where('v.estado', estado);
-  if (clase) qb.where('v.clase_documento', clase);
+    const filterId = contacto_id || cliente_id;
+    if (filterId) qb.where('v.contacto_id', Number(filterId));
+    if (estado) qb.where('v.estado', estado);
+    if (clase) qb.where('v.clase_documento', clase);
 
-  return qb.all().map(v => {
-    const cobrado = getFacturaImputado('ventas', v.id);
-    return {
-      ...v,
-      cobrado: Number(cobrado.toFixed(2)),
+    const mapRow = (v) => {
+      const cobrado = getFacturaImputado('ventas', v.id);
+      return { ...v, cobrado: Number(cobrado.toFixed(2)) };
     };
-  });
-}
+
+    if (pagination) {
+      qb.searchWhere(['v.numero', 'v.tipo_comprobante', 'c.nombre'], pagination.search);
+      const pageRes = qb.paginate({
+        ...pagination,
+        allowedSortCols: { fecha: 'v.fecha', numero: 'v.numero', total: 'v.total', estado: 'v.estado', cliente_nombre: 'c.nombre', id: 'v.id' },
+      });
+      return { ...pageRes, items: pageRes.items.map(mapRow) };
+    }
+    return qb.all().map(mapRow);
+  }
 
   getVentaById(id) {
   const venta = ventaRepo.query('v')

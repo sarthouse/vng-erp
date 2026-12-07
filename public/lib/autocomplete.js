@@ -663,6 +663,7 @@ export function enhanceSelect(selectEl) {
   selectEl.dataset.comboEnhanced = '1';
   selectEl.classList.add('select-sr-hidden');
   selectEl.tabIndex = -1;
+  selectEl.inert = true;
   selectEl.setAttribute('aria-hidden', 'true');
   const wrap = document.createElement('div');
   wrap.className = 'combo-wrap combo-from-select';
@@ -700,6 +701,30 @@ export function enhanceSelect(selectEl) {
     }
   };
 
+  const selName = String(selectEl.name || '').toLowerCase();
+  const isContactoSel = ['contacto_id', 'cliente_id', 'proveedor_id', 'taller_id'].includes(selName);
+  const isProyectoSel = selName === 'proyecto_id';
+  const quickOnCreate = (isContactoSel || isProyectoSel) ? async (query) => {
+    const mod = await import('./quickCreateModals.js');
+    const created = isProyectoSel
+      ? await mod.openQuickCreateProyectoModal({ initialName: query })
+      : await mod.openQuickCreateContactoModal({
+          initialName: query,
+          soloClientes: selName === 'cliente_id' || window.location.pathname.startsWith('/crm'),
+          defaultEsCliente: selName === 'cliente_id' || selName === 'contacto_id',
+          defaultEsProveedor: selName === 'proveedor_id',
+          defaultEsTaller: selName === 'taller_id',
+        });
+    if (!created?.id) return null;
+    const opt = document.createElement('option');
+    opt.value = String(created.id);
+    opt.textContent = created.nombre;
+    selectEl.appendChild(opt);
+    selectEl.value = String(created.id);
+    selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    return { value: String(created.id), label: created.nombre };
+  } : null;
+
   const mountOrRefresh = () => {
     items = readOptions();
     if (combo?.destroy) combo.destroy();
@@ -707,6 +732,8 @@ export function enhanceSelect(selectEl) {
       items,
       value: selectEl.value,
       placeholder: getEmptyPlaceholder(),
+      onCreate: quickOnCreate,
+      createLabel: (q) => `+ Crear "${q}"`,
       onSelect: (item) => {
         if (syncingFromSelect) return;
         if (!item && !Array.from(selectEl.options).some(o => o.value === '')) return;

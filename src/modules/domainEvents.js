@@ -29,6 +29,8 @@ import { defaultComisionService } from './ventas/services/comisionService.js';
 import { createVenta } from './ventas/services/ventaService.js';
 import { defaultProyectoIntegracionService } from './proyectos/services/integracionService.js';
 import { defaultTareaService } from './proyectos/services/tareaService.js';
+import { WEBHOOK_EVENTS } from './base/services/apiDocsService.js';
+import { dispatchWebhookEvent } from './base/services/webhookService.js';
 
 const productoEvtRepo = new BaseRepository({ model: MODELS.productos });
 const ventaEvtRepo = new BaseRepository({ model: MODELS.ventas });
@@ -291,4 +293,16 @@ export function registerDomainSubscribers() {
     }, user);
     if (result) result.venta_id = ventaId;
   }, { id: 'contrato.facturar:crear_venta', priority: 20 });
+
+  // ── Webhooks salientes (outbox transaccional + envío asíncrono post-commit) ──
+  for (const ev of WEBHOOK_EVENTS) {
+    if (ev.id === 'webhook.test') continue;
+    domainBus.on(ev.id, (payload) => {
+      const empId = getActiveEmpresaId() || 1;
+      const safeData = payload && typeof payload === 'object'
+        ? { ...payload, user: payload.user ? { id: payload.user.id, nombre: payload.user.nombre } : undefined }
+        : payload;
+      dispatchWebhookEvent(ev.id, safeData, { empresaId: empId, sync: false }).catch(() => {});
+    }, { id: `webhook:${ev.id}`, priority: 999 });
+  }
 }

@@ -2,7 +2,7 @@ import * as compraSvc from '../services/compraService.js';
 import * as ocSvc from '../services/ordenCompraService.js';
 import * as afipSvc from '../../afip/services/afipService.js';
 import { contactoRepo } from '../../contactos/services/contactoService.js';
-import { createRouter, mountCrud, orNotFound } from '../../../routes/http.js';
+import { createRouter, mountCrud, orNotFound, parsePaginationParams } from '../../../routes/http.js';
 
 const router = createRouter();
 
@@ -33,6 +33,7 @@ mountCrud(router, '/api/compras', {
     contacto_id: qs.get('contacto_id') || qs.get('proveedor_id') || undefined,
     estado: qs.get('estado') || undefined,
     clase: qs.get('clase') || undefined,
+    pagination: parsePaginationParams(qs),
   }),
   get: (id) => compraSvc.getCompraById(id),
   create: (b, u) => compraSvc.createCompra(b, u),

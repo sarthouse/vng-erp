@@ -1,4 +1,4 @@
-import { createRouter, mountCrud, sendPdf, sendCsv, orNotFound } from '../../../routes/http.js';
+import { createRouter, mountCrud, sendPdf, sendCsv, orNotFound, parsePaginationParams, parseCustomFieldFilters } from '../../../routes/http.js';
 import { defaultTareaService } from '../services/tareaService.js';
 import { defaultProyectoService } from '../services/proyectoService.js';
 import { defaultTiempoService } from '../services/tiempoService.js';
@@ -69,7 +69,14 @@ pryRouter.get('/api/proyectos/:id/rentabilidad', ({ params }) => integracion.get
 pryRouter.post('/api/proyectos/:id/facturar-horas', ({ params, body, user }) => integracion.facturarHorasPendientes(Number(params.id), body, user));
 
 mountCrud(pryRouter, '/api/proyectos', {
-  list: (q) => proyectos.listProyectos({ estado: q.get('estado') || '', tipo: q.get('tipo') || '', responsable_id: asNum(q.get('responsable_id')), q: q.get('q') || '' }),
+  list: (q) => proyectos.listProyectos({
+    estado: q.get('estado') || '',
+    tipo: q.get('tipo') || '',
+    responsable_id: asNum(q.get('responsable_id')),
+    q: q.get('q') || '',
+    pagination: parsePaginationParams(q),
+    customFields: parseCustomFieldFilters(q),
+  }),
   get: (id) => proyectos.getProyecto(id),
   create: (b, u) => proyectos.createProyecto(b, u),
   update: (id, b, u) => proyectos.updateProyecto(id, b, u),

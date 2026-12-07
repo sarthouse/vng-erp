@@ -9,6 +9,10 @@ export * as jsonExchangeSvc from '../exchange/services/jsonExchangeService.js';
 export * as metaSvc from './services/metaService.js';
 export * as smtpSvc from './services/smtpService.js';
 export * as uploadSvc from './services/uploadService.js';
+export * as apiKeySvc from './services/apiKeyService.js';
+export * as webhookSvc from './services/webhookService.js';
+export * as apiDocsSvc from './services/apiDocsService.js';
+export { authenticateApiKeyRequest } from './services/apiKeyService.js';
 export { handleDbRoutes } from './routes/dbRoutes.js';
 export { handlePublicAuthRoutes, handleAdminAuthRoutes } from './routes/authRoutes.js';
 

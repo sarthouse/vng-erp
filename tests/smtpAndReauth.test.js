@@ -271,7 +271,7 @@ test('Mitigación de seguridad: CryptoVault AES-256-GCM y header Content-Securit
   const mockRes = createMockRes();
   applySecurityHeaders(mockRes);
   assert.ok(mockRes.headers['content-security-policy']?.includes("default-src 'self'"));
-  assert.equal(mockRes.headers['x-frame-options'], 'DENY');
+  assert.equal(mockRes.headers['x-frame-options'], 'SAMEORIGIN');
 });
 
 test('DemoSandboxService: bloquea si DEMO_MODE=false, clona por sesión, reutiliza y limpia expirados', () => {

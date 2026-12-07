@@ -219,7 +219,7 @@ export function listStockQuants({ ubicacion_id, solo_internas } = {}) {
   return qb.orderBy('u.tipo', 'ASC').orderBy('u.nombre', 'ASC').orderBy('item_nombre', 'ASC').orderBy('sq.lote', 'ASC').all();
 }
 
-export function listMovimientosStock({ producto_id, tipo } = {}) {
+export function listMovimientosStock({ producto_id, tipo, pagination = null } = {}) {
   const qb = movimientoStockRepo.query('ms')
     .select('ms.*, p.nombre as producto_nombre, p.nombre as componente_nombre, pt.udm, uo.nombre as origen_nombre, uo.tipo as origen_tipo, ud.nombre as destino_nombre, ud.tipo as destino_tipo')
     .innerJoin('productos', 'p', 'p.id', 'ms.producto_id')
@@ -228,7 +228,15 @@ export function listMovimientosStock({ producto_id, tipo } = {}) {
     .leftJoin('ubicaciones', 'ud', 'ud.id', 'ms.ubicacion_destino_id');
   if (producto_id) qb.where('ms.producto_id', Number(producto_id));
   if (tipo) qb.where('ms.tipo', tipo);
-  return qb.orderBy('ms.fecha', 'DESC').orderBy('ms.id', 'DESC').limit(300).all();
+  qb.orderBy('ms.fecha', 'DESC').orderBy('ms.id', 'DESC');
+  if (pagination) {
+    qb.searchWhere(['p.nombre', 'ms.nota', 'ms.referencia_tipo', 'ms.lote'], pagination.search);
+    return qb.paginate({
+      ...pagination,
+      allowedSortCols: { fecha: 'ms.fecha', tipo: 'ms.tipo', cantidad: 'ms.cantidad', producto_nombre: 'p.nombre', id: 'ms.id' },
+    });
+  }
+  return qb.limit(300).all();
 }
 
 export function getPlantillasConMovimientos() {

@@ -291,6 +291,59 @@ export function seedBase(db) {
       { nombre: 'Lista Mayorista', moneda: 'ARS', descuento_pct: 15, recargo_pct: 0, es_default: 0, activo: 1, observaciones: '15% de descuento por defecto sobre catálogo' },
     ]);
   });
+
+  // ── Seeds idempotentes de Wiki, Cláusulas y Plantillas ───────────────────
+  if (MODELS.proyecto_documentos) {
+    const docRepo = repoFor(MODELS.proyecto_documentos);
+    docRepo.transaction(() => {
+      seedMissingByKey(docRepo, 'titulo', [
+        {
+          titulo: 'Guía de Onboarding Interno',
+          tipo: 'guia',
+          contenido_html: '<h2>Bienvenido al espacio de trabajo</h2><p>Usá esta guía para documentar procesos operativos, checklists de ingreso y accesos del equipo.</p><ul><li>Revisar permisos y roles en Sistema</li><li>Configurar firma electrónica y plantillas</li></ul>',
+        },
+        {
+          titulo: 'Procedimiento de Compras y Stock',
+          tipo: 'articulo',
+          contenido_html: '<h2>Flujo estándar de abastecimiento</h2><p>1. Emitir Orden de Compra → 2. Recepcionar en Operación de Stock → 3. Registrar factura y pago en Tesorería.</p>',
+        },
+        {
+          titulo: 'Plantilla: Minuta de Reunión',
+          tipo: 'minuta',
+          contenido_html: '<h2>Minuta de Reunión</h2><p><strong>Asistentes:</strong> ...</p><h3>Temas tratados</h3><ul><li>Punto 1</li></ul><h3>Próximos pasos</h3><ul><li>Responsable — Fecha</li></ul>',
+        },
+      ]);
+    });
+  }
+
+  if (MODELS.documento_clausulas && MODELS.documento_plantillas) {
+    const clausulaRepo = repoFor(MODELS.documento_clausulas);
+    const plantillaRepo = repoFor(MODELS.documento_plantillas);
+    clausulaRepo.transaction(() => {
+      seedMissingByKey(clausulaRepo, 'codigo', [
+        { codigo: 'CL-OBJ', titulo: 'Objeto del Contrato', categoria: 'comercial', obligatoria: 1, contenido_html: '<h3>1. Objeto</h3><p>El Prestador se compromete a ejecutar los servicios y/o entregas detallados para <strong>{{contacto_nombre}}</strong> conforme al alcance pactado.</p>' },
+        { codigo: 'CL-CONF', titulo: 'Confidencialidad', categoria: 'confidencialidad', obligatoria: 1, contenido_html: '<h3>2. Confidencialidad</h3><p>Las partes se obligan a mantener estricta reserva sobre toda información técnica, comercial o financiera intercambiada durante la vigencia del presente acuerdo.</p>' },
+        { codigo: 'CL-PLAZO', titulo: 'Plazo y Vigencia', categoria: 'comercial', obligatoria: 0, contenido_html: '<h3>3. Vigencia</h3><p>El presente contrato rige desde <strong>{{fecha_inicio}}</strong> hasta <strong>{{fecha_fin}}</strong>.</p>' },
+        { codigo: 'CL-PRECIO', titulo: 'Precio y Forma de Pago', categoria: 'comercial', obligatoria: 1, contenido_html: '<h3>4. Precio y Pago</h3><p>El monto total pactado asciende a <strong>{{monto_total}}</strong>, pagadero según las condiciones comerciales acordadas.</p>' },
+        { codigo: 'CL-JUR', titulo: 'Rescisión y Jurisdicción', categoria: 'penalidades', obligatoria: 0, contenido_html: '<h3>5. Jurisdicción</h3><p>Ante cualquier divergencia, las partes se someten a la jurisdicción de los Tribunales Ordinarios competentes.</p>' },
+      ]);
+      const clsIds = clausulaRepo.query().orderBy('id', 'ASC').all().map(c => c.id);
+      seedMissingByKey(plantillaRepo, 'nombre', [
+        {
+          nombre: 'Contrato de Prestación de Servicios',
+          tipo_documento: 'contrato',
+          cuerpo_html: '<h2>Contrato de Servicios</h2><p>Entre nuestra empresa y <strong>{{contacto_nombre}}</strong>, se celebra el presente contrato:</p>{{clausulas}}',
+          clausulas_ids_json: JSON.stringify(clsIds),
+        },
+        {
+          nombre: 'Acuerdo de Confidencialidad (NDA)',
+          tipo_documento: 'contrato',
+          cuerpo_html: '<h2>Acuerdo de Confidencialidad</h2><p>Suscripto con <strong>{{contacto_nombre}}</strong> el {{fecha_inicio}}.</p>{{clausulas}}',
+          clausulas_ids_json: JSON.stringify(clsIds.slice(0, 2)),
+        },
+      ]);
+    });
+  }
 }
 
 /**

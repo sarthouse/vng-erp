@@ -5,7 +5,7 @@ import * as ticketSvc from '../services/ticketFacturacionService.js';
 import * as cfgSvc from '../../base/services/configService.js';
 import { generateVentaPdf } from '../print/ventaPdfService.js';
 import { envioRepo, cuponRepo, recargoRepo, validarCupon } from '../services/comercialReglasService.js';
-import { handlePdfPrint, createRouter, orNotFound, mountCrud } from '../../../routes/http.js';
+import { handlePdfPrint, createRouter, orNotFound, mountCrud, parsePaginationParams } from '../../../routes/http.js';
 
 const router = createRouter()
   .post('/api/print/venta-pdf', async ({ req, res }) => {
@@ -86,6 +86,7 @@ const router = createRouter()
     contacto_id: query.get('contacto_id') || query.get('cliente_id') || undefined,
     estado: query.get('estado') || undefined,
     clase: query.get('clase') || undefined,
+    pagination: parsePaginationParams(query),
   }))
   .post('/api/ventas', ({ body, user }) => {
     ventaSvc.assertFiscalVentaConfirmable({

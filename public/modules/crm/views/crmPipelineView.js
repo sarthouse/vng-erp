@@ -1,6 +1,7 @@
 import { api, toast } from '../../../lib/api.js';
 import { ETAPAS_OPORTUNIDAD, MOTIVOS_PERDIDA_CRM, ESTADOS_OUTBOX_CRM } from '../../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate } from '../../../lib/format.js';
+import { openQuickCreateContactoModal } from '../../../lib/quickCreateModals.js';
 import { mountPageView, renderDataTable, showFormModal } from '../../../lib/engine/index.js';
 
 function etapaBadge(etapa) {
@@ -23,8 +24,8 @@ export async function renderCrmPipelineView() {
       api('/api/crm/lista-espera').catch(() => []),
       api('/api/crm/outbox?limit=80').catch(() => []),
       api('/api/crm/canales').catch(() => []),
-      api('/api/contactos?limit=200').catch(() => []),
-      api('/api/productos').catch(() => []),
+      api('/api/contactos?es_cliente=1').catch(() => []),
+      api('/api/productos?se_vende=1').catch(() => []),
     ]);
 
     const abiertas = (oportunidades || []).filter((o) => ![ETAPAS_OPORTUNIDAD.GANADO, ETAPAS_OPORTUNIDAD.PERDIDO].includes(o.etapa));
@@ -46,12 +47,20 @@ export async function renderCrmPipelineView() {
       ],
       actions: [
         {
+          label: '+ Nuevo Cliente',
+          onClick: async () => {
+            const cli = await openQuickCreateContactoModal({ soloClientes: true });
+            if (cli?.id) await draw();
+          },
+        },
+        {
           label: '+ Nueva Oportunidad',
           primary: true,
           onClick: async () => {
             if (!ctoOpts.length) {
-              toast('Creá al menos un contacto primero', true);
-              return;
+              const cli = await openQuickCreateContactoModal({ soloClientes: true });
+              if (!cli?.id) return;
+              ctoOpts.unshift({ value: String(cli.id), label: cli.nombre });
             }
             const vals = await showFormModal({
               title: 'Nueva Oportunidad CRM',
@@ -230,12 +239,21 @@ export async function renderCrmPipelineView() {
         renderDataTable(root.querySelector('#crm-main-table'), {
           rows: oportunidades || [],
           emptyText: 'No hay oportunidades registradas.',
+          groupBy: 'etapa',
+          groupByOptions: [{ key: 'etapa', label: 'Etapa' }],
           columns: [
-            { label: 'Oportunidad', render: (r) => `<strong>${esc(r.titulo)}</strong><div class="muted text-sm">${esc(r.origen_canal || 'directo')}</div>` },
+            { label: 'Oportunidad', render: (r) => `<a href="/crm/oportunidades/${r.id}" data-link class="link-primary"><strong>${esc(r.titulo)}</strong></a><div class="muted text-sm">${esc(r.origen_canal || 'directo')}</div>` },
             { label: 'Contacto', render: (r) => `<a href="/contactos/${r.contacto_id}" data-link class="link-primary">${esc(r.contacto_nombre)}</a>` },
             { label: 'Etapa', render: (r) => etapaBadge(r.etapa) },
             { label: 'Valor', align: 'right', render: (r) => fmtMoney(r.valor_estimado || 0) },
-            { label: 'Motivo / Producto', render: (r) => r.motivo_perdida ? `<span class="text-danger text-sm">${esc(r.motivo_perdida)}</span>${r.producto_esperado_nombre ? ` · ${esc(r.producto_esperado_nombre)}` : ''}` : (r.producto_esperado_nombre ? esc(r.producto_esperado_nombre) : '<span class="muted">-</span>') },
+            {
+              label: 'Motivo / Productos',
+              render: (r) => {
+                const prods = (r.productos_interes || []).map(p => `<span class="badge badge-info">${esc(p.nombre)}</span>`).join(' ');
+                const mot = r.motivo_perdida ? `<span class="text-danger text-sm">${esc(r.motivo_perdida)}</span>` : '';
+                return [mot, prods].filter(Boolean).join(' ') || '<span class="muted">-</span>';
+              },
+            },
             { label: 'Presupuesto', render: (r) => r.presupuesto_id ? `<a href="/presupuestos/${r.presupuesto_id}" data-link class="badge badge-ok">#${r.presupuesto_id}</a>` : '<span class="muted">-</span>' },
           ],
           actions: [

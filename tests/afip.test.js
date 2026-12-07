@@ -439,3 +439,179 @@ test('WSFEv1 Producción: Tributos, CanMisMonExt (USD), Concepto Servicios, FCE 
     }
   });
 });
+
+test('WSFEv1 Matriz Comprobantes: FA-B/C, NC-A/B/C y ND-A/B/C con CbtesAsoc y persistencia CAE', async () => {
+  await withIsolatedDb(async () => {
+    const { certPem, privateKeyPem } = createTestCertAndKey();
+    const emp = empresaRepo.findById(1);
+    const afipData = {
+      cuit: '30-71234567-9',
+      condicion_iva: 'Responsable Inscripto',
+      afip_entorno: 'homologacion',
+      afip_private_key: privateKeyPem,
+      afip_crt: certPem,
+    };
+    if (emp) empresaRepo.update(1, afipData);
+    else empresaRepo.create({ id: 1, razon_social: 'Empresa Test', ...afipData });
+    const empRepo2 = new BaseRepository({ model: MODELS.empresas });
+    if (empRepo2.findById(1)) empRepo2.update(1, afipData);
+    puntoVentaRepo.create({ numero: 2, nombre: 'PV2', es_electronica: 1, activo: 1 });
+
+    const cliRiId = contactoSvc.createContacto({
+      nombre: 'Cliente RI Matriz',
+      tipo_documento: 'CUIT',
+      cuit: '30-71112223-9',
+      condicion_iva: 'Responsable Inscripto',
+      es_cliente: 1,
+    });
+    const cliCfId = contactoSvc.createContacto({
+      nombre: 'Cliente CF Matriz',
+      tipo_documento: 'DNI',
+      cuit: '32111222',
+      condicion_iva: 'Consumidor Final',
+      es_cliente: 1,
+    });
+
+    const casesRI = [
+      { code: 'FA-B', cbteTipo: 6, cliId: cliCfId, clase: 'factura', doc: '0002-00000101', assoc: false },
+      { code: 'NC-A', cbteTipo: 3, cliId: cliRiId, clase: 'nota_credito', doc: '0002-00000103', assoc: true },
+      { code: 'NC-B', cbteTipo: 8, cliId: cliCfId, clase: 'nota_credito', doc: '0002-00000104', assoc: true },
+      { code: 'ND-A', cbteTipo: 2, cliId: cliRiId, clase: 'nota_debito', doc: '0002-00000106', assoc: true },
+      { code: 'ND-B', cbteTipo: 7, cliId: cliCfId, clase: 'nota_debito', doc: '0002-00000107', assoc: true },
+    ];
+    const casesMono = [
+      { code: 'FA-C', cbteTipo: 11, cliId: cliCfId, clase: 'factura', doc: '0002-00000102', assoc: false },
+      { code: 'NC-C', cbteTipo: 13, cliId: cliCfId, clase: 'nota_credito', doc: '0002-00000105', assoc: true },
+      { code: 'ND-C', cbteTipo: 12, cliId: cliCfId, clase: 'nota_debito', doc: '0002-00000108', assoc: true },
+    ];
+
+    const vBaseRiId = ventaSvc.createVenta({
+      contacto_id: cliRiId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FA-A',
+      punto_venta: '0002',
+      numero: '0002-00000050',
+      fecha: '2026-12-01',
+      neto: 100,
+      alicuota_iva: 21,
+      iva_monto: 21,
+      total: 121,
+      cae: '74990000000001',
+      estado: 'Confirmada',
+    });
+
+    const vBaseCfId = ventaSvc.createVenta({
+      contacto_id: cliCfId,
+      caracter: 'fiscal',
+      tipo_comprobante: 'FA-B',
+      punto_venta: '0002',
+      numero: '0002-00000051',
+      fecha: '2026-12-01',
+      neto: 100,
+      alicuota_iva: 21,
+      iva_monto: 21,
+      total: 121,
+      cae: '74990000000002',
+      estado: 'Confirmada',
+    });
+
+    let vBaseMonoId = null;
+    const mkVenta = (c) => ({
+      ...c,
+      id: ventaSvc.createVenta({
+        contacto_id: c.cliId,
+        caracter: 'fiscal',
+        tipo_comprobante: c.code,
+        clase_documento: c.clase,
+        comprobante_origen_id: c.assoc ? (c.code.endsWith('-C') ? vBaseMonoId : (c.cliId === cliRiId ? vBaseRiId : vBaseCfId)) : null,
+        punto_venta: '0002',
+        numero: c.doc,
+        fecha: '2026-12-02',
+        neto: 100,
+        alicuota_iva: c.code.endsWith('-C') ? 0 : 21,
+        iva_monto: c.code.endsWith('-C') ? 0 : 21,
+        total: c.code.endsWith('-C') ? 100 : 121,
+        estado: 'Confirmada',
+      }),
+    });
+
+    const createdRI = casesRI.map(mkVenta);
+    let createdMono = [];
+    const created = [...createdRI];
+
+    const captured = [];
+    let seq = 100;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const bodyStr = String(opts?.body || '');
+      if (url.includes('LoginCms')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => `<soapenv:Envelope><soapenv:Body><loginCmsResponse><loginCmsReturn>&lt;loginTicketResponse&gt;&lt;credentials&gt;&lt;token&gt;TK&lt;/token&gt;&lt;sign&gt;SG&lt;/sign&gt;&lt;/credentials&gt;&lt;header&gt;&lt;expirationTime&gt;${new Date(Date.now() + 3600000).toISOString()}&lt;/expirationTime&gt;&lt;/header&gt;&lt;/loginTicketResponse&gt;</loginCmsReturn></loginCmsResponse></soapenv:Body></soapenv:Envelope>`,
+        };
+      }
+      if (bodyStr.includes('FECompUltimoAutorizado')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => `<soap:Envelope><soap:Body><FECompUltimoAutorizadoResponse><FECompUltimoAutorizadoResult><CbteNro>${seq}</CbteNro></FECompUltimoAutorizadoResult></FECompUltimoAutorizadoResponse></soap:Body></soap:Envelope>`,
+        };
+      }
+      if (bodyStr.includes('FECAESolicitar')) {
+        captured.push(bodyStr);
+        seq += 1;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => `<soap:Envelope><soap:Body><FECAESolicitarResponse><FECAESolicitarResult><FeDetResp><FECAEDetResponse><Resultado>A</Resultado><CAE>7499000000${seq}</CAE><CAEFchVto>20261220</CAEFchVto></FECAEDetResponse></FeDetResp></FECAESolicitarResult></FECAESolicitarResponse></soap:Body></soap:Envelope>`,
+        };
+      }
+      throw new Error(`Fetch inesperado: ${url}`);
+    };
+
+    try {
+      for (let i = 0; i < createdRI.length; i++) {
+        const c = createdRI[i];
+        const res = await afipSvc.emitirFacturaAfip(c.id);
+        const xml = captured[i];
+        assert.ok(xml.includes(`<ar:CbteTipo>${c.cbteTipo}</ar:CbteTipo>`), `Falta CbteTipo ${c.cbteTipo} para ${c.code}`);
+        if (c.assoc) {
+          assert.ok(xml.includes('<ar:CbtesAsoc>'), `Falta CbtesAsoc para ${c.code}`);
+        }
+        assert.equal(res.cae, `7499000000${101 + i}`);
+        const saved = ventaSvc.getVentaById(c.id)?.venta;
+        assert.equal(saved.cae, res.cae);
+        assert.ok(saved.cae_vto);
+      }
+
+      empresaRepo.update(1, { condicion_iva: 'Monotributo' });
+      if (empRepo2.findById(1)) empRepo2.update(1, { condicion_iva: 'Monotributo' });
+      vBaseMonoId = ventaSvc.createVenta({
+        contacto_id: cliCfId,
+        caracter: 'fiscal',
+        tipo_comprobante: 'FA-C',
+        punto_venta: '0002',
+        numero: '0002-00000052',
+        fecha: '2026-12-01',
+        neto: 100,
+        alicuota_iva: 0,
+        iva_monto: 0,
+        total: 100,
+        cae: '74990000000003',
+        estado: 'Confirmada',
+      });
+      createdMono = casesMono.map(mkVenta);
+      for (let j = 0; j < createdMono.length; j++) {
+        const c = createdMono[j];
+        const res = await afipSvc.emitirFacturaAfip(c.id);
+        const xml = captured[createdRI.length + j];
+        assert.ok(xml.includes(`<ar:CbteTipo>${c.cbteTipo}</ar:CbteTipo>`), `Falta CbteTipo ${c.cbteTipo} para ${c.code}`);
+        if (c.assoc) assert.ok(xml.includes('<ar:CbtesAsoc>'), `Falta CbtesAsoc para ${c.code}`);
+        assert.equal(res.cae, `7499000000${101 + createdRI.length + j}`);
+      }
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

@@ -9,7 +9,7 @@ import { requirePasswordConfirmation } from '../../../middlewares/security.js';
 import { generateCuentaCorrientePdf } from '../print/cuentaCorrientePdfService.js';
 import { generateTesoreriaPdf } from '../print/tesoreriaPdfService.js';
 import { getEmpresaConfig } from '../../base/services/configService.js';
-import { handlePdfPrint, createRouter, orNotFound } from '../../../routes/http.js';
+import { handlePdfPrint, createRouter, orNotFound, parsePaginationParams } from '../../../routes/http.js';
 
 const router = createRouter()
   .post('/api/print/cuenta-corriente-pdf', async ({ req, res }) => {
@@ -99,6 +99,7 @@ const router = createRouter()
     estado: query.get('estado') || undefined,
     desde: query.get('desde') || undefined,
     hasta: query.get('hasta') || undefined,
+    pagination: parsePaginationParams(query),
   }))
   .post('/api/tesoreria/asientos', ({ body }) => ({ id: asientoSvc.createAsiento(body) }))
   .get('/api/tesoreria/balance', ({ query }) => asientoSvc.getBalanceSumasYSaldos({ desde: query.get('desde') || undefined, hasta: query.get('hasta') || undefined }))

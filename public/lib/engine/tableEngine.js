@@ -353,6 +353,10 @@ export function renderDataTable(container, {
   paginate = true,
   pageSize = 25,
   pageSizeOptions = [25, 50, 100, 0],
+  serverSide = false,
+  totalRows: serverTotalRows = null,
+  page: initialPage = null,
+  onPageChange = null,
   getRowId,
   bulkActions = [],
   exportFilename = 'seleccion.csv',
@@ -416,12 +420,12 @@ export function renderDataTable(container, {
     const activeColumns = visibleColumns.length ? visibleColumns : columns;
 
     const orderedRows = [...rows];
-    if (sortable && sortColIdx >= 0 && sortColIdx < columns.length) {
+    if (!serverSide && sortable && sortColIdx >= 0 && sortColIdx < columns.length) {
       const col = columns[sortColIdx];
       orderedRows.sort((a, b) => compareSortValues(getColSortValue(a, col), getColSortValue(b, col), sortDir));
     }
 
-    const totalRows = orderedRows.length;
+    const totalRows = serverSide && serverTotalRows !== null ? Number(serverTotalRows) : orderedRows.length;
     const isGrouped = Boolean(activeGroupBy);
     const groupOpt = typeof activeGroupBy === 'string'
       ? (groupByOptions || []).find(o => o.key === activeGroupBy) || null
@@ -464,16 +468,17 @@ export function renderDataTable(container, {
       }
     } else {
       const effectiveSize = paginate ? Number(currentPageSize || 0) : 0;
+      if (serverSide && initialPage !== null) currentPage = Math.max(1, Number(initialPage) || 1);
       totalPages = effectiveSize > 0 ? Math.max(1, Math.ceil(totalRows / effectiveSize)) : 1;
       if (currentPage > totalPages) currentPage = totalPages;
       if (currentPage < 1) currentPage = 1;
       container.__vePage = currentPage;
 
       startIdx = effectiveSize > 0 ? (currentPage - 1) * effectiveSize : 0;
-      visibleRows = effectiveSize > 0 && totalRows > effectiveSize
+      visibleRows = (!serverSide && effectiveSize > 0 && totalRows > effectiveSize)
         ? orderedRows.slice(startIdx, startIdx + effectiveSize)
         : orderedRows;
-      showPager = paginate && totalRows > Math.min(...pageSizeOptions.filter(n => n > 0), pageSize || 25);
+      showPager = paginate && (serverSide ? totalRows > 0 : totalRows > Math.min(...pageSizeOptions.filter(n => n > 0), pageSize || 25));
     }
     const fromNum = totalRows === 0 ? 0 : startIdx + 1;
     const toNum = startIdx + visibleRows.length;
@@ -650,6 +655,16 @@ export function renderDataTable(container, {
       });
     }
 
+    const emitServerPage = () => {
+      const col = sortColIdx >= 0 && sortColIdx < columns.length ? columns[sortColIdx] : null;
+      onPageChange?.({
+        page: currentPage,
+        pageSize: currentPageSize,
+        sortBy: col?.sortKey || col?.key || null,
+        sortDir: sortDir === -1 ? 'DESC' : 'ASC',
+      });
+    };
+
     container.querySelectorAll('[data-ve-sort]').forEach(th => {
       th.addEventListener('click', () => {
         const idx = Number(th.dataset.veSort);
@@ -662,6 +677,11 @@ export function renderDataTable(container, {
         }
         container.__veSortColIdx = sortColIdx;
         container.__veSortDir = sortDir;
+        if (serverSide && typeof onPageChange === 'function') {
+          currentPage = 1;
+          emitServerPage();
+          return;
+        }
         drawTable();
       });
     });
@@ -670,13 +690,22 @@ export function renderDataTable(container, {
       currentPageSize = Number(e.target.value);
       container.__vePageSize = currentPageSize;
       currentPage = 1;
+      if (serverSide && typeof onPageChange === 'function') { emitServerPage(); return; }
       drawTable();
     });
     container.querySelector('[data-ve-page="prev"]')?.addEventListener('click', () => {
-      if (currentPage > 1) { currentPage--; drawTable(); }
+      if (currentPage > 1) {
+        currentPage--;
+        if (serverSide && typeof onPageChange === 'function') { emitServerPage(); return; }
+        drawTable();
+      }
     });
     container.querySelector('[data-ve-page="next"]')?.addEventListener('click', () => {
-      if (currentPage < totalPages) { currentPage++; drawTable(); }
+      if (currentPage < totalPages) {
+        currentPage++;
+        if (serverSide && typeof onPageChange === 'function') { emitServerPage(); return; }
+        drawTable();
+      }
     });
 
     container.querySelector('[data-ve-group-by]')?.addEventListener('change', (e) => {

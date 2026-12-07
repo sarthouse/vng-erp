@@ -52,6 +52,43 @@ export class CrmPipelineService {
     this.comunicacionesService = comunicacionesService;
   }
 
+  _normalizeProductosInteres(b = {}) {
+    const rawIds = Array.isArray(b.productos_interes_ids)
+      ? b.productos_interes_ids
+      : (Array.isArray(b.productos_interes) ? b.productos_interes : []);
+    const ids = [...new Set([
+      ...rawIds.map(x => Number(x)).filter(n => Number.isFinite(n) && n > 0),
+      ...(b.producto_esperado_id ? [Number(b.producto_esperado_id)] : []),
+    ])];
+    for (const pid of ids) {
+      const row = this.productoRepo.query('p')
+        .select('p.id, p.nombre, pt.se_vende')
+        .innerJoin('v_plantillas', 'pt', 'pt.id', 'p.plantilla_id')
+        .where('p.id', pid)
+        .get();
+      if (!row) throw new Error(`Producto de interés #${pid} no encontrado.`);
+      if (Number(row.se_vende) !== 1) {
+        throw new Error(`El producto "${row.nombre}" no está marcado como vendible (se_vende).`);
+      }
+    }
+    return { ids, json: JSON.stringify(ids), primaryId: ids[0] || null };
+  }
+
+  _hydrateOportunidad(row) {
+    if (!row) return null;
+    let ids = [];
+    try { ids = JSON.parse(row.productos_interes_json || '[]'); } catch { ids = []; }
+    if (!Array.isArray(ids)) ids = [];
+    if (row.producto_esperado_id && !ids.includes(Number(row.producto_esperado_id))) {
+      ids.unshift(Number(row.producto_esperado_id));
+    }
+    const productosInteres = ids.map(pid => {
+      const p = this.productoRepo.findById(Number(pid));
+      return p ? { id: p.id, nombre: p.nombre, sku: p.sku || '' } : null;
+    }).filter(Boolean);
+    return { ...row, productos_interes_ids: ids, productos_interes: productosInteres };
+  }
+
   listOportunidades({ etapa = null, contacto_id = null, motivo_perdida = null } = {}) {
     const qb = this.oportunidadRepo.query('o')
       .select(
@@ -69,20 +106,23 @@ export class CrmPipelineService {
     if (etapa) qb.where('o.etapa', String(etapa).trim());
     if (contacto_id) qb.where('o.contacto_id', Number(contacto_id));
     if (motivo_perdida) qb.where('o.motivo_perdida', String(motivo_perdida).trim());
-    return qb.all();
+    return qb.all().map(r => this._hydrateOportunidad(r));
   }
 
   getOportunidadById(id) {
-    return this.oportunidadRepo.query('o')
+    const row = this.oportunidadRepo.query('o')
       .select(
         'o.*',
         'c.nombre as contacto_nombre',
+        'c.email as contacto_email',
+        'c.telefono as contacto_telefono',
         'p.nombre as producto_esperado_nombre',
       )
       .innerJoin('contactos', 'c', 'c.id', 'o.contacto_id')
       .leftJoin('productos', 'p', 'p.id', 'o.producto_esperado_id')
       .where('o.id', Number(id))
       .get();
+    return this._hydrateOportunidad(row);
   }
 
   createOportunidad(b = {}, user = null) {
@@ -90,6 +130,7 @@ export class CrmPipelineService {
     if (!contactoId || !this.contactoRepo.findById(contactoId)) {
       throw new Error('Debe seleccionar un contacto válido.');
     }
+    const { json: prodJson, primaryId } = this._normalizeProductosInteres(b);
     const etapa = b.etapa || ETAPAS_OPORTUNIDAD.LEAD;
     const payload = {
       contacto_id: contactoId,
@@ -99,13 +140,33 @@ export class CrmPipelineService {
       probabilidad: b.probabilidad !== undefined ? Math.max(0, Math.min(100, Number(b.probabilidad))) : (PROBABILIDAD_POR_ETAPA[etapa] ?? 20),
       origen_canal: String(b.origen_canal || 'directo').trim(),
       motivo_perdida: b.motivo_perdida || '',
-      producto_esperado_id: b.producto_esperado_id ? Number(b.producto_esperado_id) : null,
+      producto_esperado_id: primaryId,
+      productos_interes_json: prodJson,
       usuario_id: b.usuario_id ? Number(b.usuario_id) : (user?.id || null),
       fecha_cierre_estimada: String(b.fecha_cierre_estimada || '').slice(0, 10),
       notas: String(b.notas || '').trim(),
     };
     this.oportunidadRepo.validate(payload);
     const id = this.oportunidadRepo.create(payload, user);
+    return this.getOportunidadById(id);
+  }
+
+  updateOportunidad(id, b = {}, user = null) {
+    const ex = this.oportunidadRepo.findById(Number(id));
+    if (!ex) return null;
+    const patch = {};
+    if (b.titulo !== undefined) patch.titulo = String(b.titulo || '').trim();
+    if (b.valor_estimado !== undefined) patch.valor_estimado = Math.max(0, Number(b.valor_estimado || 0));
+    if (b.probabilidad !== undefined) patch.probabilidad = Math.max(0, Math.min(100, Number(b.probabilidad || 0)));
+    if (b.origen_canal !== undefined) patch.origen_canal = String(b.origen_canal || 'directo').trim();
+    if (b.fecha_cierre_estimada !== undefined) patch.fecha_cierre_estimada = String(b.fecha_cierre_estimada || '').slice(0, 10);
+    if (b.notas !== undefined) patch.notas = String(b.notas || '').trim();
+    if (b.productos_interes_ids !== undefined || b.productos_interes !== undefined || b.producto_esperado_id !== undefined) {
+      const { json: prodJson, primaryId } = this._normalizeProductosInteres(b);
+      patch.producto_esperado_id = primaryId;
+      patch.productos_interes_json = prodJson;
+    }
+    this.oportunidadRepo.update(Number(id), patch, user);
     return this.getOportunidadById(id);
   }
 
