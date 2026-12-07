@@ -118,6 +118,7 @@ async function main() {
     'src/core/schemaBuilder.js',
     'src/core/customFields.js',
     'src/db/schema.js',
+    'src/db/migrations.js',
     'src/db/connection.js',
   ]);
   let dynamicSqlHits = 0;
