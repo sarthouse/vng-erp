@@ -1,6 +1,7 @@
 import * as ventaSvc from '../services/ventaService.js';
 import * as condSvc from '../../comercial/services/condicionesComercialesService.js';
 import * as afipSvc from '../../afip/services/afipService.js';
+import * as ticketSvc from '../services/ticketFacturacionService.js';
 import * as cfgSvc from '../../base/services/configService.js';
 import { generateVentaPdf } from '../print/ventaPdfService.js';
 import { envioRepo, cuponRepo, recargoRepo, validarCupon } from '../services/comercialReglasService.js';
@@ -114,13 +115,38 @@ export async function handleVentasRoutes(req, res, pathname, user) {
     return true;
   }
   if (pathname === '/api/ventas' && req.method === 'POST') {
-    try { json(res, 201, { id: ventaSvc.createVenta(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
+    try {
+      const b = await parseBody(req);
+      ventaSvc.assertFiscalVentaConfirmable({
+        diario_id: b.diario_id,
+        caracter: b.caracter || 'fiscal',
+        estado: b.estado || 'Confirmada',
+        cae: b.cae,
+      }, { assertAfipConfig: afipSvc.assertAfipEntornoConfigurado });
+      json(res, 201, { id: ventaSvc.createVenta(b, user) });
+    } catch (e) { json(res, 400, { error: e.message }); }
     return true;
   }
   const caeMatch = pathname.match(/^\/api\/ventas\/(\d+)\/cae$/);
   if (caeMatch && req.method === 'POST') {
-    try { json(res, 200, await afipSvc.emitirFacturaAfip(Number(caeMatch[1]))); }
+    try {
+      const ventaId = Number(caeMatch[1]);
+      const prev = ventaSvc.getVentaById(ventaId)?.venta;
+      const result = await afipSvc.emitirFacturaAfip(ventaId);
+      if (prev && ['Borrador', 'Presupuesto'].includes(prev.estado)) {
+        ventaSvc.updateVenta(ventaId, { estado: 'Confirmada' }, user);
+      }
+      json(res, 200, result);
+    } catch (e) { json(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/ventas/pendientes-factura' && req.method === 'GET') {
+    json(res, 200, ticketSvc.listTicketsPendientesFactura());
+    return true;
+  }
+  const tkFactMatch = pathname.match(/^\/api\/ventas\/(\d+)\/facturar-ticket$/);
+  if (tkFactMatch && req.method === 'POST') {
+    try { json(res, 200, await ticketSvc.facturarTicket(Number(tkFactMatch[1]), user)); }
     catch (e) { json(res, 400, { error: e.message }); }
     return true;
   }
@@ -140,7 +166,19 @@ export async function handleVentasRoutes(req, res, pathname, user) {
   }
   if (vtaMatch && req.method === 'PUT') {
     try {
-      if (!ventaSvc.updateVenta(Number(vtaMatch[1]), await parseBody(req), user)) json(res, 404, { error: 'Venta no encontrada' });
+      const id = Number(vtaMatch[1]);
+      const b = await parseBody(req);
+      const prev = ventaSvc.getVentaById(id)?.venta || null;
+      if (prev) {
+        ventaSvc.assertFiscalVentaConfirmable({
+          diario_id: b.diario_id !== undefined ? b.diario_id : prev.diario_id,
+          caracter: b.caracter !== undefined ? b.caracter : prev.caracter,
+          estado: b.estado !== undefined ? b.estado : prev.estado,
+          cae: b.cae !== undefined ? b.cae : prev.cae,
+          prev,
+        }, { assertAfipConfig: afipSvc.assertAfipEntornoConfigurado });
+      }
+      if (!ventaSvc.updateVenta(id, b, user)) json(res, 404, { error: 'Venta no encontrada' });
       else json(res, 200, { ok: true });
     } catch (e) { json(res, 400, { error: e.message }); }
     return true;

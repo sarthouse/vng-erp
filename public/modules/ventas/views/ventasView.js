@@ -642,7 +642,8 @@ export async function renderVentaFormView({ id } = {}) {
         toast('Seleccioná o creá un cliente', true);
         return;
       }
-      const nextEstado = targetEstado || v.estado || ESTADOS_VENTA.BORRADOR;
+      const requiereAfip = targetEstado === ESTADOS_VENTA.CONFIRMADA && diarioEsFiscal && !String(v.cae || '').trim();
+      const nextEstado = requiereAfip ? ESTADOS_VENTA.BORRADOR : (targetEstado || v.estado || ESTADOS_VENTA.BORRADOR);
       const payload = {
         ...v,
         contacto_id: Number(v.cliente_id),
@@ -653,6 +654,19 @@ export async function renderVentaFormView({ id } = {}) {
       };
       await withButtonLock(btnEl || root.querySelector('.ve-detail-actions .btn-primary'), lockLabel, async () => {
         try {
+          if (requiereAfip) {
+            const ventaId = isEdit ? id : (await api('/api/ventas', { method: 'POST', body: JSON.stringify(payload) })).id;
+            if (isEdit) await api(`/api/ventas/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+            try {
+              const res = await api(`/api/ventas/${ventaId}/cae`, { method: 'POST' });
+              toast(`Validada en AFIP y confirmada. CAE ${res.cae}`);
+            } catch (err) {
+              toast(`Queda en Borrador: ${err.message}`, true);
+            }
+            if (isEdit) await renderVentaFormView({ id });
+            else navigate(`/ventas/${ventaId}`);
+            return;
+          }
           if (isEdit) {
             await api(`/api/ventas/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
             const pasoAConfirmada = DRAFT_VENTA_STATES.includes(prevEstado) && [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(nextEstado);
@@ -691,6 +705,24 @@ export async function renderVentaFormView({ id } = {}) {
         label: 'Confirmar Entrega',
         primary: true,
         onClick: (ev) => saveVentaWithEstado(ESTADOS_VENTA.ENTREGADA, ev?.currentTarget, 'Confirmando entrega...'),
+      }] : []),
+      ...(isEdit && v.caracter === CARACTERES_DOCUMENTO.INTERNO && Number(v.pendiente_factura) === 1 && !v.facturado_por_id && [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(v.estado) ? [{
+        label: 'Emitir factura fiscal',
+        primary: true,
+        onClick: async (ev) => {
+          if (!(await showConfirmModal('¿Emitir la factura fiscal de este ticket y validarla en AFIP? No se duplicarán stock ni asientos.'))) return;
+          await withButtonLock(ev?.currentTarget, 'Facturando...', async () => {
+            try {
+              const res = await api(`/api/ventas/${id}/facturar-ticket`, { method: 'POST' });
+              toast(`Factura emitida. CAE ${res.cae}`);
+              navigate(`/ventas/${res.venta_fiscal_id}`);
+            } catch (err) { toast(err.message, true); }
+          });
+        },
+      }] : []),
+      ...(isEdit && v.facturado_por_id ? [{
+        label: 'Ver factura fiscal',
+        href: `/ventas/${v.facturado_por_id}`,
       }] : []),
       ...(isEdit && v.caracter === CARACTERES_DOCUMENTO.FISCAL && !v.cae && puntosVenta.find(p => Number(p.numero) === Number(v.punto_venta))?.es_electronica ? [{
         label: 'Solicitar CAE (AFIP)',

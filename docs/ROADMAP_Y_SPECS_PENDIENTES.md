@@ -93,3 +93,53 @@
 - **Puestos / Búsquedas abiertas (`puestos_trabajo`):** cargo, sector/taller, cantidad de vacantes, descripción, requisitos y estado (`Abierta`, `Pausada`, `Cerrada`).
 - **Pipeline Kanban de Postulantes (`postulantes`):** etapas configurables (*Postulación Inicial*, *Preselección*, *Entrevista*, *Propuesta*, *Contratado*, *Descartado*), fuente (LinkedIn, referido, portal), puntuación, notas de entrevista, CV adjunto y motivo de rechazo.
 - **Conversión 1-clic a Empleado:** acción **"Contratar"** desde postulante en etapa final que crea automáticamente su registro en `empleados` y su contrato inicial en `empleado_contratos`.
+
+---
+
+## 8. ACL de API declarativa por módulo (`ACL_RULES` → manifiesto de cada módulo)
+
+### Situación actual
+- Las reglas de permisos por prefijo de ruta viven centralizadas en `ACL_RULES` de `src/routes/api.js` y se evalúan con `checkAclPolicy()`. Cada módulo nuevo obliga a editar ese archivo central.
+
+### Alcance técnico
+- Cada módulo declara sus reglas en su manifiesto (`ModuleRegistry`) o junto a sus rutas, por ejemplo `acl: [{ prefixes, read, write, denyCode }]`.
+- `api.js` recolecta las reglas de los módulos habilitados al iniciar. Las reglas transversales de sistema (`/api/permisos`, `/api/usuarios`, `/api/config/*`) quedan en el núcleo.
+- Se conserva el orden de evaluación actual (primera coincidencia gana, reglas específicas antes que las genéricas). Para eso, las reglas llevan `priority` explícita o se ordenan por longitud de prefijo.
+- Un módulo deshabilitado no registra sus reglas, y sus rutas ya no responden.
+
+### Criterios de aceptación
+- `ACL_RULES` deja de existir en `api.js`, y la matriz RBAC de `apiAuthRbac.test.js` pasa sin cambios.
+- Test que verifica que ninguna ruta de módulo quede sin regla (`scripts/auditRules.mjs` falla si un prefijo `/api/*` no tiene ACL).
+- Documentar en `DEVELOPMENT_RULES.md` que todo módulo nuevo declara su ACL en el manifiesto.
+
+---
+
+## 9. Módulo de Proyectos, Productividad, Documentos y Contratos
+
+Plan completo y detallado en [`utils/PLAN_PROYECTOS_PRODUCTIVIDAD.md`](../utils/PLAN_PROYECTOS_PRODUCTIVIDAD.md). Evoluciona la tabla `tareas` de `base` hacia un módulo vertical **`proyectos`** (`src/modules/proyectos/` + `public/modules/proyectos/`), sin dependencias npm externas.
+
+### Fases
+
+| Fase | Entregable | Reutiliza |
+| :--- | :--- | :--- |
+| **1** | Proyectos, hitos, tareas avanzadas (subtareas, dependencias) y partes de horas. Vista "Mi Día". | `viewsEngine.js` (Kanban/Gantt), `mountDetailView` |
+| **2** | `calendarEngine.js` y eventos (Mes/Semana/Agenda). Calendario global que unifica hitos, vencimientos y reuniones. | Tokens CSS, `shortcuts.js` |
+| **3** | Informes escritos, artículos (wiki) y archivos. PDF de informe ejecutivo con métricas. | `uploadService.js`, `adjuntos`, `BasePrintDocument` |
+| **4** | Tablas tipadas y hojas de cálculo con evaluador de fórmulas seguro (sin `eval`). | `sheetEngine.js` |
+| **5** | Tableros personalizados, panel de productividad y tutoriales. | `chartEngine.js`, `tourEngine.js` |
+| **6** | Firma electrónica nativa (`documento_firmas`, `node:crypto`, Ley 25.506) y portal `/firmar/:token`. | `BasePrintDocument` |
+| **7** | Integración cross-app vía `domainBus`: CRM→Proyecto, facturar horas, MRP/Compras, RRHH, Tesorería (rentabilidad). | `domainEvents.js` |
+| **8** | Editor enriquecido transversal `richEditorEngine.js`, extraído de `format.js`. | `mountRichEditor`, `sanitizeRichHtml` |
+| **9** | Expedientes y carpetas, biblioteca de cláusulas, plantillas de redacción y contratos comerciales (`CONTRATO_SM`). | `adjuntos`, Fase 6 y Fase 8 |
+
+### Orden recomendado
+`8` (editor) → `1` → `2` → `3` → `4` → `5` → `6` → `9` → `7`. El editor va primero porque lo usan informes, artículos y contratos, y la firma (6) precede a los contratos (9).
+
+### Pendientes de decisión
+- **Portales para terceros:** hoy solo hay descarga directa de PDF. Un portal público (comprobantes, aprobación de presupuestos) reutilizaría el mecanismo de token de `/firmar/:token`.
+- **Permisos:** `proyectos.ver`, `proyectos.editar`, `proyectos.informes`. Deben declararse junto con la ACL por módulo (sección 8).
+
+### Criterios de aceptación generales
+- `auditRules.mjs` con 0 errores (sin `style=` inline, 0 ciclos) y `securityAudit.mjs` con 0 críticos.
+- Tests en `tests/proyectos.test.js` (ACID, multiempresa, fórmulas, informes).
+- Actualizar `docs/SPECS_TECNICAS.md`, `docs/FLUJOS_FUNCIONALES.md` y `README.md` al cerrar cada fase.

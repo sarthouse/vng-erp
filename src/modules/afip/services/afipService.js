@@ -277,6 +277,12 @@ export function getAfipStatus() {
       certError = e.message;
     }
   }
+  const cuitDigits = String(row.cuit || '').replace(/\D/g, '');
+  const missing = [];
+  if (cuitDigits.length !== 11) missing.push('CUIT de empresa (11 dígitos)');
+  if (!row.afip_private_key) missing.push('clave privada');
+  if (!row.afip_crt) missing.push('certificado (.crt)');
+  else if (certError) missing.push(`certificado inválido (${certError})`);
   return {
     entorno: getEntorno(row),
     cuit_empresa: row.cuit || '',
@@ -286,7 +292,17 @@ export function getAfipStatus() {
     tiene_crt: Boolean(row.afip_crt),
     cert_info: certInfo,
     cert_error: certError,
+    configurado: missing.length === 0,
+    config_issues: missing,
   };
+}
+
+export function assertAfipEntornoConfigurado() {
+  const status = getAfipStatus();
+  if (!status.configurado) {
+    throw new Error(`El entorno AFIP no está configurado (${status.config_issues.join(', ')}). Configuralo primero en Configuración → AFIP.`);
+  }
+  return status;
 }
 
 export function setAfipEntorno(entorno) {
@@ -525,6 +541,7 @@ function fromAfipDate(yyyymmdd) {
 }
 
 export async function emitirFacturaAfip(ventaId) {
+  assertAfipEntornoConfigurado();
   const venta = ventaRepo.findById(ventaId);
   if (!venta) throw new Error('Venta no encontrada');
   if (venta.caracter !== CARACTERES_DOCUMENTO.FISCAL) {

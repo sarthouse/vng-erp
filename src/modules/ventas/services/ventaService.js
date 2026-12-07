@@ -343,6 +343,9 @@ export class VentaService {
       external_source: (b.external_source || '').trim(),
       external_id: (b.external_id || '').trim(),
       woo_id: b.woo_id ? Number(b.woo_id) : null,
+      pendiente_factura: (Number(b.pendiente_factura) === 1 || b.pendiente_factura === true) ? 1 : 0,
+      ticket_origen_id: b.ticket_origen_id ? Number(b.ticket_origen_id) : null,
+      solo_documental: (Number(b.solo_documental) === 1 || b.solo_documental === true) ? 1 : 0,
       afip_concepto: [1, 2, 3].includes(Number(b.afip_concepto)) ? Number(b.afip_concepto) : 1,
       afip_fch_serv_desde: String(b.afip_fch_serv_desde || '').trim(),
       afip_fch_serv_hasta: String(b.afip_fch_serv_hasta || '').trim(),
@@ -379,7 +382,8 @@ export class VentaService {
       });
     }
 
-    if (estado === ESTADOS_VENTA.CONFIRMADA || estado === ESTADOS_VENTA.ENTREGADA) {
+    const soloDocumentalNuevo = Number(b.solo_documental) === 1 || b.solo_documental === true;
+    if (!soloDocumentalNuevo && (estado === ESTADOS_VENTA.CONFIRMADA || estado === ESTADOS_VENTA.ENTREGADA)) {
       if (b.cupon_codigo) incrementarUsoCupon(b.cupon_codigo);
       syncUltimoPrecioProductos(lineas);
       if (claseDocumento === 'nota_credito' && b.comprobante_origen_id) {
@@ -466,6 +470,9 @@ export class VentaService {
       punto_venta: b.punto_venta !== undefined ? String(b.punto_venta).trim() : (prev.punto_venta || ''),
       cae: b.cae !== undefined ? b.cae.trim() : (prev.cae || ''),
       cae_vto: b.cae_vto !== undefined ? b.cae_vto.trim() : (prev.cae_vto || ''),
+      afip_entorno: b.afip_entorno !== undefined ? String(b.afip_entorno || '').trim() : (prev.afip_entorno || ''),
+      pendiente_factura: b.pendiente_factura !== undefined ? ((Number(b.pendiente_factura) === 1 || b.pendiente_factura === true) ? 1 : 0) : Number(prev.pendiente_factura || 0),
+      facturado_por_id: b.facturado_por_id !== undefined ? (b.facturado_por_id ? Number(b.facturado_por_id) : null) : (prev.facturado_por_id || null),
       fecha: b.fecha || prev.fecha,
       fecha_vencimiento: b.fecha_vencimiento !== undefined ? b.fecha_vencimiento.trim() : (prev.fecha_vencimiento || ''),
       fecha_entrega_est: b.fecha_entrega_est !== undefined ? b.fecha_entrega_est.trim() : prev.fecha_entrega_est,
@@ -524,7 +531,7 @@ export class VentaService {
         });
       }
     }
-    if (estado === ESTADOS_VENTA.CONFIRMADA || estado === ESTADOS_VENTA.ENTREGADA) {
+    if (!Number(prev.solo_documental) && (estado === ESTADOS_VENTA.CONFIRMADA || estado === ESTADOS_VENTA.ENTREGADA)) {
       if (b.cupon_codigo) incrementarUsoCupon(b.cupon_codigo);
       syncUltimoPrecioProductos(lineas);
       const nextNum = b.numero !== undefined ? b.numero.trim() : prev.numero;
@@ -678,6 +685,30 @@ export class VentaService {
     })),
   }, user);
   }
+
+  assertFiscalVentaConfirmable({ diario_id, caracter, estado, cae, prev = null } = {}, { assertAfipConfig } = {}) {
+    const targetEstado = estado || prev?.estado || ESTADOS_VENTA.CONFIRMADA;
+    const isConfirming = [ESTADOS_VENTA.CONFIRMADA, ESTADOS_VENTA.ENTREGADA].includes(targetEstado);
+    if (!isConfirming) return;
+    if (prev && ![ESTADOS_VENTA.BORRADOR, ESTADOS_VENTA.PRESUPUESTO].includes(prev.estado)) return;
+
+    const effCaracter = caracter || prev?.caracter || CARACTERES_DOCUMENTO.FISCAL;
+    const diarioId = diario_id
+      ? Number(diario_id)
+      : (prev?.diario_id || this.asientoService.resolveDiario({ tipo: 'ventas', caracter: effCaracter })?.id || null);
+    const diarioRow = diarioId ? this.diarioRepo.findById(diarioId) : null;
+    const diarioEsFiscal = diarioRow
+      ? (Number(diarioRow.es_fiscal) === 1 || diarioRow.caracter === CARACTERES_DOCUMENTO.FISCAL)
+      : (effCaracter === CARACTERES_DOCUMENTO.FISCAL);
+
+    if (!diarioEsFiscal) return;
+    if (typeof assertAfipConfig === 'function') assertAfipConfig();
+
+    const effectiveCae = String(cae ?? prev?.cae ?? '').trim();
+    if (!effectiveCae) {
+      throw new Error('En diarios de ventas fiscales, la venta debe validarse por AFIP (obtener CAE) para poder confirmarse; mientras tanto permanece en Borrador.');
+    }
+  }
 }
 
 export const defaultVentaService = new VentaService();
@@ -689,3 +720,4 @@ export const updateVenta = (...args) => defaultVentaService.updateVenta(...args)
 export const deleteVenta = (...args) => defaultVentaService.deleteVenta(...args);
 export const archivarVenta = (...args) => defaultVentaService.archivarVenta(...args);
 export const generarNotaCreditoDesdeVenta = (...args) => defaultVentaService.generarNotaCreditoDesdeVenta(...args);
+export const assertFiscalVentaConfirmable = (...args) => defaultVentaService.assertFiscalVentaConfirmable(...args);

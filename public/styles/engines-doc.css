@@ -170,7 +170,7 @@
 .ve-doc-field-ctrl {
   min-width: 0;
 }
-.ve-doc-field-ctrl input:not([type="checkbox"]):not([type="radio"]),
+.ve-doc-field-ctrl input:not([type="checkbox"]):not([type="radio"]):not(.ve-ms-input),
 .ve-doc-field-ctrl select,
 .ve-doc-field-ctrl textarea,
 .ve-doc-field-ctrl .combo-input {
@@ -195,13 +195,13 @@
   height: auto;
   min-height: 72px;
 }
-.ve-doc-field-ctrl input:not([type="checkbox"]):not([type="radio"]):hover:not(:disabled),
+.ve-doc-field-ctrl input:not([type="checkbox"]):not([type="radio"]):not(.ve-ms-input):hover:not(:disabled),
 .ve-doc-field-ctrl select:hover:not(:disabled),
 .ve-doc-field-ctrl textarea:hover:not(:disabled),
 .ve-doc-field-ctrl .combo-input:hover:not(:disabled) {
   border-bottom-color: var(--color-muted);
 }
-.ve-doc-field-ctrl input:not([type="checkbox"]):not([type="radio"]):focus,
+.ve-doc-field-ctrl input:not([type="checkbox"]):not([type="radio"]):not(.ve-ms-input):focus,
 .ve-doc-field-ctrl select:focus,
 .ve-doc-field-ctrl textarea:focus,
 .ve-doc-field-ctrl .combo-input:focus {
@@ -375,8 +375,11 @@
   cursor: pointer;
   opacity: 0.75;
 }.ve-ms-chip-rm:hover { opacity: 1; color: var(--color-accent); }
-.ve-ms-control .ve-ms-input {
+.ve-multiselect .ve-ms-control input.ve-ms-input.ve-ms-input,
+.ve-multiselect .ve-ms-control input.ve-ms-input.ve-ms-input:hover,
+.ve-multiselect .ve-ms-control input.ve-ms-input.ve-ms-input:focus {
   border: 0;
+  border-radius: 0;
   outline: none;
   box-shadow: none;
   padding: 2px 4px;

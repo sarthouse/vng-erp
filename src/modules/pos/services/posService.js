@@ -13,7 +13,7 @@ import { defaultVentaService } from '../../ventas/services/ventaService.js';
 import { defaultCobrosService } from '../../tesoreria/services/cobrosService.js';
 import { defaultProductoService } from '../../inventario/services/productoService.js';
 import { resolverPrecioLista } from '../../comercial/services/condicionesComercialesService.js';
-import { emitirFacturaAfip } from '../../afip/services/afipService.js';
+import { facturarTicket } from '../../ventas/services/ticketFacturacionService.js';
 import { calcularStockDisponibleProducto } from '../../woocommerce/services/wooService.js';
 
 function nowIso() {
@@ -38,7 +38,7 @@ export class PosService {
     cobrosSvc = defaultCobrosService,
     productoSvc = defaultProductoService,
     resolverPrecioListaFn = resolverPrecioLista,
-    emitirAfipFn = emitirFacturaAfip,
+    facturarTicketFn = facturarTicket,
   } = {}) {
     this.cajaSesionRepo = cajaSesionRepo;
     this.cajaMovRepo = cajaMovRepo;
@@ -52,7 +52,7 @@ export class PosService {
     this.cobrosSvc = cobrosSvc;
     this.productoSvc = productoSvc;
     this.resolverPrecioListaFn = resolverPrecioListaFn;
-    this.emitirAfipFn = emitirAfipFn;
+    this.facturarTicketFn = facturarTicketFn;
   }
 
   resolveConsumidorFinal() {
@@ -325,8 +325,11 @@ export class PosService {
         alicuota_iva: l.alicuota_iva !== undefined ? Number(l.alicuota_iva) : 21,
       }));
 
-      const caracter = b.caracter === CARACTERES_DOCUMENTO.INTERNO ? CARACTERES_DOCUMENTO.INTERNO : CARACTERES_DOCUMENTO.FISCAL;
-      const tipoComprobante = b.tipo_comprobante || (caracter === 'interno' ? 'FX' : 'FA-B');
+      const caracterSolicitado = b.caracter === CARACTERES_DOCUMENTO.INTERNO ? CARACTERES_DOCUMENTO.INTERNO : CARACTERES_DOCUMENTO.FISCAL;
+      // Venta fiscal en POS: se opera siempre con ticket interno X y la factura se emite después (pendiente_factura).
+      const requiereFactura = caracterSolicitado === CARACTERES_DOCUMENTO.FISCAL;
+      const caracter = CARACTERES_DOCUMENTO.INTERNO;
+      const tipoComprobante = requiereFactura ? 'FX' : (b.tipo_comprobante || 'FX');
 
       const ventaId = this.ventaSvc.createVenta({
         contacto_id: contactoId,
@@ -334,6 +337,7 @@ export class PosService {
         caracter,
         clase_documento: CLASES_DOCUMENTO.FACTURA,
         tipo_comprobante: tipoComprobante,
+        pendiente_factura: requiereFactura ? 1 : 0,
         punto_venta: b.punto_venta || sesion.punto_venta || undefined,
         ubicacion_id: ubicacionId || undefined,
         lista_precio_id: b.lista_precio_id || sesion.lista_precio_id || undefined,
@@ -421,13 +425,14 @@ export class PosService {
 
     let afip = null;
     let afip_error = null;
-    if (b.emitir_afip === true && txResult.venta?.caracter === CARACTERES_DOCUMENTO.FISCAL) {
+    let factura = null;
+    if (txResult.venta?.pendiente_factura && b.emitir_afip === true) {
       try {
-        afip = await this.emitirAfipFn(txResult.venta_id);
-        const refreshed = this.ventaSvc.getVentaById(txResult.venta_id);
-        txResult.venta = refreshed?.venta || refreshed;
+        const r = await this.facturarTicketFn(txResult.venta_id, user);
+        afip = r;
+        factura = this.ventaSvc.getVentaById(r.venta_fiscal_id)?.venta || null;
       } catch (err) {
-        afip_error = err.message;
+        afip_error = `${err.message}. Se vendió con ticket X; la factura queda pendiente de emisión.`;
       }
     }
 
@@ -435,6 +440,7 @@ export class PosService {
       ...txResult,
       afip,
       afip_error,
+      factura,
     };
   }
 }
