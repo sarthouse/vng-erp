@@ -68,7 +68,7 @@ export function buildCuentaCorrienteMovimientos({ compras = [], pagos = [], vent
   return { movsCliente, movsProveedor };
 }
 
-export async function printCuentaCorriente(data = {}, empresa = null) {
+export async function printCuentaCorriente(data = {}, empresa = null, { download = false } = {}) {
   const c = data.contacto || {};
   const { movsCliente, movsProveedor } = buildCuentaCorrienteMovimientos(data);
   const safeName = String(c.nombre || c.id || 'contacto').replace(/[^a-zA-Z0-9_-]+/g, '_');
@@ -79,5 +79,5 @@ export async function printCuentaCorriente(data = {}, empresa = null) {
     saldoCliente: data.saldo_cliente ?? c.saldo_cliente ?? 0,
     saldoProveedor: data.saldo_proveedor ?? c.saldo_proveedor ?? 0,
     empresa,
-  }, `CuentaCorriente_${safeName}.pdf`);
+  }, `CuentaCorriente_${safeName}.pdf`, { download });
 }

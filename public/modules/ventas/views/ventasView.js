@@ -735,14 +735,13 @@ export async function renderVentaFormView({ id } = {}) {
           });
         },
       }] : []),
-      {
-        label: DRAFT_VENTA_STATES.includes(v.estado) ? 'Imprimir Presupuesto PDF' : 'Imprimir / PDF',
-        onClick: async () => {
+      ...(() => {
+        const emitVentaPdf = async (download = false) => {
           try {
             const isDraft = DRAFT_VENTA_STATES.includes(v.estado);
             if (isEdit && !isDraft) {
               const data = await api(`/api/ventas/${id}`);
-              await printVentaComprobante({ venta: data.venta || {}, lineas: data.lineas || [], impuestos: data.impuestos || [] });
+              await printVentaComprobante({ venta: data.venta || {}, lineas: data.lineas || [], impuestos: data.impuestos || [], download });
               return;
             }
             captureForm?.();
@@ -767,10 +766,14 @@ export async function renderVentaFormView({ id } = {}) {
               cliente_telefono: cli.telefono || existing?.venta?.cliente_telefono || '',
               cliente_email: cli.email || existing?.venta?.cliente_email || '',
             };
-            await printVentaComprobante({ venta: ventaPayload, lineas, impuestos, empresa });
+            await printVentaComprobante({ venta: ventaPayload, lineas, impuestos, empresa, download });
           } catch (err) { toast(err.message, true); }
-        },
-      },
+        };
+        return [
+          { label: DRAFT_VENTA_STATES.includes(v.estado) ? 'Ver Presupuesto PDF' : 'Ver PDF', onClick: () => emitVentaPdf(false) },
+          { label: 'Descargar PDF', onClick: () => emitVentaPdf(true) },
+        ];
+      })(),
       { label: 'Cancelar', href: '/ventas' },
     ];
 

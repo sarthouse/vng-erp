@@ -89,10 +89,20 @@ export async function renderOrdenDetalleView({ id }) {
     statusbar: {
       actions: [
       {
-        label: 'Imprimir PDF',
+        label: 'Ver PDF',
         onClick: async () => {
           try {
             await openPdfFromEndpoint('/api/print/orden-pdf', detail, `Orden_${orden.codigo || id}.pdf`);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        },
+      },
+      {
+        label: 'Descargar PDF',
+        onClick: async () => {
+          try {
+            await openPdfFromEndpoint('/api/print/orden-pdf', detail, `Orden_${orden.codigo || id}.pdf`, { download: true });
           } catch (err) {
             toast(err.message, true);
           }

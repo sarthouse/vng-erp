@@ -217,7 +217,12 @@ export async function renderRecetaDetalleView({ id }) {
     actions.push({
       label: 'PDF Ficha (Con Costos)',
       className: 'btn',
-      onClick: () => openPdfFromEndpoint(`/api/recetas/${id}/pdf?con_costos=1`, `ficha-receta-${id}.pdf`),
+      onClick: () => openPdfFromEndpoint(`/api/recetas/${id}/pdf?con_costos=1`, {}, `ficha-receta-${id}.pdf`),
+    });
+    actions.push({
+      label: 'Descargar Ficha PDF',
+      className: 'btn',
+      onClick: () => openPdfFromEndpoint(`/api/recetas/${id}/pdf?con_costos=1`, {}, `ficha-receta-${id}.pdf`, { download: true }),
     });
     actions.push({
       label: 'PDF Ficha (Taller)',

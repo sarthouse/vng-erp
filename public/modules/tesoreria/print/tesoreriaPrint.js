@@ -1,12 +1,12 @@
 import { openPdfFromEndpoint } from '../../../lib/printClient.js';
 
-async function openTesoreriaPrint(payload = {}) {
+async function openTesoreriaPrint(payload = {}, { download = false } = {}) {
   const doc = payload.doc || {};
   const safeNum = String(doc.numero || doc.id || 'comprobante').replace(/[^a-zA-Z0-9_-]+/g, '_');
-  return openPdfFromEndpoint('/api/print/tesoreria-pdf', payload, `${payload.letra || 'TES'}_${safeNum}.pdf`);
+  return openPdfFromEndpoint('/api/print/tesoreria-pdf', payload, `${payload.letra || 'TES'}_${safeNum}.pdf`, { download });
 }
 
-export async function printOrdenPago({ pago = {}, lineas = [], empresa = null } = {}) {
+export async function printOrdenPago({ pago = {}, lineas = [], empresa = null, download = false } = {}) {
   return openTesoreriaPrint({
     titulo: 'ORDEN DE PAGO',
     letra: 'OP',
@@ -18,10 +18,10 @@ export async function printOrdenPago({ pago = {}, lineas = [], empresa = null } 
     doc: pago,
     lineas,
     empresa,
-  });
+  }, { download });
 }
 
-export async function printReciboCobro({ cobro = {}, lineas = [], empresa = null } = {}) {
+export async function printReciboCobro({ cobro = {}, lineas = [], empresa = null, download = false } = {}) {
   return openTesoreriaPrint({
     titulo: 'RECIBO DE COBRO',
     letra: 'RC',
@@ -33,5 +33,5 @@ export async function printReciboCobro({ cobro = {}, lineas = [], empresa = null
     doc: cobro,
     lineas,
     empresa,
-  });
+  }, { download });
 }

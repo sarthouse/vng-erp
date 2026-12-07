@@ -23,11 +23,21 @@ export async function renderPresupuestoDetalleView(container, params) {
     badge: { text: p.estado || 'Confirmado', className: 'badge-confirmado' },
     actions: [
       {
-        label: 'Imprimir PDF',
+        label: 'Ver PDF',
         primary: true,
         onClick: async () => {
           try {
             await openPdfFromEndpoint('/api/print/presupuesto-pdf', { presupuesto: p }, `Presupuesto_${p.id}.pdf`);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        },
+      },
+      {
+        label: 'Descargar PDF',
+        onClick: async () => {
+          try {
+            await openPdfFromEndpoint('/api/print/presupuesto-pdf', { presupuesto: p }, `Presupuesto_${p.id}.pdf`, { download: true });
           } catch (err) {
             toast(err.message, true);
           }

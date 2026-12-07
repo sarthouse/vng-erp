@@ -641,7 +641,8 @@ export async function renderContactoFormView({ id } = {}) {
               } catch (err) { toast(err.message, true); }
             },
           },
-          { label: 'Imprimir Cta. Cte. / PDF', id: 'btn-con-print-cc', onClick: () => printCuentaCorriente(existing) },
+          { label: 'Ver Cta. Cte. PDF', id: 'btn-con-print-cc', onClick: () => printCuentaCorriente(existing) },
+      { label: 'Descargar Cta. Cte. PDF', id: 'btn-con-dl-cc', onClick: () => printCuentaCorriente(existing, null, { download: true }) },
           { label: '+ Nuevo Contacto', id: 'btn-con-nuevo', onClick: () => navigate('/contactos/nuevo') },
         ] : []),
         { label: isEdit ? 'Guardar Cambios' : 'Crear Contacto', primary: true, onClick: saveContacto },

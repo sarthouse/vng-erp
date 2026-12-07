@@ -176,7 +176,8 @@ export async function renderLiquidacionDetalleView(params = {}) {
 
     const actions = [
       { label: 'TXT LSD (ARCA)', onClick: () => window.open(`/api/nomina/liquidaciones/${liq.id}/lsd.txt`, '_blank') },
-      { label: 'Imprimir Recibos (Lote)', onClick: () => openPdfFromEndpoint(`/api/nomina/liquidaciones/${liq.id}/recibos-pdf`, { title: `Recibos LCT — ${liq.numero}` }) },
+      { label: 'Ver Recibos PDF', onClick: () => openPdfFromEndpoint(`/api/nomina/liquidaciones/${liq.id}/recibos-pdf`, { title: `Recibos LCT — ${liq.numero}` }, `Recibos_${liq.numero || liq.id}.pdf`) },
+      { label: 'Descargar Recibos PDF', onClick: () => openPdfFromEndpoint(`/api/nomina/liquidaciones/${liq.id}/recibos-pdf`, { title: `Recibos LCT — ${liq.numero}` }, `Recibos_${liq.numero || liq.id}.pdf`, { download: true }) },
     ];
     if (isBorrador) {
       actions.push({
