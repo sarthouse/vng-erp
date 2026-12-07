@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import { initDb, runWithDatabase, closeConnection } from '../src/db.js';
+import { assertValidPdf } from './helpers/assertPdf.js';
 import { MODELS } from '../src/db/models.js';
 import { buildCreateTableSql, getWritableColumns, validateAgainstModel } from '../src/core/schemaBuilder.js';
 import * as contactoSvc from '../src/services/comercial/contactoService.js';
@@ -367,9 +368,10 @@ describe('Flujo integral OOP & Partida Doble (Base limpia)', () => {
       }
       const pdfConCostos = buildRecetaFichaPdf(recId, { conCostos: true });
       const pdfSinCostos = buildRecetaFichaPdf(recId, { conCostos: false });
-      assert.ok(Buffer.isBuffer(pdfConCostos) && pdfConCostos.subarray(0, 8).toString('latin1').startsWith('%PDF-1.4'));
+      assertValidPdf(pdfConCostos, 'Ficha Receta con costos');
+      assertValidPdf(pdfSinCostos, 'Ficha Receta sin costos');
       assert.ok(pdfConCostos.toString('latin1').includes('/Subtype /Image'));
-      assert.ok(Buffer.isBuffer(pdfSinCostos) && pdfSinCostos.toString('latin1').includes('Variantes'));
+      assert.ok(pdfSinCostos.toString('latin1').includes('Variantes'));
     });
   });
 });

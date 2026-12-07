@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import { assertValidPdf } from './helpers/assertPdf.js';
 import * as authSvc from '../src/services/auth/authService.js';
 import * as tareaSvc from '../src/services/tareas/tareaService.js';
 import { generateCuentaCorrientePdf } from '../src/services/print/cuentaCorrientePdfService.js';
@@ -27,15 +28,6 @@ function withIsolatedDb(fn) {
     closeConnection(dbName);
     fs.rmSync(getDbPath(dbName), { force: true });
   }
-}
-
-function assertValidPdf(buf, label) {
-  assert.ok(Buffer.isBuffer(buf), `${label} debe devolver Buffer`);
-  assert.ok(buf.length > 500, `${label} no debe estar vacío`);
-  const head = buf.subarray(0, 8).toString('latin1');
-  const tail = buf.subarray(Math.max(0, buf.length - 32)).toString('latin1');
-  assert.ok(head.startsWith('%PDF-'), `${label} debe comenzar con %PDF-`);
-  assert.ok(tail.includes('%%EOF'), `${label} debe terminar con %%EOF`);
 }
 
 test('Impresión PDF nativa: Cuenta Corriente, Existencias (multipágina), Nómina y Tesorería generan PDFs válidos', () => {
@@ -238,9 +230,8 @@ test('Remito PDF: letra X sin CAI, letra R con CAI, fechas dd/mm/aaaa, datos cli
     lineas: [{ nombre: 'Zapatilla Urbana', lote: 'L-01', cantidad: 12, udm: 'pares' }],
   }, emp);
 
+  assertValidPdf(bufSinCai, 'Factura sin CAI');
   const strSinCai = bufSinCai.toString('latin1');
-  assert.ok(strSinCai.startsWith('%PDF-1.4'), 'Debe iniciar con cabecera %PDF-1.4');
-  assert.ok(strSinCai.includes('%%EOF'), 'Debe terminar con %%EOF');
   assert.ok(strSinCai.includes('(X) Tj'), 'Sin CAI debe emitir letra X');
   assert.ok(strSinCai.includes('(COD. 099) Tj'), 'Sin CAI debe incluir COD. 099');
   assert.ok(!strSinCai.includes('(R) Tj'), 'Sin CAI no debe emitir letra R');
@@ -296,8 +287,8 @@ test('Remito PDF: letra X sin CAI, letra R con CAI, fechas dd/mm/aaaa, datos cli
     },
     lineas: [{ producto_nombre: 'Zapatilla Urbana', cantidad: 2, udm: 'pares', precio_unitario: 500, subtotal: 1000 }],
   }, emp);
+  assertValidPdf(bufVenta, 'Factura Venta');
   const strVenta = bufVenta.toString('latin1');
-  assert.ok(strVenta.startsWith('%PDF-1.4') && strVenta.includes('%%EOF'));
   assert.ok(strVenta.includes('(A) Tj') && strVenta.includes('(COD. 001) Tj'));
   assert.ok(strVenta.includes('Punto de Venta: 0001') && strVenta.includes('Comp. Nro: 00000001'));
 
@@ -311,8 +302,8 @@ test('Remito PDF: letra X sin CAI, letra R con CAI, fechas dd/mm/aaaa, datos cli
       { nombre: 'Cuero Vacuno Negro', categoria: 'Cueros', proveedor_nombre: 'Curtiembre Sur', precio_unitario: 15000, a_comprar: 40, udm: 'metros', subtotal: 600000 },
     ],
   }, emp);
+  assertValidPdf(bufPres, 'Presupuesto');
   const strPres = bufPres.toString('latin1');
-  assert.ok(strPres.startsWith('%PDF-1.4') && strPres.includes('%%EOF'));
   assert.ok(strPres.includes('Campaña Invierno') || strPres.includes('Campa'));
   assert.ok(strPres.includes('Cuero Vacuno Negro'));
 
@@ -332,8 +323,8 @@ test('Remito PDF: letra X sin CAI, letra R con CAI, fechas dd/mm/aaaa, datos cli
     etapas: [{ orden: 1, nombre: 'Corte', taller_nombre: 'Taller Norte', fecha_inicio_est: '2026-11-16', fecha_fin_est: '2026-11-20', cantidad_completada: 30, estado: 'En Proceso' }],
     insumos: [{ etapa_nombre: 'Corte', producto_nombre: 'Cuero Vacuno', categoria: 'Cueros', cantidad_requerida: 25, udm: 'metros', stock_actual: 50 }],
   }, emp);
+  assertValidPdf(bufOrden, 'Orden Producción');
   const strOrden = bufOrden.toString('latin1');
-  assert.ok(strOrden.startsWith('%PDF-1.4') && strOrden.includes('%%EOF'));
   assert.ok(strOrden.includes('OP-0007') && strOrden.includes('Bota Chelsea'));
   assert.ok(strOrden.includes('Taller Norte') && strOrden.includes('Cuero Vacuno'));
 
@@ -397,8 +388,8 @@ test('Venta PDF soporta ticket80 y ticket58 con CAE, QR fiscal y leyenda RG 5003
 
   for (const formato of ['ticket80', 'ticket58']) {
     const buf = generateVentaPdf({ ...payload, formato }, emp);
+    assertValidPdf(buf, formato);
     const str = buf.toString('latin1');
-    assert.ok(str.startsWith('%PDF-1.4') && str.includes('%%EOF'), `${formato} debe generar PDF válido`);
     assert.ok(str.includes('74445556667778'), `${formato} debe incluir CAE`);
     assert.ok(str.includes('Vto CAE: 03/12/2026'), `${formato} debe incluir Vto CAE`);
     assert.ok(str.includes('Conserve su ticket'), `${formato} debe incluir print_pie_comprobante`);

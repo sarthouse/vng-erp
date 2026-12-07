@@ -80,11 +80,13 @@ test('Mercado Libre: enmascarado de credenciales y mutex OAuth single-use refres
     // Expirar token y disparar 3 llamadas concurrentes: solo debe refrescar 1 vez
     meliSvc.meliConfigRepo.update(unmasked.id, { token_expires_at: '2020-01-01T00:00:00.000Z' });
     let oauthCalls = 0;
+    let releaseFetch;
+    const fetchGate = new Promise(r => { releaseFetch = r; });
     const origFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
       if (String(url).includes('/oauth/token')) {
         oauthCalls++;
-        await new Promise(r => setTimeout(r, 25));
+        await fetchGate;
         return new Response(JSON.stringify({
           access_token: 'APP_USR-new-token-1',
           refresh_token: 'TG-refresh-2',
@@ -95,11 +97,11 @@ test('Mercado Libre: enmascarado de credenciales y mutex OAuth single-use refres
       return new Response('{}', { status: 200 });
     };
     try {
-      const [t1, t2, t3] = await Promise.all([
-        meliSvc.getValidAccessToken(),
-        meliSvc.getValidAccessToken(),
-        meliSvc.getValidAccessToken(),
-      ]);
+      const p1 = meliSvc.getValidAccessToken();
+      const p2 = meliSvc.getValidAccessToken();
+      const p3 = meliSvc.getValidAccessToken();
+      releaseFetch();
+      const [t1, t2, t3] = await Promise.all([p1, p2, p3]);
       assert.equal(oauthCalls, 1, 'El mutex debe evitar múltiples refresh concurrentes');
       assert.equal(t1, 'APP_USR-new-token-1');
       assert.equal(t2, 'APP_USR-new-token-1');

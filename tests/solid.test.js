@@ -542,7 +542,7 @@ test('SOLID (DIP): Producción (Produccion, Pedido, Presupuesto) y Nómina valid
   assert.ok(sqRepo.columns.includes('cantidad_reservada'));
 });
 
-test('SOLID (DIP): Los 19 servicios migrados a POO+DI operan con mocks en memoria sin SQLite', () => {
+test('SOLID (DIP): Servicios POO+DI operan con mocks en memoria sin SQLite', () => {
   // AFIP / Libro IVA / LSD
   const afipSvc = new AfipService({ afipXmlLogRepo: { findById: (id) => ({ id, resultado: 'A' }) } });
   assert.equal(afipSvc.getAfipXmlLogById(7).resultado, 'A');
@@ -584,8 +584,14 @@ test('SOLID (DIP): Los 19 servicios migrados a POO+DI operan con mocks en memori
   assert.equal(wooSvc.listWooSyncLogs().length, 1);
 
   // Config / CustomFields / Import / JsonExchange
-  const cfgSvc = new ConfigService({ empresaRepo: { findById: () => ({ razon_social: 'Mock SA' }) } });
-  assert.equal(cfgSvc.getEmpresaConfig().razon_social, 'Mock SA');
+  const cfgSvc = new ConfigService({
+    empresaRepo: { findById: () => ({ razon_social: 'Mock SA', smtp_pass: 'secret', afip_private_key: 'PEM' }) },
+  });
+  const cfgRes = cfgSvc.getEmpresaConfig();
+  assert.equal(cfgRes.razon_social, 'Mock SA');
+  assert.equal(cfgRes.smtp_pass, undefined);
+  assert.equal(cfgRes.smtp_has_pass, true);
+  assert.equal(cfgRes.afip_has_key, true);
 
   const cfSvc = new CustomFieldService({ customFieldDefRepo: { delete: (id) => id === 9 } });
   assert.equal(cfSvc.deleteCustomFieldDef(9), true);
@@ -597,11 +603,26 @@ test('SOLID (DIP): Los 19 servicios migrados a POO+DI operan con mocks en memori
   assert.equal(jxSvc.exportEntityJson('contactos').entity, 'contactos');
 
   // ContabilidadAvanzada / Tesoreria
-  const caSvc = new ContabilidadAvanzadaService({ cotizRepo: { findAll: () => [{ moneda: 'USD', valor: 1000 }] } });
-  assert.equal(caSvc.listCotizaciones()[0].valor, 1000);
+  let deletedAsiento = null;
+  let updatedEstado = null;
+  const caSvc = new ContabilidadAvanzadaService({
+    cierreRepo: {
+      findById: (id) => (id === 1 ? { id: 1, asiento_id: 42 } : null),
+      update: (_id, patch) => { updatedEstado = patch.estado; },
+    },
+    asientoRepo: { delete: (id) => { deletedAsiento = id; } },
+  });
+  assert.throws(() => caSvc.reabrirCierreEjercicio(99), /Cierre no encontrado/);
+  assert.equal(caSvc.reabrirCierreEjercicio(1), true);
+  assert.equal(deletedAsiento, 42);
+  assert.equal(updatedEstado, 'reabierto');
 
-  const tesSvc = new TesoreriaService({ proyeccionRepo: { findAll: () => [{ id: 1, concepto: 'Alquiler' }] } });
+  let orderUsed = null;
+  const tesSvc = new TesoreriaService({
+    proyeccionRepo: { findAll: (opts) => { orderUsed = opts?.orderBy; return [{ id: 1, concepto: 'Alquiler' }]; } },
+  });
   assert.equal(tesSvc.listProyecciones()[0].concepto, 'Alquiler');
+  assert.equal(orderUsed, 'fecha_inicio ASC, id ASC');
 
   // Curva / Receta / Tarea
   const curvaSvc = new CurvaService({ computeCurvaSummary: (id) => ({ presupuesto_id: id, totalPares: 10 }) });
@@ -610,6 +631,6 @@ test('SOLID (DIP): Los 19 servicios migrados a POO+DI operan con mocks en memori
   const recSvc = new RecetaService({ getActiveRecetaForPlantilla: (id) => ({ id: 88, plantilla_id: id }) });
   assert.equal(recSvc.getActiveRecetaForPlantilla(3).id, 88);
 
-  const tareaSvc = new TareaService({ tareaRepo: { delete: (id) => id === 4 } });
-  assert.equal(tareaSvc.deleteTarea(4), true);
+  const tareaSvc = new TareaService({});
+  assert.throws(() => tareaSvc.createTarea({ titulo: '   ' }), /título de la tarea es obligatorio/);
 });

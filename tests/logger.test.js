@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createLogger } from '../src/core/logger.js';
 
-test('Logger escribe en app-*.log y error-*.log filtrando por nivel', () => {
+test('Logger escribe en app-*.log y error-*.log filtrando por nivel', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-06-15T12:00:00.000Z') });
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vng-logger-'));
   try {
     const log = createLogger('TEST', {
@@ -38,7 +39,8 @@ test('Logger escribe en app-*.log y error-*.log filtrando por nivel', () => {
   }
 });
 
-test('Logger child concatena contexto', () => {
+test('Logger child concatena contexto', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-06-15T12:00:00.000Z') });
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vng-logger-child-'));
   try {
     const log = createLogger('HTTP', {
