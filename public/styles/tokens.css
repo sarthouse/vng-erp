@@ -1,52 +1,151 @@
+/* ==========================================================================
+   Design tokens — Vanguard ERP
+   Capas: tipografía · paleta · semánticos · forma · densidad · compat (alias)
+   ========================================================================== */
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --color-primary: #0F1F2A;
+  /* ---- Tipografía ---- */
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --lh-tight: 1.3;
+  --lh-base: 1.5;
+
+  /* ---- Espaciado (base 4px) ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* ---- Paleta base ---- */
+  --color-primary: #0F1F2A;         /* navy: shell, sidebar, topbar */
   --color-secondary: #2D3748;
   --color-text: #1A202C;
-  --color-muted: #718096;
-  --color-muted-dark: #4A5568;
-  --color-blue: #2B6CB0;
-  --color-blue-dark: #215387;
-  --color-blue-bg: #EFF6FF;
-  --color-blue-soft: #DBEAFE;
-  --color-accent: #D32F2F;
-  --color-danger: #D24343;
-  --color-danger-bg: #FEE2E2;
-  --color-danger-border: #F5C2C2;
-  --color-gold: #FFC241;
-  --color-gold-dark: #E6AE34;
-  --color-warn: #EFA754;
+  --color-muted: #64748B;
+  --color-muted-dark: #475569;
+  --color-navy: var(--color-primary);
+
+  --color-blue: #1D5FA8;            /* acción primaria */
+  --color-blue-dark: #174A84;
+  --color-blue-bg: #EEF4FB;
+  --color-blue-soft: #D6E4F5;
+
+  --color-danger: #C93B3B;
+  --color-danger-bg: #FDECEC;
+  --color-danger-border: #F2C4C4;
+  --color-accent: var(--color-danger);   /* compat: usado para negativos/alertas */
+
+  --color-gold: #F2B134;            /* marca (borde topbar, activo sidebar) */
+
   --color-warn-dark: #D97706;
   --color-warn-text: #B45309;
   --color-warn-bg: #FEF3C7;
-  --color-success: #5DB962;
+  --color-warning: var(--color-warn-dark);
+
+  --color-success: #3E9B5A;
   --color-success-dark: #15803D;
   --color-success-text: #166534;
   --color-success-bg: #DCFCE7;
-  --color-border: #C1CCDD;
+
+  --color-info: var(--color-blue);
+  --color-info-bg: var(--color-blue-bg);
+
+  --color-border: #C9D3E0;
   --color-border-light: #E2E8F0;
-  --color-surface-alt: #EDF2F7;
-  --color-bg: #F7FAFC;
-  --color-bg-subtle: #F7FAFC;
-  --color-surface: #ffffff;
-  --border: var(--color-border);
-  --muted: var(--color-muted);
-  --accent: var(--color-blue);
-  --surface-2: var(--color-surface-alt);
-  --bg-soft: var(--color-bg);
-  --radius: 10px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --control-height: 36px;
-  --shadow: 0 2px 6px rgba(15, 31, 42, 0.06);
+  --color-border-subtle: #EDF1F6;
+  --color-surface-alt: #EEF2F7;
+  --color-bg: #F5F7FA;
+  --color-bg-subtle: #F8FAFC;
+  --color-surface: #FFFFFF;
+  --color-danger-dark: #7F1D1D;
+  --color-success-border: #BBF7D0;
+  --color-warn-border: #FDE68A;
+  --color-info-text: #0369A1;
+  --color-info-border: #BAE6FD;
+  --color-purple: #6B21A8;
+  --color-purple-dark: #5B21B6;
+  --color-purple-bg: #F3E8FF;
+  --color-purple-soft: #EDE9FE;
+  --color-purple-border: #DDD6FE;
+
+  /* ---- Semánticos (usar estos en componentes nuevos) ---- */
+  --text: var(--color-text);
+  --surface: var(--color-surface);
+
+  /* ---- Series de gráficos ---- */
+  --chart-1: #1D5FA8;
+  --chart-2: #3E9B5A;
+  --chart-3: #F2B134;
+  --chart-4: #C93B3B;
+  --chart-5: #0F766E;
+  --chart-6: #7C3AED;
+  --chart-7: #64748B;
+  --chart-8: #DB6B2C;
+
+  /* ---- Forma ---- */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+  --shadow: 0 1px 3px rgba(15, 31, 42, 0.08), 0 1px 2px rgba(15, 31, 42, 0.04);
   --shadow-color-md: rgba(15, 31, 42, 0.2);
   --backdrop-light: rgba(15, 31, 42, 0.35);
   --backdrop-dark: rgba(15, 31, 42, 0.5);
+  --focus-ring: 0 0 0 3px rgba(29, 95, 168, 0.28);
+
+  /* ---- Capas (z-index) ---- */
+  --z-sticky: 10;
+  --z-topbar: 30;
+  --z-drawer: 50;
+  --z-modal: 100;
+  --z-toast: 200;
+
+  /* ---- Densidad: cómodo por defecto ---- */
+  --control-height: 36px;
+  --row-h: 44px;
+  --cell-px: 14px;
+  --cell-py: 10px;
+
+  /* ---- Glass (sobre fondo navy) ---- */
   --glass-06: rgba(255, 255, 255, 0.06);
   --glass-07: rgba(255, 255, 255, 0.07);
   --glass-08: rgba(255, 255, 255, 0.08);
   --glass-10: rgba(255, 255, 255, 0.1);
   --glass-16: rgba(255, 255, 255, 0.16);
   --glass-20: rgba(255, 255, 255, 0.2);
-  --border-glass-25: rgba(193, 204, 221, 0.25);
-  --border-glass-30: rgba(193, 204, 221, 0.3);
+  --border-glass-25: rgba(201, 211, 224, 0.25);
+  --border-glass-30: rgba(201, 211, 224, 0.3);
+
+  /* ---- Alias de compatibilidad (retirar al final de la migración) ---- */
+  --border: var(--color-border);
+  --muted: var(--color-muted);
+  --accent: var(--color-blue);
+  --surface-2: var(--color-surface-alt);
+  --bg-soft: var(--color-bg);
+}
+
+/* Densidad compacta (toggle en la topbar) */
+:root[data-density="compact"] {
+  --control-height: 30px;
+  --row-h: 32px;
+  --cell-px: 10px;
+  --cell-py: 5px;
 }

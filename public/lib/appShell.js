@@ -219,6 +219,7 @@ export function mountAppShell(targetEl = document.body) {
           </div>
         </div>
         <div class="topbar-actions">
+          <button type="button" class="btn secondary btn-sm" id="btn-density" aria-pressed="false" title="Alternar densidad: cómodo / compacto">Densidad</button>
           <button type="button" class="btn secondary btn-sm" id="btn-topbar-tutorials" data-tour="topbar-help" title="Abrir Centro de Tutoriales y Guías">? Tutoriales</button>
           <a class="topbar-db-badge sx-cb4589" id="topbar-db-badge" href="/bases-datos" data-link title="Cambiar base de datos">Base: -</a>
           <div id="topbar-empresa-wrap" data-tour="topbar-empresa"></div>
@@ -267,6 +268,25 @@ export function mountAppShell(targetEl = document.body) {
   `;
 
   initCommandPalette();
+  initDensityToggle();
+}
+
+function initDensityToggle() {
+  const btn = document.getElementById('btn-density');
+  if (!btn) return;
+  const root = document.documentElement;
+  const paint = () => {
+    const compact = root.dataset.density === 'compact';
+    btn.setAttribute('aria-pressed', String(compact));
+    btn.textContent = compact ? 'Compacto' : 'Cómodo';
+  };
+  btn.addEventListener('click', () => {
+    const next = root.dataset.density === 'compact' ? 'comfortable' : 'compact';
+    root.dataset.density = next;
+    try { localStorage.setItem('vng-density', next); } catch { /* storage no disponible */ }
+    paint();
+  });
+  paint();
 }
 
 function initCommandPalette() {

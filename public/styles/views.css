@@ -376,7 +376,7 @@
 
 .ve-gantt-col-sub {
   padding-left: 34px;
-  background: #fafafa;
+  background: var(--color-bg-subtle);
   font-size: 12px;
 }
 
@@ -447,7 +447,7 @@
 
 .ve-gantt-row-sub .ve-gantt-timeline-track {
   min-height: 32px;
-  background-color: #fcfcfd;
+  background-color: var(--color-bg-subtle);
 }
 
 .ve-gantt-row-sub.is-collapsed { display: none; }
@@ -457,7 +457,7 @@
   top: 0;
   bottom: 0;
   width: 2px;
-  background: #ef4444;
+  background: var(--color-danger);
   z-index: 2;
   pointer-events: none;
 }
@@ -541,7 +541,7 @@
   display: inline-block;
   width: 2px;
   height: 12px;
-  background: #ef4444;
+  background: var(--color-danger);
 }
 
 .cal-task-pill[data-estado="Pendiente"] { border-left: 3px solid var(--color-muted); }
@@ -870,11 +870,11 @@
   border-radius: 3px;
   display: inline-block;
 }
-.dash-dot-ventas { background: #2563eb; }
-.dash-dot-cobros { background: #16a34a; }
-.dash-dot-pagos { background: #d97706; }
-.dash-dot-fiscal { background: #0f766e; }
-.dash-dot-interno { background: #64748b; }
+.dash-dot-ventas { background: var(--chart-1); }
+.dash-dot-cobros { background: var(--chart-2); }
+.dash-dot-pagos { background: var(--color-warn-dark); }
+.dash-dot-fiscal { background: var(--chart-5); }
+.dash-dot-interno { background: var(--color-muted); }
 .dash-bar-list {
   display: flex;
   flex-direction: column;
@@ -903,13 +903,13 @@
   background: var(--color-bg);
   border-radius: 999px;
 }
-.dash-bar-progress.dash-fill-ventas::-webkit-progress-value { background: #2563eb; border-radius: 999px; }
-.dash-bar-progress.dash-fill-cobros::-webkit-progress-value { background: #16a34a; border-radius: 999px; }
-.dash-bar-progress.dash-fill-pagos::-webkit-progress-value { background: #d97706; border-radius: 999px; }
-.dash-bar-progress.dash-fill-fiscal::-webkit-progress-value { background: #0f766e; border-radius: 999px; }
-.dash-bar-progress.dash-fill-interno::-webkit-progress-value { background: #64748b; border-radius: 999px; }
-.dash-bar-progress.dash-fill-ventas::-moz-progress-bar { background: #2563eb; }
-.dash-bar-progress.dash-fill-cobros::-moz-progress-bar { background: #16a34a; }
-.dash-bar-progress.dash-fill-pagos::-moz-progress-bar { background: #d97706; }
-.dash-bar-progress.dash-fill-fiscal::-moz-progress-bar { background: #0f766e; }
-.dash-bar-progress.dash-fill-interno::-moz-progress-bar { background: #64748b; }
+.dash-bar-progress.dash-fill-ventas::-webkit-progress-value { background: var(--chart-1); border-radius: 999px; }
+.dash-bar-progress.dash-fill-cobros::-webkit-progress-value { background: var(--chart-2); border-radius: 999px; }
+.dash-bar-progress.dash-fill-pagos::-webkit-progress-value { background: var(--color-warn-dark); border-radius: 999px; }
+.dash-bar-progress.dash-fill-fiscal::-webkit-progress-value { background: var(--chart-5); border-radius: 999px; }
+.dash-bar-progress.dash-fill-interno::-webkit-progress-value { background: var(--color-muted); border-radius: 999px; }
+.dash-bar-progress.dash-fill-ventas::-moz-progress-bar { background: var(--chart-1); }
+.dash-bar-progress.dash-fill-cobros::-moz-progress-bar { background: var(--chart-2); }
+.dash-bar-progress.dash-fill-pagos::-moz-progress-bar { background: var(--color-warn-dark); }
+.dash-bar-progress.dash-fill-fiscal::-moz-progress-bar { background: var(--chart-5); }
+.dash-bar-progress.dash-fill-interno::-moz-progress-bar { background: var(--color-muted); }

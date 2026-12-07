@@ -51,9 +51,9 @@ function renderEvolutionSvg(hostEl, serie = []) {
       return `<rect x="${x}" y="${y}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${color}"><title>${esc(r.label)} · ${esc(title)}: ${esc(fmtMoney(val))}</title></rect>`;
     };
     return `
-      ${makeBar(r.ventas || 0, 0, '#2563eb', 'Ventas')}
-      ${makeBar(r.cobros || 0, 1, '#16a34a', 'Cobros')}
-      ${makeBar(r.pagos || 0, 2, '#d97706', 'Pagos')}
+      ${makeBar(r.ventas || 0, 0, 'var(--chart-1)', 'Ventas')}
+      ${makeBar(r.cobros || 0, 1, 'var(--chart-2)', 'Cobros')}
+      ${makeBar(r.pagos || 0, 2, 'var(--color-warn-dark)', 'Pagos')}
       <text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.72">${esc(r.label)}</text>
     `;
   }).join('');

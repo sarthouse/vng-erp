@@ -1,4 +1,4 @@
-﻿/* View Engine: Switcher, Grouped List, Hierarchy Tree, Kanban */
+/* View Engine: Switcher, Grouped List, Hierarchy Tree, Kanban */
 
 .ve-switcher {
   display: inline-flex;
@@ -391,7 +391,7 @@
   cursor: pointer;
   user-select: none;
   transition: background 0.12s, color 0.12s;
-}.data-table th.ve-sortable-th:hover { background: var(--color-border-light); color: var(--color-primary); }.data-table th.ve-sorted-th { color: var(--color-blue-dark); background: #e6effa; }
+}.data-table th.ve-sortable-th:hover { background: var(--color-border-light); color: var(--color-primary); }.data-table th.ve-sorted-th { color: var(--color-blue-dark); background: var(--color-blue-bg); }
 .ve-sort-ind {
   font-size: 10px;
   margin-left: 3px;
@@ -519,7 +519,7 @@ select.ve-group-select {
   position: fixed;
   z-index: 9992;
   width: min(420px, calc(100vw - 24px));
-  background: var(--color-surface, #ffffff);
+  background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--color-border);
   border-radius: 12px;
@@ -589,8 +589,8 @@ select.ve-group-select {
   margin: 0;
 }
 .vng-tour-tip {
-  background: var(--color-bg, #f8fafc);
-  border-left: 3px solid var(--color-warning, #f59e0b);
+  background: var(--color-bg);
+  border-left: 3px solid var(--color-warning);
   padding: 8px 10px;
   border-radius: 6px;
   font-size: 12.5px;
@@ -601,7 +601,7 @@ select.ve-group-select {
   display: block;
   font-size: 11px;
   text-transform: uppercase;
-  color: var(--color-warning, #b45309);
+  color: var(--color-warn-text);
   margin-bottom: 2px;
 }
 .vng-tour-footer {
@@ -658,7 +658,7 @@ select.ve-group-select {
   padding: 10px 12px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
-  background: var(--color-bg, #f8fafc);
+  background: var(--color-bg);
 }
 .vng-tour-card-info p {
   margin: 4px 0 0 0;

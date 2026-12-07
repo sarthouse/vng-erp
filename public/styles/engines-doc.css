@@ -1,4 +1,4 @@
-﻿/* ── Hoja Documental Vanguard (.ve-doc-sheet) ── */
+/* ── Hoja Documental Vanguard (.ve-doc-sheet) ── */
 
 .ve-doc-sheet {
   background: var(--color-surface);
@@ -10,7 +10,7 @@
 .ve-doc-sheet-title {
   font-size: 22px;
   font-weight: 700;
-  color: var(--color-navy, #0f1f2a);
+  color: var(--color-navy);
   margin: 0 0 14px;
   letter-spacing: -0.02em;
 }
@@ -291,7 +291,7 @@
   background: var(--color-bg);
   font-weight: 600;
   color: var(--color-secondary);
-}.ve-matrix-row-group_in td, .ve-matrix-row-group_out td { background: #fcfdff; font-weight: 600; }
+}.ve-matrix-row-group_in td, .ve-matrix-row-group_out td { background: var(--color-bg-subtle); font-weight: 600; }
 .ve-matrix-row-net td {
   background: var(--color-surface-alt);
   font-weight: 700;

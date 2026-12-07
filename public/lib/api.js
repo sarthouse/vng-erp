@@ -11,7 +11,7 @@ function promptConfirmPassword(actionLabel = 'esta operación', errorMsg = '') {
 
     const card = document.createElement('div');
     card.className = 'modal-card';
-    card.style.cssText = 'background:var(--surface,#fff);color:var(--text,#0f172a);border:1px solid var(--border,#cbd5e1);border-radius:10px;padding:20px;width:min(400px,92vw);box-shadow:0 20px 45px rgba(0,0,0,.25);';
+    card.style.cssText = 'background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:20px;width:min(400px,92vw);box-shadow:0 20px 45px rgba(0,0,0,.25);';
 
     const title = document.createElement('h3');
     title.textContent = 'Confirmar contraseña';
@@ -22,7 +22,7 @@ function promptConfirmPassword(actionLabel = 'esta operación', errorMsg = '') {
     desc.style.cssText = 'margin:0 0 12px 0;font-size:0.875rem;opacity:0.85;';
 
     const errBox = document.createElement('p');
-    errBox.style.cssText = 'margin:0 0 10px 0;font-size:0.82rem;color:#dc2626;display:none;';
+    errBox.style.cssText = 'margin:0 0 10px 0;font-size:0.82rem;color:var(--color-danger);display:none;';
     if (errorMsg) {
       errBox.textContent = errorMsg;
       errBox.style.display = 'block';
@@ -32,7 +32,7 @@ function promptConfirmPassword(actionLabel = 'esta operación', errorMsg = '') {
     input.type = 'password';
     input.placeholder = 'Contraseña actual';
     input.autocomplete = 'current-password';
-    input.style.cssText = 'width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid var(--border,#cbd5e1);border-radius:6px;margin-bottom:14px;font-size:0.95rem;';
+    input.style.cssText = 'width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid var(--border);border-radius:6px;margin-bottom:14px;font-size:0.95rem;';
 
     const actions = document.createElement('div');
     actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';

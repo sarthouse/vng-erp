@@ -20,11 +20,11 @@ const PRIORIDAD_BADGE = {
   Urgente: 'badge-danger',
 };
 const ESTADO_COLOR = {
-  Pendiente: '#64748b',
-  'En Proceso': '#2563eb',
-  'En Revisión': '#d97706',
-  Completada: '#16a34a',
-  Cancelada: '#dc2626',
+  Pendiente: 'var(--color-muted)',
+  'En Proceso': 'var(--chart-1)',
+  'En Revisión': 'var(--color-warn-dark)',
+  Completada: 'var(--chart-2)',
+  Cancelada: 'var(--color-danger)',
 };
 
 let activeViewMode = 'kanban';

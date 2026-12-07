@@ -112,37 +112,37 @@ export function renderComboFlowChart(container, {
         <svg viewBox="0 0 ${W} ${H}" class="ve-chart-svg" role="img" aria-label="${esc(title || 'Gráfico de flujo')}">
           <defs>
             <linearGradient id="veAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#2563eb" stop-opacity="0.18"/>
-              <stop offset="100%" stop-color="#2563eb" stop-opacity="0.01"/>
+              <stop offset="0%" stop-color="var(--chart-1)" stop-opacity="0.18"/>
+              <stop offset="100%" stop-color="var(--chart-1)" stop-opacity="0.01"/>
             </linearGradient>
           </defs>
 
           <!-- Fondo sombreado para zona proyectada -->
           ${currentIdx >= 0 && currentIdx < series.length - 1 ? `
-            <rect x="${(padL + stepX * (currentIdx + 0.5)).toFixed(1)}" y="${padT}" width="${(plotW - stepX * (currentIdx + 0.5)).toFixed(1)}" height="${plotH}" fill="#f8fafc" />
+            <rect x="${(padL + stepX * (currentIdx + 0.5)).toFixed(1)}" y="${padT}" width="${(plotW - stepX * (currentIdx + 0.5)).toFixed(1)}" height="${plotH}" fill="var(--color-bg-subtle)" />
           ` : ''}
 
           <!-- Líneas de grilla horizontal -->
           ${gridLines.map(g => `
             <g>
-              <line x1="${padL}" y1="${g.y.toFixed(1)}" x2="${W - padR}" y2="${g.y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="${Math.abs(g.val) < 0.001 ? 'none' : '3,3'}" stroke-width="${Math.abs(g.val) < 0.001 ? '1.4' : '1'}" />
-              <text x="${padL - 8}" y="${(g.y + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${esc(formatValue(Number(g.val.toFixed(1))))}</text>
+              <line x1="${padL}" y1="${g.y.toFixed(1)}" x2="${W - padR}" y2="${g.y.toFixed(1)}" stroke="var(--color-border-light)" stroke-dasharray="${Math.abs(g.val) < 0.001 ? 'none' : '3,3'}" stroke-width="${Math.abs(g.val) < 0.001 ? '1.4' : '1'}" />
+              <text x="${padL - 8}" y="${(g.y + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--color-muted)">${esc(formatValue(Number(g.val.toFixed(1))))}</text>
             </g>
           `).join('')}
 
           <!-- Línea vertical divisoria Período Actual -->
           ${currentIdx >= 0 ? `
             <g>
-              <line x1="${colCenter(currentIdx).toFixed(1)}" y1="${padT}" x2="${colCenter(currentIdx).toFixed(1)}" y2="${padT + plotH}" stroke="#3b82f6" stroke-dasharray="4,3" stroke-width="1.5" />
-              <text x="${colCenter(currentIdx).toFixed(1)}" y="${padT - 8}" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">Actual</text>
+              <line x1="${colCenter(currentIdx).toFixed(1)}" y1="${padT}" x2="${colCenter(currentIdx).toFixed(1)}" y2="${padT + plotH}" stroke="var(--color-blue)" stroke-dasharray="4,3" stroke-width="1.5" />
+              <text x="${colCenter(currentIdx).toFixed(1)}" y="${padT - 8}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--color-blue-dark)">Actual</text>
             </g>
           ` : ''}
 
           <!-- Umbral mínimo configurable -->
           ${minY !== null ? `
             <g>
-              <line x1="${padL}" y1="${minY.toFixed(1)}" x2="${W - padR}" y2="${minY.toFixed(1)}" stroke="#d97706" stroke-dasharray="6,4" stroke-width="1.6" />
-              <text x="${W - padR - 4}" y="${(minY - 5).toFixed(1)}" text-anchor="end" font-size="10" font-weight="600" fill="#b45309">Mín: ${esc(formatValue(minRef))}</text>
+              <line x1="${padL}" y1="${minY.toFixed(1)}" x2="${W - padR}" y2="${minY.toFixed(1)}" stroke="var(--color-warn-dark)" stroke-dasharray="6,4" stroke-width="1.6" />
+              <text x="${W - padR - 4}" y="${(minY - 5).toFixed(1)}" text-anchor="end" font-size="10" font-weight="600" fill="var(--color-warn-text)">Mín: ${esc(formatValue(minRef))}</text>
             </g>
           ` : ''}
 
@@ -158,30 +158,30 @@ export function renderComboFlowChart(container, {
             const opacity = s.kind === 'proyectado' ? '0.62' : '0.85';
             return `
               <g>
-                ${ent > 0 ? `<rect x="${(cx - barW - 1).toFixed(1)}" y="${yEnt.toFixed(1)}" width="${barW.toFixed(1)}" height="${hEnt.toFixed(1)}" rx="2" fill="#16a34a" fill-opacity="${opacity}"><title>${esc(s.label)} · Entradas: +${esc(formatValue(ent))} ${esc(unitLabel)}</title></rect>` : ''}
-                ${sal > 0 ? `<rect x="${(cx + 1).toFixed(1)}" y="${zeroY.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSal.toFixed(1)}" rx="2" fill="#dc2626" fill-opacity="${opacity}"><title>${esc(s.label)} · Salidas: -${esc(formatValue(sal))} ${esc(unitLabel)}</title></rect>` : ''}
+                ${ent > 0 ? `<rect x="${(cx - barW - 1).toFixed(1)}" y="${yEnt.toFixed(1)}" width="${barW.toFixed(1)}" height="${hEnt.toFixed(1)}" rx="2" fill="var(--chart-2)" fill-opacity="${opacity}"><title>${esc(s.label)} · Entradas: +${esc(formatValue(ent))} ${esc(unitLabel)}</title></rect>` : ''}
+                ${sal > 0 ? `<rect x="${(cx + 1).toFixed(1)}" y="${zeroY.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSal.toFixed(1)}" rx="2" fill="var(--color-danger)" fill-opacity="${opacity}"><title>${esc(s.label)} · Salidas: -${esc(formatValue(sal))} ${esc(unitLabel)}</title></rect>` : ''}
               </g>
             `;
           }).join('')}
 
           <!-- Área y curva de Saldo Acumulado -->
           ${histPts.length >= 2 ? `<path d="${buildArea(histPts)}" fill="url(#veAreaGrad)" />` : ''}
-          ${histPts.length >= 2 ? `<path d="${buildPath(histPts)}" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />` : ''}
-          ${proyPts.length >= 2 ? `<path d="${buildPath(proyPts)}" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-dasharray="6,4" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+          ${histPts.length >= 2 ? `<path d="${buildPath(histPts)}" fill="none" stroke="var(--chart-1)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+          ${proyPts.length >= 2 ? `<path d="${buildPath(proyPts)}" fill="none" stroke="var(--chart-1)" stroke-width="2.5" stroke-dasharray="6,4" stroke-linecap="round" stroke-linejoin="round" />` : ''}
 
           <!-- Nodos de Saldo y etiquetas X -->
           ${pts.map(p => {
             const val = Number(p.raw.saldo || 0);
             const isAlert = val < 0 || (minRef > 0 && val <= minRef);
-            const dotColor = isAlert ? '#dc2626' : '#2563eb';
+            const dotColor = isAlert ? 'var(--color-danger)' : 'var(--chart-1)';
             return `
               <g>
                 <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isAlert ? '5' : '4'}" fill="${p.raw.kind === 'proyectado' ? '#fff' : dotColor}" stroke="${dotColor}" stroke-width="2.2">
                   <title>${esc(p.raw.label)} (${esc(p.raw.sublabel || '')}) · Saldo Cierre: ${esc(formatValue(val))} ${esc(unitLabel)}</title>
                 </circle>
-                <text x="${p.x.toFixed(1)}" y="${(p.y - 8).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="600" fill="${isAlert ? '#dc2626' : '#1e293b'}">${esc(formatValue(val))}</text>
-                <text x="${p.x.toFixed(1)}" y="${H - 26}" text-anchor="middle" font-size="10" font-weight="${p.raw.isCurrent ? '700' : '500'}" fill="${p.raw.isCurrent ? '#1d4ed8' : '#475569'}">${esc(p.raw.label)}</text>
-                <text x="${p.x.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="9" fill="#94a3b8">${esc(p.raw.sublabel || '')}</text>
+                <text x="${p.x.toFixed(1)}" y="${(p.y - 8).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="600" fill="${isAlert ? 'var(--color-danger)' : 'var(--color-text)'}">${esc(formatValue(val))}</text>
+                <text x="${p.x.toFixed(1)}" y="${H - 26}" text-anchor="middle" font-size="10" font-weight="${p.raw.isCurrent ? '700' : '500'}" fill="${p.raw.isCurrent ? 'var(--color-blue-dark)' : 'var(--color-muted-dark)'}">${esc(p.raw.label)}</text>
+                <text x="${p.x.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="9" fill="var(--color-muted)">${esc(p.raw.sublabel || '')}</text>
               </g>
             `;
           }).join('')}
