@@ -32,6 +32,7 @@ export const PROYECTOS_MODELS = {
       presupuesto_horas: { type: 'REAL', notNull: true, default: 0 },
       presupuesto_monto: { type: 'REAL', notNull: true, default: 0 },
       color: { type: 'TEXT', default: '' },
+      crm_oportunidad_id: { type: 'INTEGER' },
     },
     indexes: [
       { name: 'idx_proyectos_estado', columns: ['empresa_id', 'estado', 'id'] },
@@ -108,6 +109,7 @@ export const PROYECTOS_MODELS = {
       minutos: { type: 'INTEGER', notNull: true, required: true },
       facturable: { type: 'INTEGER', notNull: true, default: 0 },
       descripcion: { type: 'TEXT', default: '' },
+      venta_id: { type: 'INTEGER', references: 'ventas(id)', onDelete: 'SET NULL' },
     },
     indexes: [
       { name: 'idx_tiempos_tarea', columns: ['tarea_id'] },

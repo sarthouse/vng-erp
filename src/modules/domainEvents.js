@@ -1,5 +1,5 @@
 import { domainBus } from '../core/eventBus.js';
-import { CLASES_DOCUMENTO, MOTIVOS_AJUSTE, TIPOS_OPERACION_STOCK, REFERENCIAS_TIPO, BASES_CALCULO_COMISION } from '../core/stateMachine.js';
+import { CLASES_DOCUMENTO, MOTIVOS_AJUSTE, TIPOS_OPERACION_STOCK, REFERENCIAS_TIPO, BASES_CALCULO_COMISION, ESTADOS_VENTA, CARACTERES_DOCUMENTO } from '../core/stateMachine.js';
 import { BaseRepository } from '../core/BaseRepository.js';
 import { MODELS } from '../db/models.js';
 import { defaultAsientoService } from './contabilidad/services/asientoService.js';
@@ -26,6 +26,9 @@ import { syncStockProductosPostCommit } from './woocommerce/services/wooService.
 import { syncStockMeliPostCommit } from './mercadolibre/services/meliService.js';
 import { defaultCrmPipelineService } from './crm/services/crmPipelineService.js';
 import { defaultComisionService } from './ventas/services/comisionService.js';
+import { createVenta } from './ventas/services/ventaService.js';
+import { defaultProyectoIntegracionService } from './proyectos/services/integracionService.js';
+import { defaultTareaService } from './proyectos/services/tareaService.js';
 
 const productoEvtRepo = new BaseRepository({ model: MODELS.productos });
 const ventaEvtRepo = new BaseRepository({ model: MODELS.ventas });
@@ -238,4 +241,37 @@ export function registerDomainSubscribers() {
       runWithDatabase(dbName, () => runWithEmpresa(empresaId, () => syncStockMeliPostCommit(productIds))).catch(() => {});
     });
   }, { id: 'operacion_stock.confirmada:woo_stock_sync', priority: 90 });
+
+  // ── Proyectos: Integración Cross-App (CRM, Ventas, MRP) ───────────────────
+  domainBus.on('crm.oportunidad_ganada', ({ oportunidad, user }) => {
+    defaultProyectoIntegracionService.crearProyectoDesdeOportunidad(oportunidad, user);
+  }, { id: 'crm.oportunidad_ganada:crear_proyecto', priority: 20 });
+
+  domainBus.on('proyecto.facturar_horas', ({ proyecto, horas_total, tarifa_hora, user, result }) => {
+    const ventaId = createVenta({
+      contacto_id: proyecto.contacto_id,
+      estado: ESTADOS_VENTA.BORRADOR,
+      caracter: CARACTERES_DOCUMENTO.INTERNO,
+      fecha: new Date().toISOString().slice(0, 10),
+      observaciones: `Horas facturables · Proyecto ${proyecto.codigo}`,
+      lineas: [{
+        descripcion: `Servicios profesionales (${proyecto.nombre} · ${horas_total} h)`,
+        cantidad: horas_total,
+        precio_unitario: tarifa_hora,
+        alicuota_iva: 21,
+      }],
+    }, user);
+    if (result) result.venta_id = ventaId;
+  }, { id: 'proyecto.facturar_horas:crear_venta', priority: 20 });
+
+  domainBus.on('orden.atrasada', ({ orden, proyecto_id = null, user = null }) => {
+    if (!orden?.id) return;
+    defaultTareaService.createTarea({
+      titulo: `Seguimiento orden atrasada #${orden.codigo || orden.id}`,
+      prioridad: 'Alta',
+      proyecto_id,
+      referencia_tipo: REFERENCIAS_TIPO.ORDEN_PRODUCCION,
+      referencia_id: Number(orden.id),
+    }, user);
+  }, { id: 'orden.atrasada:crear_tarea', priority: 20 });
 }

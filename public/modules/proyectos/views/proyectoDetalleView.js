@@ -40,13 +40,14 @@ export async function renderProyectoDetalleView(proyectoId) {
   const responsables = await api('/api/tareas/responsables').catch(() => []);
 
   const draw = async () => {
-    const [pry, tareas, tiempos, calItems, docs, hojas] = await Promise.all([
+    const [pry, tareas, tiempos, calItems, docs, hojas, rent] = await Promise.all([
       api(`/api/proyectos/${id}`).catch(() => null),
       api(`/api/tareas?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyecto-tiempos?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyectos/calendario?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyecto-documentos?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyecto-hojas?proyecto_id=${id}`).catch(() => []),
+      api(`/api/proyectos/${id}/rentabilidad`).catch(() => ({ ventas: [], ordenes_compra: [], ordenes_produccion: [] })),
     ]);
 
     if (!pry) {
@@ -676,6 +677,85 @@ export async function renderProyectoDetalleView(proyectoId) {
                 const h = hojas.find(x => String(x.id) === btn.dataset.phojaEdit);
                 if (h) openHojaModal({ hoja: h, proyectoId: id, proyectos: [pry], onSaved: draw });
               });
+            });
+          },
+        },
+        {
+          id: 'rentabilidad',
+          label: 'Rentabilidad',
+          html: `
+            <div class="card">
+              <div class="card-header">
+                <h2>Control de Rentabilidad y Facturación</h2>
+                ${rent.horas_facturables_pendientes > 0
+                  ? `<button type="button" class="btn btn-sm btn-primary" id="btn-pry-facturar-horas">Facturar ${fmtNum(rent.horas_facturables_pendientes, 1)} h pendientes</button>`
+                  : ''}
+              </div>
+              <div class="kv-grid">
+                <div><span class="muted">Presupuesto</span><strong>${fmtMoney(rent.presupuesto_monto || 0)}</strong></div>
+                <div><span class="muted">Facturado</span><strong>${fmtMoney(rent.total_facturado || 0)}</strong></div>
+                <div><span class="muted">Compras / OC est.</span><strong>${fmtMoney(rent.total_compras_estimado || 0)}</strong></div>
+                <div><span class="muted">Margen Estimado</span><strong>${fmtMoney(rent.margen_estimado || 0)}</strong></div>
+                <div><span class="muted">Hs. Facturables Pendientes</span><strong>${fmtNum(rent.horas_facturables_pendientes || 0, 1)} h</strong></div>
+                <div><span class="muted">Hs. Ya Facturadas</span><strong>${fmtNum(rent.horas_facturadas || 0, 1)} h</strong></div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-header"><h2>Comprobantes y Órdenes Vinculadas</h2></div>
+              <div id="pry-rent-ventas"></div>
+            </div>
+          `,
+          onMount: (panel) => {
+            panel.querySelector('#btn-pry-facturar-horas')?.addEventListener('click', () => {
+              createModal({
+                title: 'Facturar Horas del Proyecto',
+                size: 'sm',
+                bodyHtml: `
+                  <form id="form-fact-horas" class="form-grid">
+                    <label class="full">
+                      <span>Tarifa por hora ($) *</span>
+                      <input type="number" name="tarifa_hora" step="0.01" min="1" required placeholder="Ej: 15000" />
+                    </label>
+                  </form>
+                `,
+                footerHtml: `
+                  <div class="actions">
+                    <button type="button" class="btn" data-ve-cancel>Cancelar</button>
+                    <button type="submit" form="form-fact-horas" class="btn btn-primary">Generar Borrador de Venta</button>
+                  </div>
+                `,
+                onMount: (fel, fclean) => {
+                  fel.querySelector('[data-ve-cancel]')?.addEventListener('click', fclean);
+                  fel.querySelector('input[name="tarifa_hora"]')?.focus();
+                  fel.querySelector('#form-fact-horas')?.addEventListener('submit', async (ev) => {
+                    ev.preventDefault();
+                    const tarifa = Number(new FormData(ev.target).get('tarifa_hora'));
+                    try {
+                      const res = await api(`/api/proyectos/${id}/facturar-horas`, {
+                        method: 'POST',
+                        body: JSON.stringify({ tarifa_hora: tarifa }),
+                      });
+                      toast(`Borrador de venta #${res.venta_id} generado`);
+                      fclean();
+                      await draw();
+                    } catch (err) {
+                      toast(err.message, true);
+                    }
+                  });
+                },
+              });
+            });
+
+            renderDataTable(panel.querySelector('#pry-rent-ventas'), {
+              tableKey: `pry_rent_ventas_${id}`,
+              emptyText: 'Sin ventas generadas desde este proyecto.',
+              rows: rent.ventas || [],
+              columns: [
+                { key: 'numero', label: 'Comprobante', render: (v) => `<strong>${esc(v.numero || `#${v.id}`)}</strong>` },
+                { key: 'fecha', label: 'Fecha', render: (v) => (v.fecha ? fmtDate(v.fecha) : '-') },
+                { key: 'estado', label: 'Estado' },
+                { key: 'total', label: 'Total', align: 'right', render: (v) => fmtMoney(v.total || 0) },
+              ],
             });
           },
         },

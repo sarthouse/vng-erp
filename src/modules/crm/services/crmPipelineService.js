@@ -1,4 +1,5 @@
 import { BaseRepository } from '../../../core/BaseRepository.js';
+import { domainBus } from '../../../core/eventBus.js';
 import {
   createStateMachine,
   ETAPAS_OPORTUNIDAD,
@@ -159,6 +160,9 @@ export class CrmPipelineService {
 
       this.oportunidadRepo.validate(patch, { partial: true });
       this.oportunidadRepo.update(ex.id, patch, user);
+      if (nuevaEtapa === ETAPAS_OPORTUNIDAD.GANADO && ex.etapa !== ETAPAS_OPORTUNIDAD.GANADO) {
+        domainBus.emit('crm.oportunidad_ganada', { oportunidad: { ...ex, ...patch, id: ex.id }, user });
+      }
 
       if (nuevaEtapa === ETAPAS_OPORTUNIDAD.PERDIDO && motivoPerdida === MOTIVOS_PERDIDA_CRM.STOCK_TALLE && productoEsperadoId) {
         this._registrarListaEsperaSiCorresponde({

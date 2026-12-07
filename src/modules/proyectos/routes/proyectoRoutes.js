@@ -6,6 +6,7 @@ import { defaultProyectoEventoService } from '../services/eventoService.js';
 import { defaultProyectoDocumentoService } from '../services/documentoService.js';
 import { defaultProyectoHojaService } from '../services/hojaService.js';
 import { defaultProyectoTableroService } from '../services/tableroService.js';
+import { defaultProyectoIntegracionService } from '../services/integracionService.js';
 import { defaultFirmaElectronicaService } from '../services/firmaService.js';
 import { defaultProyectoInformePdfService } from '../print/proyectoInformePdfService.js';
 import { getEmpresaConfig } from '../../base/services/configService.js';
@@ -78,8 +79,27 @@ export async function handleProyectoRoutes(req, res, pathname, user = null) {
   const docs = defaultProyectoDocumentoService;
   const hojas = defaultProyectoHojaService;
   const tableros = defaultProyectoTableroService;
+  const integracion = defaultProyectoIntegracionService;
 
   try {
+    // ---- Integraciones Cross-App y Rentabilidad ----
+    if (pathname === '/api/proyectos/ausencias-rrhh' && req.method === 'GET') {
+      json(res, 200, integracion.listAusenciasRrhh({
+        desde: qs.get('desde') || '',
+        hasta: qs.get('hasta') || '',
+      }));
+      return true;
+    }
+    const rentMatch = pathname.match(/^\/api\/proyectos\/(\d+)\/rentabilidad$/);
+    if (rentMatch && req.method === 'GET') {
+      json(res, 200, integracion.getRentabilidadYVinculos(Number(rentMatch[1])));
+      return true;
+    }
+    const factMatch = pathname.match(/^\/api\/proyectos\/(\d+)\/facturar-horas$/);
+    if (factMatch && req.method === 'POST') {
+      json(res, 201, integracion.facturarHorasPendientes(Number(factMatch[1]), await parseBody(req), user));
+      return true;
+    }
     // ---- Tableros Personalizados y Productividad ----
     if (pathname === '/api/proyectos/productividad' && req.method === 'GET') {
       json(res, 200, tableros.getMetricasEquipo({

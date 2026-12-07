@@ -15,7 +15,11 @@ import { ProyectoDocumentoService } from '../src/modules/proyectos/services/docu
 import { ProyectoHojaService } from '../src/modules/proyectos/services/hojaService.js';
 import { ProyectoTableroService } from '../src/modules/proyectos/services/tableroService.js';
 import { FirmaElectronicaService } from '../src/modules/proyectos/services/firmaService.js';
+import { ProyectoIntegracionService } from '../src/modules/proyectos/services/integracionService.js';
 import { ProyectoInformePdfService } from '../src/modules/proyectos/print/proyectoInformePdfService.js';
+import { registerDomainSubscribers } from '../src/modules/domainEvents.js';
+import { domainBus } from '../src/core/eventBus.js';
+import { CrmPipelineService } from '../src/modules/crm/services/crmPipelineService.js';
 import { evaluateGrid } from '../public/modules/proyectos/lib/formulaEngine.js';
 
 async function withIsolatedDb(fn) {
@@ -42,6 +46,7 @@ const mk = () => {
     hojas: new ProyectoHojaService(),
     tableros: new ProyectoTableroService(),
     firmas: new FirmaElectronicaService(),
+    integracion: new ProyectoIntegracionService(),
   };
 };
 
@@ -353,5 +358,43 @@ test('Proyectos Fase 6: vínculo Usuario->Contacto, firma electrónica (Ley 25.5
     docs.updateDocumento(docId, { contenido_html: '<p>Versión alterada</p>' });
     lista = firmas.listarFirmas('proyecto_documento', docId);
     assert.ok(lista.every(f => f.integridad_valida === false), 'debe detectar modificación posterior a la firma');
+  });
+});
+
+test('Proyectos Fase 7: CRM Ganado crea proyecto, facturar horas crea venta Borrador y orden.atrasada crea tarea', async () => {
+  registerDomainSubscribers();
+  await withIsolatedDb(() => {
+    const admin = authSvc.setupInitialAdmin({ username: 'admin_int', nombre: 'Admin Int', password: 'Password123!' });
+    const contactoRepo = new BaseRepository({ model: MODELS.contactos });
+    const cid = contactoRepo.create({ nombre: 'Cliente Integración SA', es_cliente: 1 });
+
+    const crm = new CrmPipelineService();
+    const op = crm.createOportunidad({ titulo: 'Implementación Integral', contacto_id: cid, valor_estimado: 500000 }, admin.user);
+    const opId = op?.id ?? op;
+    crm.moverEtapa(opId, { etapa: 'Ganado' }, admin.user);
+
+    const { proyectos, tareas, tiempos, integracion } = mk();
+    const creados = proyectos.listProyectos();
+    assert.equal(creados.length, 1);
+    assert.equal(creados[0].crm_oportunidad_id, opId);
+    assert.equal(creados[0].presupuesto_monto, 500000);
+
+    const pid = creados[0].id;
+    const tid = tareas.createTarea({ titulo: 'Consultoría', proyecto_id: pid }, admin.user);
+    tiempos.registrarTiempo({ tarea_id: tid, minutos: 180, facturable: true }, admin.user);
+
+    const fact = integracion.facturarHorasPendientes(pid, { tarifa_hora: 10000 }, admin.user);
+    assert.equal(fact.horas_facturadas, 3);
+    assert.ok(fact.venta_id > 0);
+    assert.throws(() => integracion.facturarHorasPendientes(pid, { tarifa_hora: 10000 }, admin.user), /No hay horas facturables pendientes/);
+
+    const rent = integracion.getRentabilidadYVinculos(pid);
+    assert.equal(rent.horas_facturadas, 3);
+    assert.equal(rent.horas_facturables_pendientes, 0);
+    assert.equal(rent.ventas.length, 1);
+    assert.equal(rent.ventas[0].estado, 'Borrador');
+
+    domainBus.emit('orden.atrasada', { orden: { id: 77, codigo: 'OP-077' }, proyecto_id: pid, user: admin.user });
+    assert.ok(tareas.listTareas({ proyecto_id: pid }).some(t => t.referencia_tipo === 'orden_produccion' && t.referencia_id === 77));
   });
 });

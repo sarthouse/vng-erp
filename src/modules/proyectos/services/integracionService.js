@@ -1,0 +1,153 @@
+import { BaseRepository } from '../../../core/BaseRepository.js';
+import { domainBus } from '../../../core/eventBus.js';
+import { ESTADOS_VENTA, ESTADOS_OC } from '../../../core/stateMachine.js';
+import { MODELS } from '../../../db/models.js';
+import { ProyectoService } from './proyectoService.js';
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+function badRequest(message, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+/**
+ * Integración cross-app del módulo Proyectos (CRM, Ventas, Compras, MRP, RRHH, Tesorería).
+ * No importa servicios de otros módulos operativos: coordina por domainBus y consultas de solo lectura.
+ * Servicio stateless: solo almacena repositorios/servicios inyectados.
+ */
+export class ProyectoIntegracionService {
+  constructor(deps = {}) {
+    this.proyectoRepo = deps.proyectoRepo || new BaseRepository({ model: MODELS.proyectos });
+    this.tiempoRepo = deps.tiempoRepo || new BaseRepository({ model: MODELS.tarea_tiempos });
+    this.tareaRepo = deps.tareaRepo || new BaseRepository({ model: MODELS.tareas });
+    this.ventaRepo = deps.ventaRepo || new BaseRepository({ table: 'ventas' });
+    this.compraRepo = deps.compraRepo || new BaseRepository({ table: 'compras' });
+    this.ocRepo = deps.ocRepo || new BaseRepository({ table: 'ordenes_compra' });
+    this.opProdRepo = deps.opProdRepo || new BaseRepository({ table: 'ordenes_produccion' });
+    this.licenciaRepo = deps.licenciaRepo || new BaseRepository({ table: 'empleado_asignaciones_licencia' });
+    this.proyectoService = deps.proyectoService || new ProyectoService({
+      proyectoRepo: this.proyectoRepo,
+      tareaRepo: this.tareaRepo,
+      tiempoRepo: this.tiempoRepo,
+    });
+    this.domainBus = deps.domainBus || domainBus;
+  }
+
+  /** Crea un proyecto automáticamente al ganar una oportunidad CRM (idempotente por crm_oportunidad_id). */
+  crearProyectoDesdeOportunidad(oportunidad, user = null) {
+    if (!oportunidad?.id) return null;
+    const existente = this.proyectoRepo.query().where('crm_oportunidad_id', Number(oportunidad.id)).first();
+    if (existente) return existente.id;
+    const id = this.proyectoService.createProyecto({
+      nombre: oportunidad.titulo || `Proyecto Oportunidad #${oportunidad.id}`,
+      tipo: 'cliente',
+      contacto_id: oportunidad.contacto_id || null,
+      presupuesto_monto: Number(oportunidad.valor_estimado ?? oportunidad.monto_estimado ?? 0),
+      responsable_id: oportunidad.usuario_id || user?.id || null,
+      descripcion: `Creado automáticamente desde oportunidad CRM #${oportunidad.id}.`,
+    }, user);
+    this.proyectoRepo.update(id, { crm_oportunidad_id: Number(oportunidad.id) }, user);
+    return id;
+  }
+
+  /** Factura las horas facturables pendientes del proyecto generando una Venta en Borrador vía domainBus. */
+  facturarHorasPendientes(proyectoId, { tarifa_hora = 0 } = {}, user = null) {
+    const pid = Number(proyectoId);
+    const pry = this.proyectoRepo.findById(pid);
+    if (!pry) throw badRequest('Proyecto no encontrado.', 404);
+    if (!pry.contacto_id) throw badRequest('El proyecto debe tener un cliente/contacto asignado para facturar horas.');
+
+    return this.tiempoRepo.transaction(() => {
+      const pendientes = this.tiempoRepo.query()
+        .where('proyecto_id', pid)
+        .where('facturable', 1)
+        .whereNull('venta_id')
+        .all();
+      if (!pendientes.length) throw badRequest('No hay horas facturables pendientes de facturar en este proyecto.');
+
+      const minutosTotal = pendientes.reduce((s, p) => s + Number(p.minutos || 0), 0);
+      const horasTotal = round2(minutosTotal / 60);
+      const tarifa = Math.max(0, Number(tarifa_hora) || 0);
+      if (tarifa <= 0) throw badRequest('Indicá una tarifa por hora mayor a cero.');
+
+      const result = { venta_id: null };
+      this.domainBus.emit('proyecto.facturar_horas', {
+        proyecto: pry,
+        partes: pendientes,
+        horas_total: horasTotal,
+        tarifa_hora: tarifa,
+        user,
+        result,
+      });
+
+      if (!result.venta_id) throw badRequest('No se pudo generar el borrador de venta para las horas.');
+      for (const p of pendientes) {
+        this.tiempoRepo.update(p.id, { venta_id: result.venta_id }, user);
+      }
+      return { venta_id: result.venta_id, horas_facturadas: horasTotal, partes_count: pendientes.length };
+    });
+  }
+
+  /** Panel de rentabilidad y vínculos cross-app del proyecto. */
+  getRentabilidadYVinculos(proyectoId) {
+    const pid = Number(proyectoId);
+    const pry = this.proyectoRepo.findById(pid);
+    if (!pry) throw badRequest('Proyecto no encontrado.', 404);
+
+    const tiempos = this.tiempoRepo.query().where('proyecto_id', pid).all();
+    const ventaIds = [...new Set(tiempos.map((t) => t.venta_id).filter(Boolean))];
+    const ventas = ventaIds.length
+      ? this.ventaRepo.query().whereIn('id', ventaIds).all()
+      : [];
+
+    const horasFacturablesPendientes = round2(
+      tiempos.filter((t) => t.facturable && !t.venta_id).reduce((s, t) => s + Number(t.minutos || 0), 0) / 60,
+    );
+    const horasFacturadas = round2(
+      tiempos.filter((t) => t.facturable && t.venta_id).reduce((s, t) => s + Number(t.minutos || 0), 0) / 60,
+    );
+
+    const tareasPry = this.tareaRepo.query().where('proyecto_id', pid).all();
+    const ocIds = [...new Set(tareasPry.filter((t) => t.referencia_tipo === 'orden_compra' && t.referencia_id).map((t) => Number(t.referencia_id)))];
+    const opIds = [...new Set(tareasPry.filter((t) => t.referencia_tipo === 'orden_produccion' && t.referencia_id).map((t) => Number(t.referencia_id)))];
+    const ordenesCompra = ocIds.length ? this.ocRepo.query().whereIn('id', ocIds).all() : [];
+    const ordenesProduccion = opIds.length ? this.opProdRepo.query().whereIn('id', opIds).all() : [];
+
+    const totalFacturado = round2(
+      ventas.filter((v) => v.estado !== ESTADOS_VENTA.ANULADA).reduce((s, v) => s + Number(v.total || 0), 0),
+    );
+    const totalComprasOc = round2(
+      ordenesCompra.filter((o) => o.estado !== ESTADOS_OC.CANCELADA).reduce((s, o) => s + Number(o.total_estimado || 0), 0),
+    );
+
+    return {
+      presupuesto_monto: round2(Number(pry.presupuesto_monto || 0)),
+      total_facturado: totalFacturado,
+      total_compras_estimado: totalComprasOc,
+      margen_estimado: round2((totalFacturado || Number(pry.presupuesto_monto || 0)) - totalComprasOc),
+      horas_facturables_pendientes: horasFacturablesPendientes,
+      horas_facturadas: horasFacturadas,
+      ventas,
+      ordenes_compra: ordenesCompra,
+      ordenes_produccion: ordenesProduccion,
+    };
+  }
+
+  /** Ausencias/licencias aprobadas en RRHH (para planificar tareas sin superposiciones). */
+  listAusenciasRrhh({ desde = '', hasta = '' } = {}) {
+    const rows = this.licenciaRepo.query('al')
+      .select('al.*', "COALESCE(e.nombre, '') as empleado_nombre")
+      .leftJoin('empleados', 'e', 'e.id', 'al.empleado_id')
+      .where('al.estado', 'Aprobada')
+      .all();
+    return rows.filter((r) => {
+      if (desde && r.fecha_fin && r.fecha_fin < desde) return false;
+      if (hasta && r.fecha_inicio && r.fecha_inicio > hasta) return false;
+      return true;
+    });
+  }
+}
+
+export const defaultProyectoIntegracionService = new ProyectoIntegracionService();

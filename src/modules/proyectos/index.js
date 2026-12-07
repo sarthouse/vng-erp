@@ -7,6 +7,7 @@ export * as documentoSvc from './services/documentoService.js';
 export * as hojaSvc from './services/hojaService.js';
 export * as tableroSvc from './services/tableroService.js';
 export * as firmaSvc from './services/firmaService.js';
+export * as integracionSvc from './services/integracionService.js';
 export { handlePublicFirmaRoutes } from './routes/firmaRoutes.js';
 
 import { handleTareaRoutes, handleProyectoRoutes } from './routes/proyectoRoutes.js';
