@@ -12,104 +12,30 @@ const moduleRegistry = registerCoreManifests();
 
 export { json };
 
-const ACL_RULES = [
-  { prefixes: ['/api/permisos', '/api/grupos', '/api/usuarios'], read: 'sistema.usuarios', write: 'sistema.usuarios' },
-  {
-    prefixes: [
-      '/api/categorias', '/api/unidades', '/api/variantes', '/api/puntos-venta',
-      '/api/config/puntos-venta', '/api/config/empresas', '/api/config/smtp',
-      '/api/secuencias', '/api/config/tipos-comprobante', '/api/empresa',
-      '/api/etapas', '/api/importar', '/api/json/', '/api/impuestos',
-      '/api/afip', '/api/custom-fields',
-    ],
-    write: 'sistema.config',
-  },
-  { exact: ['/api/afip/csr/download'], read: 'sistema.config', write: 'sistema.config' },
-  {
-    prefixes: ['/api/contactos'],
-    read: ['comercial.ver', 'compras.ver', 'ventas.ver', 'produccion.ver', 'inventario.ver', 'tesoreria.ver', 'contabilidad.ver'],
-    write: ['comercial.editar', 'compras.editar', 'ventas.editar'],
-  },
-  { prefixes: ['/api/compras'], read: ['comercial.ver', 'compras.ver'], write: ['comercial.editar', 'compras.editar'] },
-  { prefixes: ['/api/spool/impresoras'], write: ['sistema.config', 'configuracion.editar'], denyCode: 'configuracion.editar' },
-  {
-    prefixes: ['/api/spool'],
-    read: ['inventario.ver', 'produccion.ver', 'comercial.ver', 'configuracion.ver'],
-    write: ['inventario.ver', 'produccion.ver', 'comercial.ver', 'configuracion.ver'],
-    denyCode: 'comercial.ver',
-  },
-  { prefixes: ['/api/etiquetas/plantillas'], write: ['sistema.config', 'configuracion.editar', 'inventario.editar'], denyCode: 'configuracion.editar' },
-  {
-    prefixes: ['/api/etiquetas'],
-    read: ['inventario.ver', 'produccion.ver', 'comercial.ver', 'configuracion.ver'],
-    write: ['inventario.ver', 'produccion.ver', 'comercial.ver', 'configuracion.ver'],
-    denyCode: 'inventario.ver',
-  },
-  { prefixes: ['/api/ventas', '/api/pos', '/api/crm'], read: ['comercial.ver', 'ventas.ver'], write: ['comercial.editar', 'ventas.editar'] },
-  { prefixes: ['/api/woo/config'], read: 'sistema.config', write: 'sistema.config' },
-  { prefixes: ['/api/woo'], read: ['comercial.ver', 'ventas.ver'], write: ['comercial.editar', 'ventas.editar'] },
-  { prefixes: ['/api/meli/config', '/api/meli/oauth'], read: 'sistema.config', write: 'sistema.config' },
-  { prefixes: ['/api/meli'], read: ['comercial.ver', 'ventas.ver'], write: ['comercial.editar', 'ventas.editar'] },
-  {
-    prefixes: ['/api/terminos-pago', '/api/metodos-pago', '/api/listas-precios', '/api/producto-proveedores'],
-    read: ['comercial.ver', 'ventas.ver', 'compras.ver', 'inventario.ver', 'configuracion.ver'],
-    write: ['comercial.editar', 'ventas.editar', 'compras.editar', 'configuracion.editar'],
-  },
-  { prefixes: ['/api/proyecto-documentos', '/api/firmas', '/api/clausulas', '/api/plantillas-doc', '/api/contratos'], read: 'proyectos.ver', write: ['proyectos.informes', 'proyectos.editar', 'comercial.editar', 'inventario.editar', 'rrhh.editar'] },
-  { prefixes: ['/api/proyectos', '/api/proyecto-tiempos', '/api/proyecto-eventos', '/api/proyecto-hojas', '/api/proyecto-tableros', '/api/carpetas', '/api/archivos'], read: 'proyectos.ver', write: 'proyectos.editar' },
-  { prefixes: ['/api/nomina'], read: ['rrhh.ver', 'contabilidad.ver'], write: ['rrhh.editar', 'contabilidad.editar'] },
-  { prefixes: ['/api/contabilidad/'], read: 'contabilidad.ver', write: 'contabilidad.editar' },
-  {
-    exact: ['/api/fiscal/jurisdicciones', '/api/fiscal/sugerir-percepciones'],
-    read: ['comercial.ver', 'ventas.ver', 'compras.ver', 'contabilidad.ver'],
-    denyCode: 'contabilidad.ver',
-  },
-  { prefixes: ['/api/fiscal'], read: 'contabilidad.ver', write: 'contabilidad.editar' },
-  {
-    prefixes: [
-      '/api/tesoreria/asientos', '/api/tesoreria/balance', '/api/tesoreria/libro-mayor',
-      '/api/tesoreria/estado-resultados', '/api/tesoreria/plan-cuentas', '/api/tesoreria/diarios',
-    ],
-    read: 'contabilidad.ver',
-    write: 'contabilidad.editar',
-  },
-  { prefixes: ['/api/tesoreria'], read: 'tesoreria.ver', write: 'tesoreria.editar' },
-  {
-    prefixes: [
-      '/api/inventario', '/api/movimientos-stock', '/api/ubicaciones',
-      '/api/stock-quants', '/api/remitos', '/api/lotes', '/api/operaciones-stock',
-    ],
-    read: 'inventario.ver',
-    write: 'inventario.editar',
-  },
-  {
-    prefixes: ['/api/productos', '/api/plantillas'],
-    read: ['inventario.ver', 'produccion.ver', 'comercial.ver', 'compras.ver', 'ventas.ver'],
-    write: 'inventario.editar',
-  },
-  {
-    prefixes: [
-      '/api/ordenes', '/api/orden-etapas', '/api/cronograma-compras', '/api/recetas',
-      '/api/curva', '/api/presupuesto', '/api/pedidos', '/api/entregas',
-      '/api/pendientes', '/api/costos',
-    ],
-    read: 'produccion.ver',
-    write: 'produccion.editar',
-  },
-];
-
+/**
+ * Evalúa las reglas ACL declaradas por cada módulo (longest-prefix match: exact > prefijo más largo).
+ */
 function checkAclPolicy(pathname, isWrite, user) {
-  for (const rule of ACL_RULES) {
-    const matched = (rule.exact && rule.exact.includes(pathname))
-      || (rule.prefixes && rule.prefixes.some(p => pathname.startsWith(p)));
-    if (!matched) continue;
-    const reqPerm = isWrite ? rule.write : rule.read;
-    if (!reqPerm) continue;
-    const perms = Array.isArray(reqPerm) ? reqPerm : [reqPerm];
-    if (perms.some(p => authSvc.hasPermission(user, p))) return null;
-    return rule.denyCode || perms[0];
+  const rules = moduleRegistry.getAclRules();
+  const exactRule = rules.find((r) => r.exact && r.exact.includes(pathname));
+  let matchedRule = exactRule || null;
+  if (!matchedRule) {
+    let bestLen = -1;
+    for (const rule of rules) {
+      for (const prefix of rule.prefixes || []) {
+        if (pathname.startsWith(prefix) && prefix.length > bestLen) {
+          bestLen = prefix.length;
+          matchedRule = rule;
+        }
+      }
+    }
   }
-  return null;
+  if (!matchedRule) return null;
+  const reqPerm = isWrite ? matchedRule.write : matchedRule.read;
+  if (!reqPerm) return null;
+  const perms = Array.isArray(reqPerm) ? reqPerm : [reqPerm];
+  if (perms.some((p) => authSvc.hasPermission(user, p))) return null;
+  return matchedRule.denyCode || perms[0];
 }
 
 async function handleModuleConfigRoutes(req, res, pathname, user) {

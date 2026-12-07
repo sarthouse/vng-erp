@@ -30,6 +30,7 @@ export async function openFileViewerModal(adj, { onSaved = null } = {}) {
     bodyHtml: `
       <div class="ve-toolbar-actions">
         <span class="muted">${Math.max(1, Math.round((adj.tamano || 0) / 1024))} KB · ${adj.created_at ? fmtDateTimeAr(adj.created_at) : ''}${pdfInfo ? ` · ${pdfInfo.pageCount} pág.` : ''}</span>
+        ${isImg ? '<button type="button" class="btn btn-sm" id="btn-img-to-pdf">Convertir a PDF</button>' : ''}
         ${isPdf ? `
           <button type="button" class="btn btn-sm" id="btn-pdf-split">Dividir páginas</button>
           <button type="button" class="btn btn-sm" id="btn-pdf-annotate">Anotar / Estampar</button>
@@ -46,6 +47,18 @@ export async function openFileViewerModal(adj, { onSaved = null } = {}) {
     `,
     onMount: (el, cleanup) => {
       el.querySelector('[data-ve-cancel]')?.addEventListener('click', cleanup);
+
+      el.querySelector('#btn-img-to-pdf')?.addEventListener('click', async () => {
+        try {
+          const res = await api('/api/archivos/pdf/convert', {
+            method: 'POST',
+            body: JSON.stringify({ mode: 'adjunto_imagen', adjunto_id: adj.id }),
+          });
+          toast(`Imagen convertida: ${res.nombre}`);
+          cleanup();
+          await onSaved?.();
+        } catch (err) { toast(err.message, true); }
+      });
 
       el.querySelector('#btn-pdf-split')?.addEventListener('click', () => {
         const maxP = pdfInfo?.pageCount || 1;
@@ -249,6 +262,18 @@ export function openMergePdfModal(pdfs = [], { onSaved = null } = {}) {
     `,
     onMount: (el, cleanup) => {
       el.querySelector('[data-ve-cancel]')?.addEventListener('click', cleanup);
+
+      el.querySelector('#btn-img-to-pdf')?.addEventListener('click', async () => {
+        try {
+          const res = await api('/api/archivos/pdf/convert', {
+            method: 'POST',
+            body: JSON.stringify({ mode: 'adjunto_imagen', adjunto_id: adj.id }),
+          });
+          toast(`Imagen convertida: ${res.nombre}`);
+          cleanup();
+          await onSaved?.();
+        } catch (err) { toast(err.message, true); }
+      });
       el.querySelector('#form-pdf-merge')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const ids = Array.from(el.querySelectorAll('input[name="pdf_id"]:checked')).map(c => Number(c.value));

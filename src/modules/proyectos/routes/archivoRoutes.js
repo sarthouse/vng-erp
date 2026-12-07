@@ -36,6 +36,18 @@ export async function handleArchivoRoutes(req, res, pathname, user = null) {
       json(res, 201, svc.fillAdjuntoPdfForm(await parseBody(req), user));
       return true;
     }
+    if (pathname === '/api/archivos/pdf/create' && req.method === 'POST') {
+      json(res, 201, svc.createPdfFromText(await parseBody(req), user));
+      return true;
+    }
+    if (pathname === '/api/archivos/pdf/create-form' && req.method === 'POST') {
+      json(res, 201, svc.createAcroFormPdfAdjunto(await parseBody(req), user));
+      return true;
+    }
+    if (pathname === '/api/archivos/pdf/convert' && req.method === 'POST') {
+      json(res, 201, svc.convertToPdfAdjunto(await parseBody(req, 20e6), user));
+      return true;
+    }
   } catch (e) {
     json(res, e.status || 400, { error: e.message });
     return true;

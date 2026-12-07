@@ -23,7 +23,7 @@ import {
 } from '../src/modules/proyectos/services/contratoService.js';
 import { ProyectoInformePdfService } from '../src/modules/proyectos/print/proyectoInformePdfService.js';
 import { ArchivoGestionService } from '../src/modules/proyectos/services/archivoService.js';
-import { inspectPdf, mergePdfs, splitPdf, annotatePdf, fillPdfForm } from '../src/core/print/pdfToolkit.js';
+import { inspectPdf, mergePdfs, splitPdf, annotatePdf, fillPdfForm, createPdfFromContent, convertCsvToPdf, createAcroFormPdf } from '../src/core/print/pdfToolkit.js';
 import { PdfDocument } from '../src/core/print/pdfBuilder.js';
 import { registerDomainSubscribers } from '../src/modules/domainEvents.js';
 import { domainBus } from '../src/core/eventBus.js';
@@ -528,5 +528,45 @@ test('Proyectos PDF Toolkit: dividir, fusionar, anotar y completar formularios A
     const splitted = archSvc.splitAdjuntoPdf({ adjunto_id: merged.id, paginas: '1,3' }, admin.user);
     assert.equal(archSvc.inspectAdjuntoPdf(splitted.id).pageCount, 2);
     assert.ok(archSvc.listAllAdjuntos({ categoria: 'pdf' }).length >= 4);
+  });
+});
+
+test('Proyectos PDF Creator & Converter: crear PDF de texto, CSV->PDF y constructor AcroForm + completado', async () => {
+  const txtPdf = createPdfFromContent({ title: 'Nota Técnica', bodyHtml: '<h2>Punto 1</h2><p>Detalle operativo</p>' });
+  assert.equal(inspectPdf(txtPdf).pageCount, 1);
+
+  const csvPdf = convertCsvToPdf('Producto,Cantidad,Precio\nBotas,10,5000\nCinto,5,2500', { title: 'Lista' });
+  assert.equal(inspectPdf(csvPdf).pageCount, 1);
+
+  const formPdf = createAcroFormPdf({
+    title: 'Alta de Proveedor',
+    subtitle: 'Completar todos los campos',
+    fields: [
+      { name: 'razon_social', label: 'Razón Social', type: 'text' },
+      { name: 'cuit', label: 'CUIT', type: 'text' },
+      { name: 'acepta_terminos', label: 'Acepto términos', type: 'checkbox' },
+    ],
+  });
+  const insp = inspectPdf(formPdf);
+  assert.equal(insp.pageCount, 1);
+  assert.equal(insp.fields.length, 3);
+
+  const filled = fillPdfForm(formPdf, { razon_social: 'Cuero Norte SRL', cuit: '30711223344', acepta_terminos: true });
+  const inspAfter = inspectPdf(filled);
+  assert.equal(inspAfter.fields.find(f => f.name === 'razon_social').value, 'Cuero Norte SRL');
+  assert.equal(inspAfter.fields.find(f => f.name === 'acepta_terminos').value, 'Yes');
+
+  // Conversión de PNG 1x1 y CSV vía ArchivoGestionService
+  const png1x1Base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  await withIsolatedDb(() => {
+    const admin = authSvc.setupInitialAdmin({ username: 'admin_conv', nombre: 'Admin Conv', password: 'Password123!' });
+    const archSvc = new ArchivoGestionService();
+    const imgId = archSvc.saveAdjuntoFn({ tipo: 'carpeta', id: 1, nombre: 'foto.png', mime_type: 'image/png', data_base64: png1x1Base64, user: admin.user });
+    const convImg = archSvc.convertToPdfAdjunto({ mode: 'adjunto_imagen', adjunto_id: imgId }, admin.user);
+    assert.equal(archSvc.inspectAdjuntoPdf(convImg.id).pageCount, 1);
+    const convCsv = archSvc.convertToPdfAdjunto({ mode: 'csv', csvText: 'A,B\n1,2', nombre: 'tabla.pdf' }, admin.user);
+    assert.equal(archSvc.inspectAdjuntoPdf(convCsv.id).pageCount, 1);
+    const createdForm = archSvc.createAcroFormPdfAdjunto({ title: 'Encuesta', fields: [{ name: 'ok', label: 'OK', type: 'checkbox' }] }, admin.user);
+    assert.equal(archSvc.inspectAdjuntoPdf(createdForm.id).fields.length, 1);
   });
 });

@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import { BaseRepository } from '../../../core/BaseRepository.js';
-import { inspectPdf, mergePdfs, splitPdf, annotatePdf, fillPdfForm } from '../../../core/print/pdfToolkit.js';
+import {
+  inspectPdf, mergePdfs, splitPdf, annotatePdf, fillPdfForm,
+  createPdfFromContent, convertImagesToPdf, convertCsvToPdf, createAcroFormPdf,
+} from '../../../core/print/pdfToolkit.js';
 import { getAdjunto, saveAdjunto } from '../../base/services/metaService.js';
 
 function badRequest(message, status = 400) {
@@ -133,6 +136,44 @@ export class ArchivoGestionService {
       entidad_id: entidad_id || adj.entidad_id,
       user,
     });
+  }
+
+  createPdfFromText({ title = 'Documento', bodyText = '', bodyHtml = '', nombre = '', entidad_tipo, entidad_id } = {}, user = null) {
+    const outBuf = createPdfFromContent({ title, bodyText, bodyHtml });
+    return this._savePdfResult({ buf: outBuf, nombre: nombre || `${title}.pdf`, entidad_tipo, entidad_id, user });
+  }
+
+  createAcroFormPdfAdjunto({ title = 'Formulario', subtitle = '', fields = [], nombre = '', entidad_tipo, entidad_id } = {}, user = null) {
+    const outBuf = createAcroFormPdf({ title, subtitle, fields });
+    return this._savePdfResult({ buf: outBuf, nombre: nombre || `${title}-formulario.pdf`, entidad_tipo, entidad_id, user });
+  }
+
+  convertToPdfAdjunto({ mode = 'images', images = [], csvText = '', text = '', adjunto_id = null, title = '', nombre = '', entidad_tipo, entidad_id } = {}, user = null) {
+    if (mode === 'adjunto_imagen' && adjunto_id) {
+      const adj = this.getAdjuntoFn(Number(adjunto_id));
+      if (!adj || !fs.existsSync(adj.fullPath)) throw badRequest('Archivo imagen no encontrado.', 404);
+      const mime = String(adj.mime_type || '').toLowerCase();
+      if (!mime.startsWith('image/')) throw badRequest('El archivo seleccionado no es una imagen.');
+      const dataUrl = `data:${mime};base64,${fs.readFileSync(adj.fullPath).toString('base64')}`;
+      const outBuf = convertImagesToPdf([dataUrl], { title: title || adj.nombre_original });
+      return this._savePdfResult({
+        buf: outBuf,
+        nombre: nombre || `${adj.nombre_original.replace(/\.[^.]+$/, '')}.pdf`,
+        entidad_tipo: entidad_tipo || adj.entidad_tipo,
+        entidad_id: entidad_id || adj.entidad_id,
+        user,
+      });
+    }
+    if (mode === 'csv') {
+      const outBuf = convertCsvToPdf(csvText, { title: title || 'Tabla CSV' });
+      return this._savePdfResult({ buf: outBuf, nombre: nombre || `${title || 'tabla'}.pdf`, entidad_tipo, entidad_id, user });
+    }
+    if (mode === 'text') {
+      const outBuf = createPdfFromContent({ title: title || 'Documento', bodyText: text });
+      return this._savePdfResult({ buf: outBuf, nombre: nombre || `${title || 'documento'}.pdf`, entidad_tipo, entidad_id, user });
+    }
+    const outBuf = convertImagesToPdf(images, { title });
+    return this._savePdfResult({ buf: outBuf, nombre: nombre || `${title || 'imagenes'}.pdf`, entidad_tipo, entidad_id, user });
   }
 }
 

@@ -1,4 +1,5 @@
 import zlib from 'node:zlib';
+import { PdfDocument, wrapTextMm } from './pdfBuilder.js';
 
 /**
  * Motor nativo de manipulación PDF en Node.js puro (cero dependencias externas).
@@ -347,5 +348,235 @@ export function fillPdfForm(buf, valuesMap = {}) {
   }
 
   if (!updated) throw pdfError('Ninguno de los campos enviados coincide con el formulario del PDF.');
+  return serializePdf(outMap, rootId);
+}
+
+function htmlToPlainLines(html) {
+  return String(html || '')
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h1|h2|h3|h4|li|tr|blockquote)>/gi, '\n')
+    .replace(/<\s*li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .split(/\r?\n/)
+    .map((l) => l.trim());
+}
+
+/** Crea un PDF A4 paginado a partir de texto plano o HTML enriquecido. */
+export function createPdfFromContent({ title = 'Documento', bodyText = '', bodyHtml = '' } = {}) {
+  const doc = new PdfDocument();
+  const M = 16;
+  const W = 210 - M * 2;
+  doc.addPage(210, 297);
+  let y = 18;
+
+  doc.text(String(title || 'Documento'), M, y, { size: 15, bold: true });
+  y += 5;
+  doc.line(M, y, M + W, y, { color: '#CBD5E1', lineWidth: 0.4 });
+  y += 7;
+
+  const lines = bodyHtml ? htmlToPlainLines(bodyHtml) : String(bodyText || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    if (!rawLine) { y += 3; continue; }
+    const wrapped = wrapTextMm(rawLine, W, 10, false);
+    if (y + wrapped.length * 5 > 280) {
+      doc.addPage(210, 297);
+      y = 18;
+    }
+    y = doc.textBlock(rawLine, M, y, W, { size: 10, lineHeight: 1.38 });
+    y += 1.5;
+  }
+  return doc.toBuffer();
+}
+
+/** Convierte una o más imágenes (PNG/JPEG data URL) en un PDF A4 multipágina. */
+export function convertImagesToPdf(images = [], { title = '' } = {}) {
+  const list = Array.isArray(images) ? images.filter((i) => i && (typeof i === 'string' || i.dataUrl)) : [];
+  if (!list.length) throw pdfError('Agregá al menos una imagen PNG o JPEG para convertir a PDF.');
+  const doc = new PdfDocument();
+  const M = 14;
+  const maxW = 210 - M * 2;
+  const maxH = 297 - M * 2 - (title ? 12 : 0);
+
+  list.forEach((item, idx) => {
+    const dataUrl = typeof item === 'string' ? item : item.dataUrl;
+    doc.addPage(210, 297);
+    let y = M;
+    if (title && idx === 0) {
+      doc.text(String(title), M, y + 4, { size: 12, bold: true });
+      y += 10;
+    }
+    const drawn = doc.drawImage(dataUrl, M, y, maxW, maxH);
+    if (!drawn) throw pdfError('Una de las imágenes no es PNG o JPEG válido.');
+  });
+  return doc.toBuffer();
+}
+
+function parseCsvRows(csvText) {
+  const rows = [];
+  for (const line of String(csvText || '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const cells = [];
+    let cur = '';
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+        else inQ = !inQ;
+      } else if ((ch === ',' || ch === ';') && !inQ) {
+        cells.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    cells.push(cur.trim());
+    rows.push(cells);
+  }
+  return rows;
+}
+
+/** Convierte texto CSV en una tabla paginada en PDF A4. */
+export function convertCsvToPdf(csvText, { title = 'Tabla CSV' } = {}) {
+  const rows = parseCsvRows(csvText);
+  if (!rows.length) throw pdfError('El archivo CSV está vacío.');
+  const doc = new PdfDocument();
+  const M = 12;
+  const W = 210 - M * 2;
+  const colCount = Math.max(1, ...rows.map((r) => r.length));
+  const colW = W / colCount;
+  const rowH = 7;
+
+  const startPage = (isFirst) => {
+    doc.addPage(210, 297);
+    let y = 14;
+    if (isFirst) {
+      doc.text(String(title || 'Tabla CSV'), M, y, { size: 13, bold: true });
+      y += 7;
+    }
+    return y;
+  };
+
+  let y = startPage(true);
+  rows.forEach((row, rIdx) => {
+    if (y + rowH > 282) y = startPage(false);
+    const isHeader = rIdx === 0;
+    doc.rect(M, y, W, rowH, { fill: isHeader ? '#EEF2F7' : (rIdx % 2 ? '#FFFFFF' : '#F8FAFC'), stroke: '#CBD5E1', lineWidth: 0.25 });
+    for (let c = 0; c < colCount; c++) {
+      const txt = String(row[c] ?? '').slice(0, Math.max(4, Math.floor(colW / 2)));
+      doc.text(txt, M + c * colW + 2, y + 4.8, { size: isHeader ? 8.5 : 8, bold: isHeader });
+    }
+    y += rowH;
+  });
+  return doc.toBuffer();
+}
+
+/**
+ * Crea un PDF A4 interactivo con campos AcroForm rellenables (texto o casilla)
+ * totalmente compatible con `inspectPdf` y `fillPdfForm`.
+ */
+export function createAcroFormPdf({ title = 'Formulario', subtitle = '', fields = [] } = {}) {
+  const cleanFields = (Array.isArray(fields) ? fields : [])
+    .map((f, idx) => ({
+      name: String(f?.name || `campo_${idx + 1}`).trim().replace(/[()\\]/g, '_'),
+      label: String(f?.label || f?.name || `Campo ${idx + 1}`).trim(),
+      type: f?.type === 'checkbox' ? 'checkbox' : 'text',
+    }))
+    .filter((f) => f.name);
+  if (!cleanFields.length) throw pdfError('Agregá al menos un campo para crear el formulario PDF.');
+
+  const doc = new PdfDocument();
+  const M = 16;
+  const W = 210 - M * 2;
+  const pageH = 297;
+  const widgets = []; // { pageIndex0, name, type, rectPt }
+
+  const startPage = (first) => {
+    doc.addPage(210, pageH);
+    let y = 16;
+    if (first) {
+      doc.rect(M, y, W, 16, { fill: '#EEF2F7', stroke: '#CBD5E1', lineWidth: 0.35 });
+      doc.text(String(title || 'Formulario'), M + 4, y + 6.5, { size: 13, bold: true });
+      if (subtitle) doc.text(String(subtitle), M + 4, y + 12, { size: 8.5, color: '#475569' });
+      y += 22;
+    }
+    return y;
+  };
+
+  let y = startPage(true);
+  let pageIndex0 = 0;
+
+  for (const f of cleanFields) {
+    const needH = f.type === 'checkbox' ? 12 : 17;
+    if (y + needH > 278) {
+      y = startPage(false);
+      pageIndex0++;
+    }
+    if (f.type === 'checkbox') {
+      const boxMm = 5;
+      doc.rect(M, y, boxMm, boxMm, { stroke: '#64748B', lineWidth: 0.4, fill: '#FFFFFF' });
+      doc.text(f.label, M + 8, y + 4, { size: 9.5 });
+      const x1 = M * MM_TO_PT;
+      const y1 = (pageH - (y + boxMm)) * MM_TO_PT;
+      widgets.push({ pageIndex0, name: f.name, type: 'checkbox', rectPt: [x1, y1, x1 + boxMm * MM_TO_PT, y1 + boxMm * MM_TO_PT] });
+      y += 11;
+    } else {
+      doc.text(f.label, M, y + 3.5, { size: 9, bold: true, color: '#334155' });
+      const boxY = y + 5;
+      const boxH = 8;
+      doc.rect(M, boxY, W, boxH, { stroke: '#94A3B8', lineWidth: 0.35, fill: '#F8FAFC' });
+      const x1 = M * MM_TO_PT;
+      const y1 = (pageH - (boxY + boxH)) * MM_TO_PT;
+      widgets.push({ pageIndex0, name: f.name, type: 'text', rectPt: [x1, y1, (M + W) * MM_TO_PT, y1 + boxH * MM_TO_PT] });
+      y += 17;
+    }
+  }
+
+  // Inyectamos los objetos AcroForm y /Annots sobre el PDF base generado por PdfDocument
+  const baseBuf = doc.toBuffer();
+  const { objects, rootId } = parsePdfObjects(baseBuf);
+  const { pageIds } = collectPageIds(objects, rootId);
+
+  const outMap = new Map();
+  let maxId = 0;
+  for (const [id, obj] of objects.entries()) {
+    outMap.set(id, obj.body);
+    if (id > maxId) maxId = id;
+  }
+
+  const fontId = ++maxId;
+  outMap.set(fontId, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+
+  const fieldIds = [];
+  const annotsByPage = new Map();
+
+  for (const w of widgets) {
+    const widId = ++maxId;
+    const pId = pageIds[w.pageIndex0] || pageIds[0];
+    const rectStr = w.rectPt.map((n) => n.toFixed(2)).join(' ');
+    const body = w.type === 'checkbox'
+      ? `<< /Type /Annot /Subtype /Widget /FT /Btn /T (${escPdfStr(w.name)}) /V /Off /Ff 0 /F 4 /Rect [${rectStr}] /P ${pId} 0 R >>`
+      : `<< /Type /Annot /Subtype /Widget /FT /Tx /T (${escPdfStr(w.name)}) /V () /DA (/Helv 10 Tf 0 g) /F 4 /Rect [${rectStr}] /P ${pId} 0 R >>`;
+    outMap.set(widId, body);
+    fieldIds.push(widId);
+    if (!annotsByPage.has(pId)) annotsByPage.set(pId, []);
+    annotsByPage.get(pId).push(widId);
+  }
+
+  for (const [pId, wIds] of annotsByPage.entries()) {
+    const pBody = outMap.get(pId);
+    outMap.set(pId, pBody.replace(/>>\s*$/, ` /Annots [${wIds.map((i) => `${i} 0 R`).join(' ')}] >>`));
+  }
+
+  const rootBody = outMap.get(rootId);
+  const acroDict = `/AcroForm << /Fields [${fieldIds.map((i) => `${i} 0 R`).join(' ')}] /NeedAppearances true /DR << /Font << /Helv ${fontId} 0 R >> >> /DA (/Helv 10 Tf 0 g) >>`;
+  outMap.set(rootId, rootBody.replace(/>>\s*$/, ` ${acroDict} >>`));
+
   return serializePdf(outMap, rootId);
 }

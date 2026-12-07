@@ -2,6 +2,7 @@ import { api, toast } from '../../../lib/api.js';
 import { esc, fmtDateTimeAr, renderActionBtn } from '../../../lib/format.js';
 import { mountPageView, renderFilterBar, renderDataTable, showConfirmModal } from '../../../lib/engine/index.js';
 import { openFileViewerModal, openMergePdfModal } from '../components/fileViewerModal.js';
+import { openCreatePdfModal, openConvertToPdfModal } from '../components/pdfCreatorModal.js';
 
 function readAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -28,6 +29,8 @@ export async function renderArchivosView() {
       title: 'Archivos y Herramientas PDF',
       subtitle: 'Repositorio central de archivos con visor integrado, división, fusión, anotación y formularios PDF.',
       actions: [
+        { label: '+ Crear PDF / Formulario', primary: true, onClick: () => openCreatePdfModal({ onSaved: draw }) },
+        { label: 'Convertir a PDF', onClick: () => openConvertToPdfModal({ onSaved: draw }) },
         { label: 'Fusionar PDFs', onClick: () => openMergePdfModal(pdfs, { onSaved: draw }) },
         { label: 'Expedientes', href: '/proyectos/expedientes' },
       ],

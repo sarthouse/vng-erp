@@ -35,6 +35,7 @@ export class ModuleRegistry {
       tables: Array.isArray(manifest.tables) ? [...manifest.tables] : Object.keys(manifest.models || {}),
       models: manifest.models || {},
       permissions: Array.isArray(manifest.permissions) ? [...manifest.permissions] : [],
+      aclRules: Array.isArray(manifest.aclRules) ? [...manifest.aclRules] : [],
       routes: typeof manifest.routes === 'function' ? manifest.routes : null,
       routePrefixes: Array.isArray(manifest.routePrefixes) ? [...manifest.routePrefixes] : [],
       registerListeners: typeof manifest.registerListeners === 'function' ? manifest.registerListeners : null,
@@ -51,6 +52,15 @@ export class ModuleRegistry {
 
   getProvider(key, fallback = null) {
     return this.providers.has(String(key)) ? this.providers.get(String(key)) : fallback;
+  }
+
+  /** Devuelve todas las reglas ACL declaradas por los módulos registrados. */
+  getAclRules() {
+    const out = [];
+    for (const mod of this.manifests.values()) {
+      for (const rule of mod.aclRules) out.push(rule);
+    }
+    return out;
   }
 
   validateGraph() {
