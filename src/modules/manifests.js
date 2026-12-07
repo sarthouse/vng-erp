@@ -1,7 +1,19 @@
 import { defaultModuleRegistry, MODULE_KINDS } from '../core/moduleRegistry.js';
-import { RRHH_MODELS } from './rrhh/models.js';
+import { BASE_MODELS } from './base/models.js';
+import { CONTACTOS_MODELS } from './contactos/models.js';
+import { INVENTARIO_MODELS } from './inventario/models.js';
+import { TESORERIA_MODELS } from './tesoreria/models.js';
+import { COMPRAS_MODELS } from './compras/models.js';
+import { VENTAS_MODELS } from './ventas/models.js';
+import { MRP_MODELS } from './mrp/models.js';
 import { CONTABILIDAD_MODELS } from './contabilidad/models.js';
 import { AFIP_MODELS } from './afip/models.js';
+import { RRHH_MODELS } from './rrhh/models.js';
+import { POS_MODELS } from './pos/models.js';
+import { CRM_MODELS } from './crm/models.js';
+import { ETIQUETAS_MODELS } from './etiquetas/models.js';
+import { WOO_MODELS } from './woocommerce/models.js';
+import { MELI_MODELS } from './mercadolibre/models.js';
 
 export function registerCoreManifests(registry = defaultModuleRegistry) {
   if (registry.manifests.size > 0) return registry;
@@ -36,7 +48,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Seguimiento de tareas vinculadas a pedidos, órdenes, contactos o comprobantes.',
     kind: MODULE_KINDS.BASE,
     requires: ['base-auth'],
-    tables: ['tareas'],
+    models: { tareas: BASE_MODELS.tareas },
     routePrefixes: ['/api/tareas'],
   });
   registry.register({
@@ -46,7 +58,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Padrón único de clientes, proveedores, talleres productivos y jurisdicciones territoriales AR.',
     kind: MODULE_KINDS.BASE,
     requires: ['base-config'],
-    tables: ['contactos', 'jurisdicciones'],
+    models: CONTACTOS_MODELS,
     permissions: ['comercial.ver', 'comercial.editar'],
     routePrefixes: ['/api/contactos', '/api/jurisdicciones'],
   });
@@ -59,7 +71,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Plantillas, variantes, depósitos, lotes, movimientos de stock, remitos y proyección de existencias.',
     kind: MODULE_KINDS.CORE,
     requires: ['base-config'],
-    tables: ['categorias', 'unidades_medida', 'variantes', 'producto_plantillas', 'productos', 'producto_variantes', 'ubicaciones', 'lotes', 'stock_quants', 'movimientos_stock', 'operaciones_stock', 'operacion_stock_lineas'],
+    models: INVENTARIO_MODELS,
     permissions: ['inventario.ver', 'inventario.editar'],
     routePrefixes: ['/api/productos', '/api/plantillas', '/api/ubicaciones', '/api/inventario', '/api/operaciones-stock', '/api/stock-quants'],
   });
@@ -70,7 +82,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Cajas, bancos, cobros, pagos, cartera de cheques, flujo de caja e imputaciones de cuenta corriente.',
     kind: MODULE_KINDS.CORE,
     requires: ['contactos'],
-    tables: ['cuentas', 'diarios', 'pagos', 'pago_lineas', 'cobros', 'cobro_lineas', 'cheques', 'imputaciones', 'flujo_proyecciones', 'cotizaciones_moneda'],
+    models: TESORERIA_MODELS,
     permissions: ['tesoreria.ver', 'tesoreria.editar'],
     routePrefixes: ['/api/tesoreria', '/api/cobros', '/api/pagos', '/api/cheques', '/api/imputaciones'],
   });
@@ -81,7 +93,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Órdenes de compra, facturas/NC/ND de proveedores, abastecimiento y recepción de mercadería.',
     kind: MODULE_KINDS.CORE,
     requires: ['contactos', 'inventario', 'tesoreria'],
-    tables: ['compras', 'compra_lineas', 'compra_impuestos', 'ordenes_compra', 'ordenes_compra_lineas', 'producto_proveedores'],
+    models: COMPRAS_MODELS,
     permissions: ['comercial.ver', 'comercial.editar'],
     routePrefixes: ['/api/compras', '/api/ordenes-compra'],
   });
@@ -92,7 +104,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Facturación, presupuestos, NC/ND, listas de precios, condiciones comerciales y comisiones.',
     kind: MODULE_KINDS.CORE,
     requires: ['contactos', 'inventario', 'tesoreria'],
-    tables: ['ventas', 'venta_lineas', 'venta_impuestos', 'listas_precios', 'lista_precio_items', 'terminos_pago', 'metodos_pago', 'metodos_envio', 'cupones', 'recargos_pago', 'impuestos_config', 'plantilla_impuestos', 'tipos_comprobante', 'puntos_venta', 'punto_venta_cais'],
+    models: VENTAS_MODELS,
     permissions: ['comercial.ver', 'comercial.editar'],
     routePrefixes: ['/api/ventas', '/api/listas-precios', '/api/comisiones'],
   });
@@ -103,7 +115,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Recetas/BOM, etapas, talleres externos, pedidos a medida y órdenes de producción.',
     kind: MODULE_KINDS.APP,
     requires: ['inventario', 'compras'],
-    tables: ['etapas_config', 'recetas', 'receta_etapas', 'receta_lineas', 'pedidos', 'pedido_lineas', 'presupuestos', 'ordenes_produccion', 'orden_lineas', 'orden_etapas'],
+    models: MRP_MODELS,
     permissions: ['produccion.ver', 'produccion.editar'],
     routePrefixes: ['/api/recetas', '/api/pedidos', '/api/presupuestos', '/api/ordenes', '/api/etapas'],
   });
@@ -149,7 +161,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Cajas de mostrador, apertura/cierre con arqueo, venta rápida y emisión de tickets.',
     kind: MODULE_KINDS.APP,
     requires: ['ventas', 'inventario', 'tesoreria'],
-    tables: ['caja_sesiones', 'caja_movimientos'],
+    models: POS_MODELS,
     permissions: ['comercial.ver', 'comercial.editar'],
     routePrefixes: ['/api/pos'],
   });
@@ -160,7 +172,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Embudo de oportunidades, lista de espera por reposición de stock, analíticas RFM y outbox de mensajería.',
     kind: MODULE_KINDS.APP,
     requires: ['contactos', 'ventas', 'inventario'],
-    tables: ['crm_oportunidades', 'crm_interacciones', 'crm_lista_espera_stock', 'crm_canales_config', 'crm_outbox'],
+    models: CRM_MODELS,
     permissions: ['comercial.ver', 'comercial.editar'],
     routePrefixes: ['/api/crm'],
   });
@@ -171,7 +183,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Diseñador de etiquetas (ZPL, TSPL, PDF) y cola de impresión para impresoras térmicas.',
     kind: MODULE_KINDS.APP,
     requires: ['inventario', 'ventas'],
-    tables: ['impresoras_config', 'etiqueta_plantillas', 'print_jobs'],
+    models: ETIQUETAS_MODELS,
     permissions: ['inventario.ver', 'sistema.config'],
     routePrefixes: ['/api/etiquetas', '/api/spool'],
   });
@@ -182,7 +194,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Sincronización bidireccional de catálogo, stock, precios, clientes y pedidos con WooCommerce.',
     kind: MODULE_KINDS.APP,
     requires: ['ventas', 'inventario', 'tesoreria'],
-    tables: ['woo_config', 'woo_clientes', 'woo_productos', 'woo_pedidos', 'woo_cupones', 'woo_metodos_envio', 'woo_sync_logs'],
+    models: WOO_MODELS,
     permissions: ['comercial.ver', 'comercial.editar', 'sistema.config'],
     routePrefixes: ['/api/woo'],
   });
@@ -193,7 +205,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     description: 'Conexión OAuth, publicaciones, simulador de cargos, órdenes con billing_info y stock/precios.',
     kind: MODULE_KINDS.APP,
     requires: ['ventas', 'inventario', 'tesoreria'],
-    tables: ['meli_config', 'meli_publicaciones', 'meli_ordenes', 'meli_sync_logs'],
+    models: MELI_MODELS,
     permissions: ['comercial.ver', 'comercial.editar', 'sistema.config'],
     routePrefixes: ['/api/meli'],
   });

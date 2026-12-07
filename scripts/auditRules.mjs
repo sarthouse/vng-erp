@@ -508,6 +508,50 @@ async function main() {
     errors.push(`[Regla 11 - ES Modules Frontend] server.js intercepta /lib/ o /views/ para servir archivos de src/`);
   }
 
+  // Regla 13: Grafo Acíclico de Módulos (ModuleRegistry)
+  try {
+    const { ModuleRegistry } = await import('../src/core/moduleRegistry.js');
+    const { registerCoreManifests } = await import('../src/modules/manifests.js');
+    const reg = registerCoreManifests(new ModuleRegistry());
+    reg.validateGraph();
+    infos.push(`[Regla 13 - Módulos DAG] Módulos registrados en ModuleRegistry: ${reg.manifests.size} (0 ciclos)`);
+  } catch (e) {
+    errors.push(`[Regla 13 - Módulos DAG] ${e.message}`);
+  }
+
+  // Regla 14: Cero ciclos bidireccionales entre dominios de src/services/
+  const serviceEdges = new Set();
+  for (const file of fileContents.keys()) {
+    const r = rel(file);
+    if (!r.startsWith('src/services/')) continue;
+    const parts = r.split('/');
+    if (parts.length < 4) continue;
+    const d1 = parts[2];
+    if (d1 === 'print') continue;
+    const raw = fileContents.get(file) || '';
+    for (const m of raw.matchAll(/import\s+[\s\S]*?\s+from\s+['"]([^'"]+)['"]/g)) {
+      if (!m[1].startsWith('.')) continue;
+      const targetRel = rel(path.resolve(path.dirname(file), m[1]));
+      const tParts = targetRel.split('/');
+      if (tParts[0] === 'src' && tParts[1] === 'services' && tParts.length >= 4 && tParts[2] !== d1 && tParts[2] !== 'print') {
+        serviceEdges.add(`${d1}->${tParts[2]}`);
+      }
+    }
+  }
+  for (const edge of serviceEdges) {
+    const [a, b] = edge.split('->');
+    if (a < b && serviceEdges.has(`${b}->${a}`)) {
+      errors.push(`[Regla 14 - Cero Ciclos] Dependencia circular entre dominios de servicios: ${a} <-> ${b}`);
+    }
+  }
+
+  // Regla 15: src/db/models.js debe mantenerse como agregador de src/modules/*/models.js
+  const modelsAggRaw = await fs.readFile(path.join(ROOT, 'src/db/models.js'), 'utf8').catch(() => '');
+  const modelsAggLines = modelsAggRaw.split(/\r?\n/).length;
+  if (modelsAggLines > 120) {
+    errors.push(`[Regla 15 - Propiedad de Modelos] src/db/models.js tiene ${modelsAggLines} líneas (máx 120); definir tablas en src/modules/<dominio>/models.js`);
+  }
+
   console.log(`=== Auditoría de Reglas (vng-erp) [${Date.now() - t0} ms] ===`);
   for (const info of infos) console.log(`INFO: ${info}`);
   for (const warn of warnings) console.log(`WARN: ${warn}`);

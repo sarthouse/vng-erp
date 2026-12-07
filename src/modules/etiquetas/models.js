@@ -1,0 +1,70 @@
+export const ETIQUETAS_MODELS = {
+  impresoras_config: {
+    table: 'impresoras_config',
+    updatedAt: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' },
+      nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre de impresora' },
+      rol: { type: 'TEXT', notNull: true, default: 'etiqueta', enum: ['ticket', 'etiqueta', 'documento'] },
+      lenguaje: { type: 'TEXT', notNull: true, default: 'ZPL', enum: ['PDF', 'ZPL', 'TSPL', 'ESC_POS'] },
+      driver: { type: 'TEXT', notNull: true, default: 'windows_raw', enum: ['windows_raw', 'tcp_ip', 'browser'] },
+      destino: { type: 'TEXT', notNull: true, default: '' },
+      puerto: { type: 'INTEGER', notNull: true, default: 9100 },
+      ancho_mm: { type: 'REAL', notNull: true, default: 40 },
+      alto_mm: { type: 'REAL', notNull: true, default: 24 },
+      dpi: { type: 'INTEGER', notNull: true, default: 203 },
+      es_default: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+      activa: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+    },
+    indexes: [
+      { name: 'idx_impresoras_emp_rol', columns: ['empresa_id', 'rol', 'activa'] },
+    ],
+  },
+
+  etiqueta_plantillas: {
+    table: 'etiqueta_plantillas',
+    updatedAt: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' },
+      nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre de plantilla' },
+      entidad: { type: 'TEXT', notNull: true, default: 'producto', enum: ['producto', 'lote', 'operacion_stock', 'ubicacion'] },
+      ancho_mm: { type: 'REAL', notNull: true, default: 40 },
+      alto_mm: { type: 'REAL', notNull: true, default: 24 },
+      gap_col_mm: { type: 'REAL', notNull: true, default: 3 },
+      gap_fila_mm: { type: 'REAL', notNull: true, default: 3 },
+      columnas: { type: 'INTEGER', notNull: true, default: 1, min: 1 },
+      dpi: { type: 'INTEGER', notNull: true, default: 203 },
+      elementos_json: { type: 'TEXT', notNull: true, default: '[]', trim: false },
+      es_default: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+      activa: { type: 'INTEGER', notNull: true, default: 1, boolean: true },
+    },
+    indexes: [
+      { name: 'idx_etiq_tpl_emp_ent', columns: ['empresa_id', 'entidad', 'activa'] },
+    ],
+  },
+
+  print_jobs: {
+    table: 'print_jobs',
+    updatedAt: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' },
+      impresora_id: { type: 'INTEGER', references: 'impresoras_config(id)', onDelete: 'SET NULL' },
+      tipo_documento: { type: 'TEXT', notNull: true, default: 'etiqueta' },
+      referencia_tipo: { type: 'TEXT', default: '' },
+      referencia_id: { type: 'INTEGER' },
+      lenguaje: { type: 'TEXT', notNull: true, default: 'ZPL', enum: ['PDF', 'ZPL', 'TSPL', 'ESC_POS'] },
+      formato: { type: 'TEXT', notNull: true, default: 'etiqueta' },
+      copias: { type: 'INTEGER', notNull: true, default: 1, min: 1 },
+      payload_raw: { type: 'TEXT', default: '', trim: false },
+      payload_json: { type: 'TEXT', notNull: true, default: '{}', trim: false },
+      estado: { type: 'TEXT', notNull: true, default: 'Pendiente', enum: ['Pendiente', 'Imprimiendo', 'Completado', 'Error', 'Cancelado'] },
+      reintentos: { type: 'INTEGER', notNull: true, default: 0 },
+      error_msg: { type: 'TEXT', default: '' },
+      usuario_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
+      fecha_completado: { type: 'TEXT', default: '' },
+    },
+    indexes: [
+      { name: 'idx_print_jobs_emp_estado', columns: ['empresa_id', 'estado', 'id'] },
+    ],
+  },
+};

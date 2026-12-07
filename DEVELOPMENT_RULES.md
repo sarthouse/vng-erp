@@ -153,3 +153,8 @@
   - Las sesiones de caja (`caja_sesiones`) se rigen por `CAJA_SESION_SM` (`Abierta` → `Cerrada`) y registran ventas confirmadas/entregadas + cobros multipago + `caja_movimientos` dentro de una única transacción ACID (emitiendo CAE AFIP post-commit si aplica).
 - **Motor de Etiquetas (`LabelService` + `labelExporters.js`) y Spool (`PrintSpoolService` + `printerAdapters.js`)**:
   - Separación estricta SRP: los exportadores puros (`ZplExporter`, `TsplExporter`, `LabelPdfExporter extends BasePrintDocument`) y adaptadores de transporte (`TcpRawAdapter`, `WindowsRawAdapter`, `BrowserPdfAdapter`) residen en `src/services/print/` sin acceso a DB/repositorios; la gestión de `etiqueta_plantillas`, `impresoras_config` y cola `print_jobs` (`PRINT_JOB_SM` + lock por `impresora_id`) reside en `src/services/config/`.
+
+## 13. Arquitectura Modular y Propiedad de Dominios (`src/modules/`)
+- **Regla 13 — Grafo Acíclico de Módulos (`ModuleRegistry`)**: Todo módulo/app en `src/modules/manifests.js` debe declarar su `requires` como DAG acíclico validado por `ModuleRegistry.validateGraph()`.
+- **Regla 14 — Cero Ciclos Bidireccionales entre Servicios**: Prohibidas las dependencias circulares entre subcarpetas de dominio en `src/services/<dominio>/` (`A ↔ B`); las integraciones cruzadas se resuelven mediante providers en `defaultModuleRegistry` o eventos síncronos en `domainBus`.
+- **Regla 15 — Propiedad de Modelos (`src/modules/<dominio>/models.js`)**: Las tablas SQLite se definen en el módulo dueño (`src/modules/<dominio>/models.js`); `src/db/models.js` actúa únicamente como agregador retrocompatible (`<= 120` líneas).

@@ -1,0 +1,157 @@
+export const CRM_MODELS = {
+  crm_oportunidades: {
+    table: 'crm_oportunidades',
+    defaultOrder: 'id DESC',
+    audit: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' },
+      contacto_id: { type: 'INTEGER', notNull: true, required: true, references: 'contactos(id)', onDelete: 'CASCADE' },
+      titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título de la Oportunidad' },
+      etapa: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'Lead',
+        enum: ['Lead', 'Calificado', 'Presupuesto', 'Seguimiento', 'Ganado', 'Perdido'],
+      },
+      valor_estimado: { type: 'REAL', notNull: true, default: 0, min: 0 },
+      probabilidad: { type: 'INTEGER', notNull: true, default: 20, min: 0 },
+      origen_canal: { type: 'TEXT', default: 'directo' },
+      motivo_perdida: {
+        type: 'TEXT',
+        default: '',
+        enum: ['', 'Precio', 'Stock / Talle', 'Demora', 'Competencia', 'Sin respuesta', 'Otro'],
+      },
+      producto_esperado_id: { type: 'INTEGER', references: 'productos(id)', onDelete: 'SET NULL' },
+      presupuesto_id: { type: 'INTEGER', references: 'presupuestos(id)', onDelete: 'SET NULL' },
+      pedido_id: { type: 'INTEGER', references: 'pedidos(id)', onDelete: 'SET NULL' },
+      venta_id: { type: 'INTEGER', references: 'ventas(id)', onDelete: 'SET NULL' },
+      usuario_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
+      vendedor_usuario_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
+      comisionista_contacto_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'SET NULL' },
+      fecha_cierre_estimada: { type: 'TEXT', default: '' },
+      notas: { type: 'TEXT', default: '' },
+    },
+    indexes: [
+      { name: 'idx_crm_op_emp_etapa', columns: ['empresa_id', 'etapa', 'id'] },
+      { name: 'idx_crm_op_contacto', columns: ['contacto_id'] },
+    ],
+  },
+
+  crm_interacciones: {
+    table: 'crm_interacciones',
+    defaultOrder: 'id DESC',
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' },
+      contacto_id: { type: 'INTEGER', notNull: true, required: true, references: 'contactos(id)', onDelete: 'CASCADE' },
+      oportunidad_id: { type: 'INTEGER', references: 'crm_oportunidades(id)', onDelete: 'SET NULL' },
+      canal: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'nota_interna',
+        enum: ['email_fluentcrm', 'email_mailchimp', 'whatsapp', 'telegram', 'nota_interna'],
+      },
+      direccion: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'saliente',
+        enum: ['entrante', 'saliente', 'interno'],
+      },
+      asunto: { type: 'TEXT', default: '' },
+      mensaje: { type: 'TEXT', notNull: true, required: true },
+      estado_envio: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'Queued',
+        enum: ['Queued', 'Accepted', 'Suppressed', 'Failed', 'Uncertain'],
+      },
+      referencia_externa: { type: 'TEXT', default: '' },
+      usuario_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
+    },
+    indexes: [
+      { name: 'idx_crm_int_contacto', columns: ['contacto_id', 'id'] },
+    ],
+  },
+
+  crm_lista_espera_stock: {
+    table: 'crm_lista_espera_stock',
+    defaultOrder: 'id DESC',
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' },
+      contacto_id: { type: 'INTEGER', notNull: true, required: true, references: 'contactos(id)', onDelete: 'CASCADE' },
+      producto_id: { type: 'INTEGER', notNull: true, required: true, references: 'productos(id)', onDelete: 'CASCADE' },
+      oportunidad_id: { type: 'INTEGER', references: 'crm_oportunidades(id)', onDelete: 'SET NULL' },
+      canal_preferido: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'email_fluentcrm',
+        enum: ['email_fluentcrm', 'email_mailchimp', 'whatsapp', 'telegram', 'nota_interna'],
+      },
+      notificado: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+      fecha_notificacion: { type: 'TEXT', default: '' },
+    },
+    indexes: [
+      { name: 'idx_crm_wait_prod_not', columns: ['empresa_id', 'producto_id', 'notificado'] },
+    ],
+  },
+
+  crm_canales_config: {
+    table: 'crm_canales_config',
+    defaultOrder: 'id ASC',
+    updatedAt: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' },
+      canal: {
+        type: 'TEXT',
+        notNull: true,
+        required: true,
+        enum: ['email_fluentcrm', 'email_mailchimp', 'whatsapp', 'telegram', 'nota_interna'],
+      },
+      activo: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+      endpoint_url: { type: 'TEXT', default: '' },
+      api_key_enc: { type: 'TEXT', default: '' },
+      api_secret_enc: { type: 'TEXT', default: '' },
+      sender_id: { type: 'TEXT', default: '' },
+      config_json: { type: 'TEXT', notNull: true, default: '{}', trim: false },
+    },
+    indexes: [
+      { name: 'idx_crm_canal_emp_uniq', columns: ['empresa_id', 'canal'], unique: true },
+    ],
+  },
+
+  crm_outbox: {
+    table: 'crm_outbox',
+    defaultOrder: 'id DESC',
+    updatedAt: true,
+    fields: {
+      empresa_id: { type: 'INTEGER', notNull: true, default: 1, references: 'empresas(id)', onDelete: 'RESTRICT' },
+      idempotency_key: { type: 'TEXT', notNull: true, required: true },
+      contacto_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'SET NULL' },
+      oportunidad_id: { type: 'INTEGER', references: 'crm_oportunidades(id)', onDelete: 'SET NULL' },
+      evento: { type: 'TEXT', notNull: true, default: 'manual' },
+      canal: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'nota_interna',
+        enum: ['email_fluentcrm', 'email_mailchimp', 'whatsapp', 'telegram', 'nota_interna'],
+      },
+      transaccional: { type: 'INTEGER', notNull: true, default: 0, boolean: true },
+      asunto: { type: 'TEXT', default: '' },
+      mensaje: { type: 'TEXT', notNull: true, required: true },
+      payload_json: { type: 'TEXT', notNull: true, default: '{}', trim: false },
+      estado: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'Queued',
+        enum: ['Queued', 'Accepted', 'Suppressed', 'Failed', 'Uncertain'],
+      },
+      intentos: { type: 'INTEGER', notNull: true, default: 0 },
+      external_message_id: { type: 'TEXT', default: '' },
+      error_msg: { type: 'TEXT', default: '' },
+      sent_at: { type: 'TEXT', default: '' },
+    },
+    indexes: [
+      { name: 'idx_crm_outbox_idemp', columns: ['empresa_id', 'idempotency_key'], unique: true },
+      { name: 'idx_crm_outbox_estado', columns: ['empresa_id', 'estado', 'id'] },
+    ],
+  },
+};
