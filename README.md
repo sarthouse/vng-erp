@@ -6,7 +6,7 @@
   <h3>Vanguard ERP: sistema open source con MRP, MES, contabilidad y facturación ARCA para PyMEs argentinas</h3>
 
   <p>
-    <img src="https://img.shields.io/badge/Estado-En%20desarrollo%20(v0.1.0)-orange?style=flat-square" alt="En desarrollo" />
+    <img src="https://img.shields.io/badge/Estado-En%20desarrollo%20(v0.2.0)-orange?style=flat-square" alt="En desarrollo" />
     <img src="https://img.shields.io/badge/Licencia-GPL--3.0-blue?style=flat-square" alt="GPL-3.0" />
     <img src="https://img.shields.io/badge/Node.js-22.5%2B%20%7C%2024-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js" />
     <img src="https://img.shields.io/badge/SQLite-Nativo%20(node%3Asqlite)-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite Nativo" />
@@ -16,7 +16,7 @@
   </p>
 
   <blockquote>
-    <strong>Nota:</strong> El proyecto se encuentra actualmente en <strong>desarrollo activo (v0.1.0)</strong>. Las funcionalidades y esquemas pueden evolucionar antes de alcanzar la versión <code>1.0</code>.
+    <strong>Nota:</strong> El proyecto se encuentra actualmente en <strong>desarrollo activo (v0.2.0)</strong>. Las funcionalidades y esquemas pueden evolucionar antes de alcanzar la versión <code>1.0</code>.
   </blockquote>
 
   <p>
@@ -60,8 +60,8 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 ### 3. 🛒 Circuito Comercial, POS, CRM y E-Commerce
 - **Punto de Venta (`/pos`) y Código de Barras:** Sesiones de caja, arqueo, lectura HID/input de códigos de barras (`barcodeScanner.js`), atajos de teclado (`F2–F12`), cobros multipago y tickets `ESC/POS` o `PDF`.
 - **Ventas y Compras:** Presupuestos, Órdenes de Compra, Facturas, Remitos (`R` con CAI y `X`) y Notas de Crédito vinculadas con devolución automática de stock e imputación en cuenta corriente.
-- **CRM Omnicanal, Comunicaciones y Comisiones:** Embudo de oportunidades (`/crm/pipeline`), motivos de pérdida con lista de espera automática por reposición de stock, historial omnicanal en contactos, Outbox con adaptadores (`FluentCRM`, `WhatsApp`, `Telegram`, `Mailchimp`), analíticas RFM (`/crm/analiticas`) y comisiones por venta (`/crm/comisiones`) liquidables a Nómina o Proveedores.
-- **Proyectos, Productividad, Documentos e Informes:** Gestión de proyectos (`/proyectos`), hitos, subtareas y dependencias, partes de horas y vista **Mi Día** (`/mi-dia`), calendario unificado (`/proyectos/calendario`), artículos wiki e informes PDF (`/proyectos/documentos`), hojas de cálculo tipadas con fórmulas seguras (`/proyectos/hojas`) y tableros personalizados (`/proyectos/tableros`).
+- **CRM Omnicanal, Comunicaciones y Comisiones:** Embudo de oportunidades (`/crm/pipeline`) con vista detalle por etapas y múltiples productos de interés, motivos de pérdida con lista de espera automática por reposición de stock, historial omnicanal en contactos, Outbox con adaptadores (`FluentCRM`, `WhatsApp`, `Telegram`, `Mailchimp`), analíticas RFM (`/crm/analiticas`) y comisiones por venta (`/crm/comisiones`) liquidables a Nómina o Proveedores.
+- **Proyectos, Productividad, Documentos, BlockEditor y Contratos:** Gestión unificada de proyectos (`/proyectos`), hitos, subtareas, dependencias, vista Gantt, partes de horas y vista **Mi Día** (`/mi-dia`), calendario unificado (`/proyectos/calendario`), **BlockEditor** con comandos `/` (`/texto`, `/tabla`, `/checklist`, etc.), base de conocimiento wiki, expedientes, contratos con cláusulas y firma electrónica nativa (`/firmar/:token`), hojas de cálculo tipadas con fórmulas seguras (`/proyectos/hojas`) y tableros personalizados (`/proyectos/tableros`).
 - **Costo de Mercadería Vendida (CMV):** Asientos automáticos de CMV al confirmar o anular entregas de venta.
 - **Listas de Precios y Condiciones:** Tarifas por cliente/proveedor, términos de pago, descuentos, recargos, cupones y fletes.
 - **Integración WooCommerce y Mercado Libre:** Sincronización saliente bidireccional (sin exponer el servidor) de catálogo, órdenes, clientes, precios y actualización automática de stock post-commit.
@@ -79,7 +79,7 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 ### 6. 📄 Motor PDF Nativo, Etiquetas, Spool e Intercambio de Datos
 - **Generación PDF sin librerías externas:** Motor propio (`PdfDocument` + arquitectura POO sobre `BasePrintDocument` y `PdfTheme`) con soporte `A4`/`A5`/`ticket80`/`ticket58`, paginación multipágina, códigos QR y encabezados institucionales unificados.
 - **Etiquetas y Spool de Impresión:** Exportación `ZPL`, `TSPL` y `PDF` multi-columna (presets con/sin precio, listas de precios, lotes, ubicaciones y quants), generación de EAN-13 y gestión de impresoras y cola `print_jobs` en `/config`.
-- **Importación y Exportación:** Carga masiva atómica desde CSV, intercambio JSON round-trip entre bases (`jsonExchangeService`), exportación CSV desde grillas y tareas contextuales en fichas de detalle.
+- **Importación, Exportación y REST API v1 / Webhooks:** Carga masiva atómica desde CSV, intercambio JSON round-trip entre bases (`jsonExchangeService`), exportación CSV desde grillas, API REST pública `/api/v1/*` con API Keys, ACL por permiso, booleanos nativos (`true`/`false`), paginación server-side, filtros `cf_*`, documentación OpenAPI y Webhooks firmados con `HMAC-SHA256` configurables en Configuración.
 
 ---
 
@@ -90,8 +90,8 @@ Está pensado para PyMEs industriales y comerciales de Argentina que necesitan u
 | **Runtime** | Node.js ESM (`22.5+` / `24 LTS`), **cero dependencias externas** (`package.json` sin `dependencies`) |
 | **Tipado estático** | JS puro con JSDoc; `tsconfig.json` se usa solo para chequeo estático en desarrollo, **sin paso de compilación** ni TypeScript emitido |
 | **Base de datos** | SQLite nativo (`node:sqlite`, modo `WAL`), multiempresa por CUIT (`empresa_id`) y gestor de archivos `.sqlite` por sesión |
-| **Backend** | `node:http` nativo + Monolito Modular Vertical (`src/modules/<mod>/`, `routeRegistry.js`, `ACL_RULES` en `src/routes/api.js`), `AsyncLocalStorage` multi-base/multiempresa y servicios POO con DI |
-| **Frontend** | SPA Vanilla ESM modular (`public/modules/<mod>/`, motores declarativos en `public/lib/engine/`, `tourEngine.js` con guías paso a paso por módulo) |
+| **Backend** | `node:http` nativo + Monolito Modular Vertical (`ModuleRegistry` DAG de 17 módulos, `src/modules/<mod>/`, ACL declarativa por módulo), `AsyncLocalStorage` multi-base/multiempresa, servicios POO con DI y REST API v1 + Webhooks |
+| **Frontend** | SPA Vanilla ESM modular (`public/modules/<mod>/`, micro-router declarativo, motores UI en `public/lib/engine/`, `BlockEditor` y `tourEngine.js`) |
 | **Impresión PDF** | Generador PDF 1.4 nativo (`src/core/print/pdfBuilder.js`) + QR fiscal, sin librerías externas |
 | **Integraciones** | ARCA/AFIP (`WSAA`/`WSFEv1`/`Padrón A5`/`WSCDC`), WooCommerce y Mercado Libre (workers salientes) |
 
@@ -143,7 +143,7 @@ node scripts/securityAudit.mjs
 
 ## 📊 Estado actual y límites
 
-- **Cobertura verificada:** la lógica de negocio, máquinas de estado, partida doble, stock por ubicaciones/quants, multiempresa, nómina, PDF nativo, SMTP nativo y seguridad cuentan con **147 tests automáticos** (`node --test tests/*.test.js`), más auditorías estáticas continuas (`auditRules.mjs` y `securityAudit.mjs`).
+- **Cobertura verificada:** la lógica de negocio, máquinas de estado, partida doble, stock por ubicaciones/quants, multiempresa, nómina, PDF nativo, REST API v1, Webhooks, SMTP nativo y seguridad cuentan con **175 tests automáticos** (`node --test tests/*.test.js`), más auditorías estáticas continuas (`auditRules.mjs` y `securityAudit.mjs`).
 - **Integraciones externas en tests:** los clientes de **ARCA/AFIP** (`WSAA`/`WSFEv1`/`Padrón`/`WSCDC`), **WooCommerce**, **Mercado Libre** y **SMTP** están validados localmente con mocks de red; antes de habilitar producción fiscal real en una empresa es necesario realizar una emisión de prueba con certificado real contra homologación de ARCA.
 - **Concurrencia:** SQLite en modo `WAL` con `busy_timeout` está pensado para instalaciones de oficina/taller de baja a mediana concurrencia simultánea de escritura (1 a 5 puestos).
 

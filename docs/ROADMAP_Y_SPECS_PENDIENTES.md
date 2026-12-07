@@ -11,6 +11,10 @@
 - **POS, Barcode, Etiquetas Fase 6 y Spool:** caja mostrador `/pos` con atajos ampliados (`F2–F12`), lector de barras (`barcodeScanner.js`) + generación EAN-13, presets con/sin precio, `lista_precio_id`, entidades `ubicacion`, `stock_quant`, `venta`, `activo_fijo`, y UI `/config` para impresoras, plantillas y monitor de spool (`impresionConfigTabs.js`).
 - **RRHH Avanzado:** contratos laborales (`CONTRATO_SM`), feriados nacionales, saldos LCT de vacaciones, flujo de licencias sin solapamiento (`LICENCIA_SM`), calendario mensual y liquidación automática de entradas de trabajo (`nomina_entradas_trabajo`).
 - **CRM Fases 1, 2, 4 y 5 + Tareas Contextuales:** Pipeline (`/crm/pipeline`), motivos de pérdida + lista de espera automática por reposición de stock, Outbox + adaptadores (`FluentCRM`, `WhatsApp`, `Telegram`, `Mailchimp`), Analíticas RFM (`/crm/analiticas`), Comisiones (`/crm/comisiones` + vínculo `Contacto ↔ Usuario ↔ Empleado`) y pestaña **Tareas** automática en `mountDetailView`.
+- **Paginación Server-Side y Filtros `cf_*`:** soportado en `QueryBuilder` / `parsePaginationParams` / `parseCustomFieldFilters` y `tableEngine.js` (`serverSide: true`), validado en `tests/serverPagination.test.js`.
+- **Matriz ARCA/AFIP Completa (`WSAA` / `WSFEv1` / `WSCDC`):** soporte `FA-A/B/C`, `NC-A/B/C`, `ND-A/B/C` con `CbtesAsoc`, persistencia de CAE, tributos, moneda extranjera y FCE MiPyME en `tests/afip.test.js`.
+- **Modularización Completa + ACL Declarativa por Módulo:** `ModuleRegistry` (DAG de 17 módulos, 0 ciclos), ACL declarativa por manifiesto y micro-router frontend.
+- **Módulo Proyectos, BlockEditor, PDF Toolkit y REST API v1 + Webhooks:** gestión integral de proyectos/tareas/Gantt/calendario/expedientes/contratos/hojas/wiki, `BlockEditor` con comandos `/`, creador/visor/firma PDF nativos, API `/api/v1/*` con API Keys, booleanos nativos (`true`/`false`), OpenAPI y Webhooks `HMAC-SHA256` (`tests/apiWebhooks.test.js`).
 
 ---
 
@@ -50,7 +54,7 @@
 
 ---
 
-## 3. Paginación Server-Side para Tablas de Alto Volumen
+## 3. Paginación Server-Side para Tablas de Alto Volumen — [COMPLETADO]
 
 ### Tablas objetivo
 `movimientos_stock`, `asientos`, `ventas`, `compras`, `operaciones_stock`.
@@ -61,7 +65,7 @@
 
 ---
 
-## 4. Homologación ARCA / AFIP en Producción
+## 4. Homologación ARCA / AFIP en Producción — [COMPLETADO EN MOCKS / PENDIENTE CERT REAL]
 
 ### Alcance técnico
 - Validar flujo completo con certificados reales de Homologación/Producción en `empresa_config` y `afipService.js`:
@@ -82,8 +86,8 @@
 
 ## 6. Deuda Técnica Arquitectónica (POO + Frontend SSOT)
 
-- **Backend POO (`src/modules/*/services/`):** `47` servicios con clase POO+DI (`0` pendientes procedurales detectados por `scripts/auditRules.mjs`).
-- **Frontend SSOT (`public/modules/*/views/`):** 0 usos restantes de `toLocaleString()` (limpieza completada), más motor de tutoriales `tourEngine.js` con cobertura en los 16 módulos.
+- **Backend POO (`src/modules/*/services/`):** `61` servicios con clase POO+DI (`0` pendientes procedurales detectados por `scripts/auditRules.mjs`).
+- **Frontend SSOT (`public/modules/*/views/`):** 0 usos restantes de `toLocaleString()` (limpieza completada), más motor de tutoriales `tourEngine.js` con cobertura en los 17 módulos.
 
 ---
 
@@ -96,7 +100,7 @@
 
 ---
 
-## 8. ACL de API declarativa por módulo (`ACL_RULES` → manifiesto de cada módulo)
+## 8. ACL de API declarativa por módulo (`ACL_RULES` → manifiesto de cada módulo) — [COMPLETADO]
 
 ### Situación actual
 - Las reglas de permisos por prefijo de ruta viven centralizadas en `ACL_RULES` de `src/routes/api.js` y se evalúan con `checkAclPolicy()`. Cada módulo nuevo obliga a editar ese archivo central.
@@ -114,7 +118,7 @@
 
 ---
 
-## 9. Módulo de Proyectos, Productividad, Documentos y Contratos
+## 9. Módulo de Proyectos, Productividad, Documentos y Contratos — [COMPLETADO]
 
 Plan completo y detallado en [`utils/PLAN_PROYECTOS_PRODUCTIVIDAD.md`](../utils/PLAN_PROYECTOS_PRODUCTIVIDAD.md). Evoluciona la tabla `tareas` de `base` hacia un módulo vertical **`proyectos`** (`src/modules/proyectos/` + `public/modules/proyectos/`), sin dependencias npm externas.
 

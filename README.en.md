@@ -6,7 +6,7 @@
   <h3>Vanguard ERP: Zero-dependency open-source ERP with MRP & MES, Accounting, POS & ARCA E-Invoicing for Argentine SMBs</h3>
 
   <p>
-    <img src="https://img.shields.io/badge/Status-Active%20Development%20(v0.1.0)-orange?style=flat-square" alt="Active Development" />
+    <img src="https://img.shields.io/badge/Status-Active%20Development%20(v0.2.0)-orange?style=flat-square" alt="Active Development" />
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="GPL-3.0" />
     <img src="https://img.shields.io/badge/Node.js-22.5%2B%20%7C%2024-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js" />
     <img src="https://img.shields.io/badge/SQLite-Native%20(node%3Asqlite)-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="Native SQLite" />
@@ -16,7 +16,7 @@
   </p>
 
   <blockquote>
-    <strong>Note:</strong> This project is currently in <strong>active development (v0.1.0)</strong>. Schemas and features may evolve before <code>1.0</code>.
+    <strong>Note:</strong> This project is currently in <strong>active development (v0.2.0)</strong>. Schemas and features may evolve before <code>1.0</code>.
   </blockquote>
 
   <p>
@@ -60,7 +60,8 @@ Built with **zero npm runtime dependencies** (`package.json` has no `dependencie
 ### 3. 🛒 Commercial, POS, CRM & E-Commerce
 - **Point of Sale (`/pos`) & Barcode Scanner:** Cash register sessions, blind/expected cash count, HID/input barcode scanning (`barcodeScanner.js`), keyboard shortcuts (`F2–F12`), mixed payments, and `ESC/POS` or `PDF` tickets.
 - **Sales & Purchasing:** Quotes, Purchase Orders, Invoices, Delivery Notes (`Remitos R/X`), and linked Credit/Debit Notes with automatic stock reversal and ledger allocation.
-- **Omnichannel CRM, Outbox & Commissions:** Opportunity pipeline (`/crm/pipeline`), mandatory loss reasons with automatic stock-waitlist alerts, omnichannel contact timeline, idempotent Outbox (`FluentCRM`, `WhatsApp`, `Telegram`, `Mailchimp`), RFM analytics (`/crm/analiticas`), and sales commissions (`/crm/comisiones`) payable via Payroll or Supplier ledger.
+- **Omnichannel CRM, Outbox & Commissions:** Opportunity pipeline (`/crm/pipeline`) with stage detail view and multi-product interest selection, mandatory loss reasons with automatic stock-waitlist alerts, omnichannel contact timeline, idempotent Outbox (`FluentCRM`, `WhatsApp`, `Telegram`, `Mailchimp`), RFM analytics (`/crm/analiticas`), and sales commissions (`/crm/comisiones`) payable via Payroll or Supplier ledger.
+- **Projects, Workspace, BlockEditor & Contracts:** Unified project management (`/proyectos`), milestones, subtasks, Gantt view, time logs, **My Day** (`/mi-dia`), global calendar, slash-command **BlockEditor** (`/texto`, `/tabla`, `/checklist`, etc.), wiki knowledge base, case files, contracts with clauses & native e-signature (`/firmar/:token`), formula-safe spreadsheets, and custom dashboards.
 - **Automatic COGS (CMV):** Automatic Cost of Goods Sold entries on delivery confirmation or cancellation.
 - **WooCommerce & Mercado Libre:** Multi-store outbound two-way sync for catalog, orders, customers, prices, and post-commit stock updates.
 
@@ -77,7 +78,7 @@ Built with **zero npm runtime dependencies** (`package.json` has no `dependencie
 ### 6. 📄 Native PDF, Label Printing, Spool & Data Exchange
 - **Zero-Dependency PDF 1.4 Engine:** Custom `PdfDocument` (`BasePrintDocument` + `PdfTheme`) supporting `A4`, `A5`, `ticket80`, `ticket58`, multi-page tables, and QR codes.
 - **Thermal Labels & Print Spool:** `ZPL`, `TSPL`, and multi-column `PDF` label exporters (with/without price presets, price lists, lots, locations, quants), EAN-13 generation, and printer/spool queue management in `/config`.
-- **Import / Export & Contextual Tasks:** Atomic CSV bulk import, JSON round-trip exchange across databases, and contextual tasks on every detail view (`mountDetailView`).
+- **Import / Export, REST API v1 & Webhooks:** Atomic CSV bulk import, JSON round-trip exchange across databases, contextual tasks on every detail view (`mountDetailView`), public `/api/v1/*` REST API with API Keys, native booleans (`true`/`false`), server-side pagination, `cf_*` filters, OpenAPI spec, and `HMAC-SHA256` Webhooks.
 
 ---
 
@@ -88,8 +89,8 @@ Built with **zero npm runtime dependencies** (`package.json` has no `dependencie
 | **Runtime** | Node.js ESM (`22.5+` / `24 LTS`), **zero external dependencies** |
 | **Static Type-Checking** | Pure JS with JSDoc; `tsconfig.json` is used only for static IDE/checkJs checks during development, with **no build step** and no emitted TypeScript |
 | **Database** | Native SQLite (`node:sqlite`, `WAL` mode), multi-company by tax ID (`empresa_id`) plus per-session `.sqlite` database manager |
-| **Backend** | Native `node:http` + custom router (`src/routes/api.js`), `AsyncLocalStorage` multi-company/multi-DB context, OOP + DI services (`46` services) |
-| **Frontend** | Vanilla ESM SPA in `public/` (custom router + declarative UI engines in `public/lib/engine/`) |
+| **Backend** | Native `node:http` + Vertical Modular Monolith (`ModuleRegistry` 17-module DAG, declarative per-module ACL), `AsyncLocalStorage` multi-company/multi-DB context, OOP + DI services (`61` services), REST API v1 & Webhooks |
+| **Frontend** | Vanilla ESM modular SPA in `public/` (declarative micro-router, UI engines & `BlockEditor` in `public/lib/engine/`) |
 | **Printing** | Custom PDF 1.4 builder + `ZPL` / `TSPL` / `ESC/POS` spool adapters |
 | **Integrations** | ARCA/AFIP (`WSAA`/`WSFEv1`/`WSCDC`), WooCommerce, Mercado Libre, FluentCRM, WhatsApp, Telegram, Mailchimp |
 
@@ -108,7 +109,7 @@ cp .env.example .env
 # 2. Start server (default http://localhost:3000) or double-click iniciar.bat on Windows
 npm start
 
-# 3. Run full test suite (140 tests on node:test)
+# 3. Run full test suite (175 tests on node:test)
 node --test tests/*.test.js
 
 # 4. Run architecture and security audits
@@ -122,7 +123,7 @@ node scripts/securityAudit.mjs
 
 ## 📊 Current Status & Limits
 
-- **Verified coverage:** business logic, state machines, double-entry accounting, warehouse/quant inventory, payroll, native PDF/SMTP engines, and security controls are covered by **140 automated tests** (`node --test tests/*.test.js`) plus static audits (`auditRules.mjs` and `securityAudit.mjs`).
+- **Verified coverage:** business logic, state machines, double-entry accounting, warehouse/quant inventory, payroll, native PDF/SMTP engines, REST API v1, Webhooks, and security controls are covered by **175 automated tests** (`node --test tests/*.test.js`) plus static audits (`auditRules.mjs` and `securityAudit.mjs`).
 - **External integrations in tests:** **ARCA/AFIP** (`WSAA`/`WSFEv1`/`Padron`/`WSCDC`), **WooCommerce**, **Mercado Libre**, and **SMTP** are tested locally against network mocks; before enabling live fiscal production for a company, run an end-to-end test invoice against ARCA's homologation environment with a real certificate.
 - **Write concurrency:** SQLite in `WAL` mode with `busy_timeout` is designed for small-to-medium office/workshop LAN deployments (1–5 concurrent stations).
 
