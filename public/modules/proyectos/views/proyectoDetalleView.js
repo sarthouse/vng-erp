@@ -15,6 +15,7 @@ import {
 } from '../../../lib/engine/index.js';
 import { openEventoModal } from '../components/eventoModal.js';
 import { openDocumentoModal } from '../components/documentoModal.js';
+import { openHojaModal } from '../components/hojaModal.js';
 import { mountArchivosTab } from '../components/archivosTab.js';
 
 const ESTADOS_TAREA_LIST = [
@@ -39,12 +40,13 @@ export async function renderProyectoDetalleView(proyectoId) {
   const responsables = await api('/api/tareas/responsables').catch(() => []);
 
   const draw = async () => {
-    const [pry, tareas, tiempos, calItems, docs] = await Promise.all([
+    const [pry, tareas, tiempos, calItems, docs, hojas] = await Promise.all([
       api(`/api/proyectos/${id}`).catch(() => null),
       api(`/api/tareas?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyecto-tiempos?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyectos/calendario?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyecto-documentos?proyecto_id=${id}`).catch(() => []),
+      api(`/api/proyecto-hojas?proyecto_id=${id}`).catch(() => []),
     ]);
 
     if (!pry) {
@@ -632,6 +634,49 @@ export async function renderProyectoDetalleView(proyectoId) {
           `,
           onMount: (panel) => {
             mountArchivosTab(panel, id, draw);
+          },
+        },
+        {
+          id: 'hojas',
+          label: 'Tablas y Hojas',
+          badge: hojas.length,
+          html: `
+            <div class="card">
+              <div class="card-header">
+                <h2>Tablas y Hojas de Cálculo</h2>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-pry-nueva-hoja">+ Nueva Hoja</button>
+              </div>
+              <div id="pry-hojas-table"></div>
+            </div>
+          `,
+          onMount: (panel) => {
+            panel.querySelector('#btn-pry-nueva-hoja')?.addEventListener('click', () => {
+              openHojaModal({ proyectoId: id, proyectos: [pry], onSaved: draw });
+            });
+            renderDataTable(panel.querySelector('#pry-hojas-table'), {
+              tableKey: `pry_hojas_${id}`,
+              emptyText: 'Sin hojas de cálculo cargadas en este proyecto.',
+              rows: hojas,
+              onRowClick: (h) => openHojaModal({ hoja: h, proyectoId: id, proyectos: [pry], onSaved: draw }),
+              columns: [
+                { key: 'nombre', label: 'Hoja', render: (h) => `<strong>${esc(h.nombre)}</strong>` },
+                { key: 'columnas', label: 'Columnas', align: 'right', render: (h) => String(h.columnas?.length || 0) },
+                { key: 'filas', label: 'Filas', align: 'right', render: (h) => String(h.filas?.length || 0) },
+                {
+                  key: 'acciones',
+                  label: '',
+                  align: 'right',
+                  render: (h) => renderActionBtn({ icon: 'edit', title: 'Abrir hoja', attrs: { 'data-phoja-edit': h.id } }),
+                },
+              ],
+            });
+            panel.querySelectorAll('[data-phoja-edit]').forEach(btn => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const h = hojas.find(x => String(x.id) === btn.dataset.phojaEdit);
+                if (h) openHojaModal({ hoja: h, proyectoId: id, proyectos: [pry], onSaved: draw });
+              });
+            });
           },
         },
       ],

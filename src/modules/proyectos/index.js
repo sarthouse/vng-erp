@@ -4,6 +4,7 @@ export * as proyectoSvc from './services/proyectoService.js';
 export * as tiempoSvc from './services/tiempoService.js';
 export * as eventoSvc from './services/eventoService.js';
 export * as documentoSvc from './services/documentoService.js';
+export * as hojaSvc from './services/hojaService.js';
 
 import { handleTareaRoutes, handleProyectoRoutes } from './routes/proyectoRoutes.js';
 

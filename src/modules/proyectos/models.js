@@ -171,4 +171,19 @@ export const PROYECTOS_MODELS = {
       { name: 'idx_doc_parent', columns: ['parent_id'] },
     ],
   },
+
+  proyecto_hojas: {
+    table: 'proyecto_hojas',
+    defaultOrder: 'orden ASC, id DESC',
+    audit: true,
+    fields: {
+      proyecto_id: { type: 'INTEGER', references: 'proyectos(id)', onDelete: 'CASCADE' },
+      nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
+      descripcion: { type: 'TEXT', default: '' },
+      columnas_json: { type: 'TEXT', notNull: true, default: '[]' },
+      filas_json: { type: 'TEXT', notNull: true, default: '[]' },
+      orden: { type: 'INTEGER', notNull: true, default: 0 },
+    },
+    indexes: [{ name: 'idx_hojas_proyecto', columns: ['proyecto_id', 'orden'] }],
+  },
 };

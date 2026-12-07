@@ -4,6 +4,7 @@ import { defaultProyectoService } from '../services/proyectoService.js';
 import { defaultTiempoService } from '../services/tiempoService.js';
 import { defaultProyectoEventoService } from '../services/eventoService.js';
 import { defaultProyectoDocumentoService } from '../services/documentoService.js';
+import { defaultProyectoHojaService } from '../services/hojaService.js';
 import { defaultProyectoInformePdfService } from '../print/proyectoInformePdfService.js';
 import { getEmpresaConfig } from '../../base/services/configService.js';
 
@@ -67,14 +68,53 @@ export async function handleTareaRoutes(req, res, pathname, user = null) {
 }
 
 export async function handleProyectoRoutes(req, res, pathname, user = null) {
-  if (!pathname.startsWith('/api/proyectos') && !pathname.startsWith('/api/proyecto-tiempos') && !pathname.startsWith('/api/proyecto-eventos') && !pathname.startsWith('/api/proyecto-documentos')) return false;
+  if (!pathname.startsWith('/api/proyectos') && !pathname.startsWith('/api/proyecto-tiempos') && !pathname.startsWith('/api/proyecto-eventos') && !pathname.startsWith('/api/proyecto-documentos') && !pathname.startsWith('/api/proyecto-hojas')) return false;
   const qs = new URL(req.url, 'http://localhost').searchParams;
   const proyectos = defaultProyectoService;
   const tiempos = defaultTiempoService;
   const eventos = defaultProyectoEventoService;
   const docs = defaultProyectoDocumentoService;
+  const hojas = defaultProyectoHojaService;
 
   try {
+    // ---- Tablas y Hojas de cálculo ----
+    if (pathname === '/api/proyecto-hojas' && req.method === 'GET') {
+      json(res, 200, hojas.listHojas({ proyecto_id: qs.get('proyecto_id') || '' }));
+      return true;
+    }
+    if (pathname === '/api/proyecto-hojas' && req.method === 'POST') {
+      json(res, 201, { id: hojas.createHoja(await parseBody(req), user) });
+      return true;
+    }
+    const hCsvMatch = pathname.match(/^\/api\/proyecto-hojas\/(\d+)\/csv$/);
+    if (hCsvMatch && req.method === 'GET') {
+      const csv = hojas.exportCsv(Number(hCsvMatch[1]));
+      if (csv === null) { json(res, 404, { error: 'Hoja no encontrada' }); return true; }
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="hoja-${hCsvMatch[1]}.csv"`,
+      });
+      res.end(csv);
+      return true;
+    }
+    const hmHoja = pathname.match(/^\/api\/proyecto-hojas\/(\d+)$/);
+    if (hmHoja && req.method === 'GET') {
+      const row = hojas.getHoja(Number(hmHoja[1]));
+      if (!row) { json(res, 404, { error: 'Hoja no encontrada' }); return true; }
+      json(res, 200, row);
+      return true;
+    }
+    if (hmHoja && (req.method === 'PUT' || req.method === 'PATCH')) {
+      if (!hojas.updateHoja(Number(hmHoja[1]), await parseBody(req), user)) { json(res, 404, { error: 'Hoja no encontrada' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+    if (hmHoja && req.method === 'DELETE') {
+      if (!hojas.deleteHoja(Number(hmHoja[1]))) { json(res, 404, { error: 'Hoja no encontrada' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     // ---- Documentos e Informes ----
     if (pathname === '/api/proyecto-documentos/metricas' && req.method === 'GET') {
       json(res, 200, docs.generarSnapshotMetricas({

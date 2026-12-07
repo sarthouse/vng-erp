@@ -729,3 +729,6 @@ select.ve-group-select {
 .ve-cal-agenda-date { font-size: var(--fs-xs); font-weight: 600; color: var(--color-primary); font-variant-numeric: tabular-nums; }
 .ve-cal-agenda-title { font-size: var(--fs-sm); font-weight: 500; color: var(--color-text); }
 .ve-cal-agenda-meta { font-size: var(--fs-xs); color: var(--color-muted); }
+
+.hoja-cell-wrap { display: flex; flex-direction: column; gap: 2px; }
+.hoja-cell-eval { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }

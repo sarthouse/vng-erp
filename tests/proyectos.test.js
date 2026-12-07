@@ -12,7 +12,9 @@ import { TareaService } from '../src/modules/proyectos/services/tareaService.js'
 import { TiempoService } from '../src/modules/proyectos/services/tiempoService.js';
 import { ProyectoEventoService } from '../src/modules/proyectos/services/eventoService.js';
 import { ProyectoDocumentoService } from '../src/modules/proyectos/services/documentoService.js';
+import { ProyectoHojaService } from '../src/modules/proyectos/services/hojaService.js';
 import { ProyectoInformePdfService } from '../src/modules/proyectos/print/proyectoInformePdfService.js';
+import { evaluateGrid } from '../public/modules/proyectos/lib/formulaEngine.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_proyectos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -35,6 +37,7 @@ const mk = () => {
     tiempos: new TiempoService({ tareaService: tareas }),
     eventos: new ProyectoEventoService(),
     docs: new ProyectoDocumentoService(),
+    hojas: new ProyectoHojaService(),
   };
 };
 
@@ -206,6 +209,51 @@ test('Proyectos Fase 3: documentos wiki, snapshot de métricas, sanitización HT
     runWithEmpresa(emp2, () => {
       assert.equal(docs.listDocumentos().length, 0);
       assert.equal(docs.getDocumento(infId), null);
+    });
+  });
+});
+
+test('Proyectos Fase 4: formulaEngine seguro (sin eval) y ProyectoHojaService con CSV y multiempresa', async () => {
+  const out = evaluateGrid([
+    [10, 2, '=A1*B1'],
+    [20, 3, '=A2*B2'],
+    ['Total', '=SUMA(B1:B2)', '=SUMA(C1:C2)'],
+    ['Prom', '=PROMEDIO(C1:C2)', '=SI(C3>50; "OK"; "BAJO")'],
+    ['MinMax', '=MIN(A1:A2)', '=MAX(A1:A2)'],
+    ['DivCero', '=10/0', '=C6'],
+  ]);
+  assert.equal(out[0][2], 20);
+  assert.equal(out[1][2], 60);
+  assert.equal(out[2][1], 5);
+  assert.equal(out[2][2], 80);
+  assert.equal(out[3][1], 40);
+  assert.equal(out[3][2], 'OK');
+  assert.equal(out[4][1], 10);
+  assert.equal(out[4][2], 20);
+  assert.equal(out[5][1], '#DIV/0!');
+  assert.equal(out[5][2], '#CICLO!');
+
+  await withIsolatedDb(() => {
+    const empresaRepo = new BaseRepository({ model: MODELS.empresas });
+    const emp2 = empresaRepo.create({ nombre: 'Emp 2', razon_social: 'Emp 2', cuit: '30711111119', condicion_iva: 'responsable_inscripto', activa: 1 });
+    const { proyectos, hojas } = mk();
+
+    const pid = proyectos.createProyecto({ nombre: 'Hojas Test' });
+    const hid = hojas.createHoja({
+      proyecto_id: pid,
+      nombre: 'Presupuesto',
+      columnas: [{ key: 'c1', nombre: 'Item', tipo: 'text' }, { key: 'c2', nombre: 'Monto', tipo: 'currency' }],
+      filas: [['Insumos', 1000], ['Mano de obra', '=B1*2']],
+    });
+    const h = hojas.getHoja(hid);
+    assert.equal(h.columnas.length, 2);
+    assert.equal(h.filas[1][1], '=B1*2');
+    const csv = hojas.exportCsv(hid);
+    assert.ok(csv.includes('Item,Monto') && csv.includes('Insumos,1000'));
+
+    runWithEmpresa(emp2, () => {
+      assert.equal(hojas.listHojas().length, 0);
+      assert.equal(hojas.getHoja(hid), null);
     });
   });
 });
