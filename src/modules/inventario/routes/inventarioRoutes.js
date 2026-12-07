@@ -4,306 +4,152 @@ import * as opStockSvc from '../services/operacionStockService.js';
 import * as cfgSvc from '../../base/services/configService.js';
 import { generateRemitoPdf } from '../print/remitoPdfService.js';
 import { generateExistenciasPdf } from '../print/existenciasPdfService.js';
-import { json, parseBody, handlePdfPrint } from '../../../routes/http.js';
+import { json, handlePdfPrint, createRouter, orNotFound } from '../../../routes/http.js';
 
-export async function handleInventarioRoutes(req, res, pathname, user) {
-  if (pathname === '/api/print/remito-pdf' && req.method === 'POST') {
+const mapOpToRemito = (op) => ({
+  ...op,
+  taller_id: op.contacto_id,
+  taller_nombre: op.contacto_nombre || '',
+  orden_id: op.referencia_tipo === 'orden' ? op.referencia_id : null,
+});
+
+function withConflict(fn, uniqueMsg, fkMsg) {
+  try { return fn(); }
+  catch (e) {
+    const msg = String(e.message || '');
+    if (uniqueMsg && msg.includes('UNIQUE')) { const err = new Error(uniqueMsg); err.status = 409; throw err; }
+    if (fkMsg && (msg.includes('FOREIGN KEY') || msg.includes('constraint'))) { const err = new Error(fkMsg); err.status = 409; throw err; }
+    throw e;
+  }
+}
+
+const router = createRouter()
+  .post('/api/print/remito-pdf', async ({ req, res }) => {
     await handlePdfPrint(req, res, (b, emp) => generateRemitoPdf(cfgSvc.resolveRemitoCaiPayload(b), emp), b => `Remito_${b.numero || 'remito'}.pdf`, cfgSvc.getEmpresaConfig);
-    return true;
-  }
-  if (pathname === '/api/print/existencias-pdf' && req.method === 'POST') {
+  })
+  .post('/api/print/existencias-pdf', async ({ req, res }) => {
     await handlePdfPrint(req, res, generateExistenciasPdf, () => `Existencias_${new Date().toISOString().slice(0, 10)}.pdf`, cfgSvc.getEmpresaConfig);
-    return true;
-  }
-  if (pathname === '/api/inventario' && req.method === 'GET') {
-    json(res, 200, invSvc.getInventarioResumen());
-    return true;
-  }
-  if (pathname === '/api/inventario/flujo-matriz' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, invSvc.getFlujoStockMatriz({
-      granularidad: qs.get('granularidad') || 'semana',
-      hist_periodos: qs.get('hist') || 4,
-      proy_periodos: qs.get('proy') || 6,
-      producto_id: qs.get('producto_id') || null,
-      categoria: qs.get('categoria') || null,
-      rol: qs.get('rol') || null,
-    }));
-    return true;
-  }
-  if (pathname === '/api/ubicaciones' && req.method === 'GET') {
-    json(res, 200, invSvc.listUbicaciones());
-    return true;
-  }
-  if (pathname === '/api/ubicaciones' && req.method === 'POST') {
-    const b = await parseBody(req);
-    try { json(res, 201, { id: invSvc.createUbicacion(b) }); }
-    catch (e) {
-      if (String(e.message).includes('UNIQUE')) json(res, 409, { error: 'Ya existe una ubicación con ese código.' });
-      else json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  const ubicMatch = pathname.match(/^\/api\/ubicaciones\/(\d+)$/);
-  if (ubicMatch && req.method === 'PUT') {
-    try {
-      if (!invSvc.updateUbicacion(Number(ubicMatch[1]), await parseBody(req))) json(res, 404, { error: 'Ubicación no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  if (ubicMatch && req.method === 'DELETE') {
-    try {
-      if (!invSvc.deleteUbicacion(Number(ubicMatch[1]))) json(res, 404, { error: 'Ubicación no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  if (pathname === '/api/lotes' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, invSvc.listLotes({
-      producto_id: qs.get('producto_id') || undefined,
-      ubicacion_id: qs.get('ubicacion_id') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/lotes' && req.method === 'POST') {
-    try { json(res, 201, { id: invSvc.createLote(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/stock-quants' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, invSvc.listStockQuants({
-      ubicacion_id: qs.get('ubicacion_id') || undefined,
-      solo_internas: qs.get('solo_internas') === '1',
-    }));
-    return true;
-  }
-  if (pathname === '/api/movimientos-stock' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, invSvc.listMovimientosStock({
-      producto_id: qs.get('producto_id') || undefined,
-      tipo: qs.get('tipo') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/movimientos-stock' && req.method === 'POST') {
-    const b = await parseBody(req);
+  })
+  .get('/api/inventario/flujo-matriz', ({ query }) => invSvc.getFlujoStockMatriz({
+    granularidad: query.get('granularidad') || 'semana',
+    hist_periodos: query.get('hist') || 4,
+    proy_periodos: query.get('proy') || 6,
+    producto_id: query.get('producto_id') || null,
+    categoria: query.get('categoria') || null,
+    rol: query.get('rol') || null,
+  }))
+  .get('/api/inventario', () => invSvc.getInventarioResumen())
+
+  .get('/api/ubicaciones', () => invSvc.listUbicaciones())
+  .post('/api/ubicaciones', ({ body }) => withConflict(() => ({ id: invSvc.createUbicacion(body) }), 'Ya existe una ubicación con ese código.'))
+  .put('/api/ubicaciones/:id', ({ params, body }) => { orNotFound(invSvc.updateUbicacion(Number(params.id), body), 'Ubicación no encontrada'); return { ok: true }; })
+  .del('/api/ubicaciones/:id', ({ params }) => { orNotFound(invSvc.deleteUbicacion(Number(params.id)), 'Ubicación no encontrada'); return { ok: true }; })
+
+  .get('/api/lotes', ({ query }) => invSvc.listLotes({ producto_id: query.get('producto_id') || undefined, ubicacion_id: query.get('ubicacion_id') || undefined }))
+  .post('/api/lotes', ({ body }) => ({ id: invSvc.createLote(body) }))
+  .get('/api/stock-quants', ({ query }) => invSvc.listStockQuants({ ubicacion_id: query.get('ubicacion_id') || undefined, solo_internas: query.get('solo_internas') === '1' }))
+  .get('/api/movimientos-stock', ({ query }) => invSvc.listMovimientosStock({ producto_id: query.get('producto_id') || undefined, tipo: query.get('tipo') || undefined }))
+  .post('/api/movimientos-stock', ({ res, body, user }) => {
     const id = invSvc.registrarMovimientoStock({
-      producto_id: b.producto_id,
-      tipo: b.tipo || 'ajuste',
-      cantidad: b.cantidad,
-      fecha: b.fecha,
-      ubicacion_origen_id: b.ubicacion_origen_id ? Number(b.ubicacion_origen_id) : null,
-      ubicacion_destino_id: b.ubicacion_destino_id ? Number(b.ubicacion_destino_id) : null,
-      lote: b.lote || '',
+      producto_id: body.producto_id,
+      tipo: body.tipo || 'ajuste',
+      cantidad: body.cantidad,
+      fecha: body.fecha,
+      ubicacion_origen_id: body.ubicacion_origen_id ? Number(body.ubicacion_origen_id) : null,
+      ubicacion_destino_id: body.ubicacion_destino_id ? Number(body.ubicacion_destino_id) : null,
+      lote: body.lote || '',
       referencia_tipo: 'manual',
-      nota: b.nota || 'Movimiento manual',
+      nota: body.nota || 'Movimiento manual',
       user,
     });
-    if (!id) json(res, 400, { error: 'Producto inválido o cantidad cero' });
-    else json(res, 201, { id });
-    return true;
-  }
+    if (!id) { json(res, 400, { error: 'Producto inválido o cantidad cero' }); return; }
+    return { id };
+  })
 
-  if (pathname === '/api/plantillas' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, prodCatSvc.listPlantillas({
-      se_fabrica: qs.get('se_fabrica') ?? undefined,
-      se_compra: qs.get('se_compra') ?? undefined,
-      se_vende: qs.get('se_vende') ?? undefined,
-      tipo: qs.get('tipo') || undefined,
-      categoria: qs.get('categoria') || undefined,
-      search: qs.get('search') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/plantillas' && req.method === 'POST') {
-    const b = await parseBody(req);
-    try { json(res, 201, { id: prodCatSvc.createPlantilla(b) }); }
-    catch (e) {
-      if (String(e.message).includes('UNIQUE')) json(res, 409, { error: 'Ya existe una plantilla con ese nombre.' });
-      else json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  const plantMatch = pathname.match(/^\/api\/plantillas\/(\d+)$/);
-  if (plantMatch && req.method === 'GET') {
-    const data = prodCatSvc.getPlantillaById(Number(plantMatch[1]));
-    if (!data) json(res, 404, { error: 'Plantilla no encontrada' });
-    else json(res, 200, data);
-    return true;
-  }
-  if (plantMatch && req.method === 'PUT') {
-    if (!prodCatSvc.updatePlantilla(Number(plantMatch[1]), await parseBody(req))) json(res, 404, { error: 'Plantilla no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (plantMatch && req.method === 'DELETE') {
-    try {
-      const deleted = prodCatSvc.deletePlantilla(Number(plantMatch[1]));
-      if (!deleted) json(res, 404, { error: 'Plantilla no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) {
-      if (String(e.message).includes('FOREIGN KEY') || String(e.message).includes('constraint')) {
-        json(res, 409, { error: 'No se puede eliminar la plantilla porque tiene recetas, movimientos de stock o comprobantes asociados.' });
-      } else {
-        json(res, 400, { error: e.message });
-      }
-    }
-    return true;
-  }
+  .get('/api/plantillas/:id/historial-precios', ({ params }) => prodCatSvc.listHistorialPrecios({ plantilla_id: Number(params.id) }))
+  .get('/api/plantillas/:id', ({ params }) => orNotFound(prodCatSvc.getPlantillaById(Number(params.id)), 'Plantilla no encontrada'))
+  .put('/api/plantillas/:id', ({ params, body }) => { orNotFound(prodCatSvc.updatePlantilla(Number(params.id), body), 'Plantilla no encontrada'); return { ok: true }; })
+  .del('/api/plantillas/:id', ({ params }) => withConflict(() => {
+    orNotFound(prodCatSvc.deletePlantilla(Number(params.id)), 'Plantilla no encontrada');
+    return { ok: true };
+  }, null, 'No se puede eliminar la plantilla porque tiene recetas, movimientos de stock o comprobantes asociados.'))
+  .get('/api/plantillas', ({ query }) => prodCatSvc.listPlantillas({
+    se_fabrica: query.get('se_fabrica') ?? undefined,
+    se_compra: query.get('se_compra') ?? undefined,
+    se_vende: query.get('se_vende') ?? undefined,
+    tipo: query.get('tipo') || undefined,
+    categoria: query.get('categoria') || undefined,
+    search: query.get('search') || undefined,
+  }))
+  .post('/api/plantillas', ({ body }) => withConflict(() => ({ id: prodCatSvc.createPlantilla(body) }), 'Ya existe una plantilla con ese nombre.'))
 
-  if (pathname === '/api/productos' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, prodCatSvc.listProductos({
-      plantilla_id: qs.get('plantilla_id') || undefined,
-      se_compra: qs.get('se_compra') ?? undefined,
-      se_fabrica: qs.get('se_fabrica') ?? undefined,
-      se_vende: qs.get('se_vende') ?? undefined,
-      tipo: qs.get('tipo') || undefined,
-    }));
-    return true;
-  }
-  const plantHistMatch = pathname.match(/^\/api\/plantillas\/(\d+)\/historial-precios$/);
-  if (plantHistMatch && req.method === 'GET') {
-    json(res, 200, prodCatSvc.listHistorialPrecios({ plantilla_id: Number(plantHistMatch[1]) }));
-    return true;
-  }
+  .get('/api/productos/:id/historial-precios', ({ params }) => prodCatSvc.listHistorialPrecios({ producto_id: Number(params.id) }))
+  .put('/api/productos/:id', ({ params, body, user }) => {
+    orNotFound(prodCatSvc.updateProducto(Number(params.id), body, { origen: 'manual', user }), 'Producto no encontrado');
+    return { ok: true };
+  })
+  .get('/api/productos', ({ query }) => prodCatSvc.listProductos({
+    plantilla_id: query.get('plantilla_id') || undefined,
+    se_compra: query.get('se_compra') ?? undefined,
+    se_fabrica: query.get('se_fabrica') ?? undefined,
+    se_vende: query.get('se_vende') ?? undefined,
+    tipo: query.get('tipo') || undefined,
+  }))
 
-  const prodItemMatch = pathname.match(/^\/api\/productos\/(\d+)$/);
-  if (prodItemMatch && req.method === 'PUT') {
-    if (!prodCatSvc.updateProducto(Number(prodItemMatch[1]), await parseBody(req), { origen: 'manual', user })) json(res, 404, { error: 'Producto no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const prodHistMatch = pathname.match(/^\/api\/productos\/(\d+)\/historial-precios$/);
-  if (prodHistMatch && req.method === 'GET') {
-    json(res, 200, prodCatSvc.listHistorialPrecios({ producto_id: Number(prodHistMatch[1]) }));
-    return true;
-  }
-
-  const mapOpToRemito = (op) => ({
-    ...op,
-    taller_id: op.contacto_id,
-    taller_nombre: op.contacto_nombre || '',
-    orden_id: op.referencia_tipo === 'orden' ? op.referencia_id : null,
-  });
-
-  if (pathname === '/api/remitos' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    const tallerId = qs.get('taller_id') || undefined;
-    const rows = opStockSvc.listOperacionesStock({ tipo: 'remito_taller', contacto_id: tallerId }).map(mapOpToRemito);
-    json(res, 200, rows);
-    return true;
-  }
-  if (pathname === '/api/remitos' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      const tallerId = Number(b.taller_id || b.contacto_id);
-      if (!tallerId) throw new Error('Debe seleccionar un taller o destinatario');
-      const rawNum = (b.numero || '').trim();
-      const numero = (!rawNum || rawNum.endsWith('-')) ? cfgSvc.getNextNumeroDocumento('remito', b.punto_venta).numero : rawNum;
-      const id = opStockSvc.createOperacionStock({
-        numero,
-        fecha: b.fecha,
-        tipo: 'remito_taller',
-        ubicacion_origen_id: b.ubicacion_origen_id,
-        ubicacion_destino_id: b.ubicacion_destino_id,
-        contacto_id: tallerId,
-        referencia_tipo: b.orden_id ? 'orden' : '',
-        referencia_id: b.orden_id ? Number(b.orden_id) : null,
-        estado: b.estado || 'Confirmado',
-        motivo: 'Remito a taller',
-        observaciones: b.observaciones || '',
-        lineas: b.lineas,
-      }, user);
-      json(res, 201, { id });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const remMatch = pathname.match(/^\/api\/remitos\/(\d+)$/);
-  if (remMatch && req.method === 'GET') {
-    const d = opStockSvc.getOperacionStockById(Number(remMatch[1]));
-    if (!d || d.operacion.tipo !== 'remito_taller') json(res, 404, { error: 'Remito no encontrado' });
-    else json(res, 200, { remito: mapOpToRemito(d.operacion), lineas: d.lineas });
-    return true;
-  }
-  if (remMatch && req.method === 'DELETE') {
-    const id = Number(remMatch[1]);
+  .get('/api/remitos/:id', ({ params }) => {
+    const d = opStockSvc.getOperacionStockById(Number(params.id));
+    if (!d || d.operacion.tipo !== 'remito_taller') orNotFound(null, 'Remito no encontrado');
+    return { remito: mapOpToRemito(d.operacion), lineas: d.lineas };
+  })
+  .del('/api/remitos/:id', ({ params, user }) => {
+    const id = Number(params.id);
     const d = opStockSvc.getOperacionStockById(id);
     if (d && d.operacion.tipo === 'remito_taller') {
       if (d.operacion.estado === 'Confirmado') opStockSvc.anularOperacionStock(id, user);
       else opStockSvc.deleteOperacionStock(id);
     }
-    json(res, 200, { ok: true });
-    return true;
-  }
+    return { ok: true };
+  })
+  .get('/api/remitos', ({ query }) => opStockSvc.listOperacionesStock({ tipo: 'remito_taller', contacto_id: query.get('taller_id') || undefined }).map(mapOpToRemito))
+  .post('/api/remitos', ({ body, user }) => {
+    const tallerId = Number(body.taller_id || body.contacto_id);
+    if (!tallerId) throw new Error('Debe seleccionar un taller o destinatario');
+    const rawNum = (body.numero || '').trim();
+    const numero = (!rawNum || rawNum.endsWith('-')) ? cfgSvc.getNextNumeroDocumento('remito', body.punto_venta).numero : rawNum;
+    return {
+      id: opStockSvc.createOperacionStock({
+        numero,
+        fecha: body.fecha,
+        tipo: 'remito_taller',
+        ubicacion_origen_id: body.ubicacion_origen_id,
+        ubicacion_destino_id: body.ubicacion_destino_id,
+        contacto_id: tallerId,
+        referencia_tipo: body.orden_id ? 'orden' : '',
+        referencia_id: body.orden_id ? Number(body.orden_id) : null,
+        estado: body.estado || 'Confirmado',
+        motivo: 'Remito a taller',
+        observaciones: body.observaciones || '',
+        lineas: body.lineas,
+      }, user),
+    };
+  })
 
-  if (pathname === '/api/operaciones-stock' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, opStockSvc.listOperacionesStock({
-      tipo: qs.get('tipo') || undefined,
-      estado: qs.get('estado') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/operaciones-stock' && req.method === 'POST') {
-    try { json(res, 201, { id: opStockSvc.createOperacionStock(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const opMatch = pathname.match(/^\/api\/operaciones-stock\/(\d+)$/);
-  if (opMatch && req.method === 'GET') {
-    const d = opStockSvc.getOperacionStockById(Number(opMatch[1]));
-    if (!d) json(res, 404, { error: 'Operación no encontrada' });
-    else json(res, 200, d);
-    return true;
-  }
-  if (opMatch && req.method === 'PATCH') {
-    try {
-      const ok = opStockSvc.updateOperacionStockMeta(Number(opMatch[1]), await parseBody(req), user);
-      if (!ok) json(res, 404, { error: 'Operación no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (opMatch && req.method === 'DELETE') {
-    try {
-      if (!opStockSvc.deleteOperacionStock(Number(opMatch[1]))) json(res, 404, { error: 'Operación no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const opConfMatch = pathname.match(/^\/api\/operaciones-stock\/(\d+)\/confirmar$/);
-  if (opConfMatch && req.method === 'POST') {
-    try {
-      const body = await parseBody(req).catch(() => ({}));
-      const resConf = opStockSvc.confirmarOperacionStock(Number(opConfMatch[1]), body, user);
-      if (!resConf) json(res, 404, { error: 'Operación no encontrada' });
-      else json(res, 200, typeof resConf === 'object' ? resConf : { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const opArchMatch = pathname.match(/^\/api\/operaciones-stock\/(\d+)\/archivar$/);
-  if (opArchMatch && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    if (!opStockSvc.archivarOperacionStock(Number(opArchMatch[1]), b.archivado !== false, user)) json(res, 404, { error: 'Operación no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const opAnulMatch = pathname.match(/^\/api\/operaciones-stock\/(\d+)\/anular$/);
-  if (opAnulMatch && req.method === 'POST') {
-    try {
-      if (!opStockSvc.anularOperacionStock(Number(opAnulMatch[1]), user)) json(res, 404, { error: 'Operación no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  return false;
-}
+  .post('/api/operaciones-stock/:id/confirmar', ({ params, body, user }) => {
+    const resConf = orNotFound(opStockSvc.confirmarOperacionStock(Number(params.id), body || {}, user), 'Operación no encontrada');
+    return typeof resConf === 'object' ? resConf : { ok: true };
+  }, { status: 200 })
+  .post('/api/operaciones-stock/:id/archivar', ({ params, body, user }) => {
+    orNotFound(opStockSvc.archivarOperacionStock(Number(params.id), body?.archivado !== false, user), 'Operación no encontrada');
+    return { ok: true };
+  }, { status: 200 })
+  .post('/api/operaciones-stock/:id/anular', ({ params, user }) => {
+    orNotFound(opStockSvc.anularOperacionStock(Number(params.id), user), 'Operación no encontrada');
+    return { ok: true };
+  }, { status: 200 })
+  .get('/api/operaciones-stock/:id', ({ params }) => orNotFound(opStockSvc.getOperacionStockById(Number(params.id)), 'Operación no encontrada'))
+  .put('/api/operaciones-stock/:id', ({ params, body, user }) => { orNotFound(opStockSvc.updateOperacionStockMeta(Number(params.id), body, user), 'Operación no encontrada'); return { ok: true }; })
+  .del('/api/operaciones-stock/:id', ({ params }) => { orNotFound(opStockSvc.deleteOperacionStock(Number(params.id)), 'Operación no encontrada'); return { ok: true }; })
+  .get('/api/operaciones-stock', ({ query }) => opStockSvc.listOperacionesStock({ tipo: query.get('tipo') || undefined, estado: query.get('estado') || undefined }))
+  .post('/api/operaciones-stock', ({ body, user }) => ({ id: opStockSvc.createOperacionStock(body, user) }));
+
+export const handleInventarioRoutes = router.handler();

@@ -237,9 +237,7 @@ export function mountAppShell(targetEl = document.body) {
         </div>
         <div class="topbar-actions">
           <button type="button" class="btn secondary btn-sm" id="btn-density" aria-pressed="false" title="Alternar densidad: cómodo / compacto">Densidad</button>
-          <button type="button" class="btn secondary btn-sm" id="btn-topbar-tutorials" data-tour="topbar-help" title="Abrir Centro de Tutoriales y Guías">? Tutoriales</button>
           <a class="topbar-db-badge sx-cb4589" id="topbar-db-badge" href="/bases-datos" data-link title="Cambiar base de datos">Base: -</a>
-          <div id="topbar-empresa-wrap" data-tour="topbar-empresa"></div>
         </div>
       </div>
     </header>
@@ -248,7 +246,6 @@ export function mountAppShell(targetEl = document.body) {
       <aside class="sidebar" id="sidebar" data-tour="sidebar">
         <nav class="sidebar-nav" id="main-nav">
           <a class="tab sx-a58b07" href="/" data-link>Dashboard</a>
-          <a class="tab sx-a58b07" href="/tareas" data-link>Tareas</a>
           <button type="button" class="sidebar-search-btn" id="btn-cmd-palette" data-tour="topbar-search" title="Ir a pantalla (Ctrl+K)">
             ${SEARCH_ICON_SVG}
             <span>Ir a...</span>
@@ -257,6 +254,10 @@ export function mountAppShell(targetEl = document.body) {
           ${navHtml}
         </nav>
         <div class="sidebar-footer" id="sidebar-footer">
+          <div id="topbar-empresa-wrap" data-tour="topbar-empresa"></div>
+          <button type="button" class="sidebar-search-btn" id="btn-topbar-tutorials" data-tour="topbar-help" title="Abrir Centro de Tutoriales y Guías">
+            <span>? Tutoriales y Guías</span>
+          </button>
           <div class="sidebar-user-box sx-cb4589" id="topbar-user-box">
             <div class="sidebar-user-info">
               <span class="sidebar-user-group" id="topbar-user-group"></span>

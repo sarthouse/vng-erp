@@ -58,14 +58,14 @@ export class PosService {
   resolveConsumidorFinal() {
     const all = this.contactoRepo.query().where('es_cliente', 1).orderBy('id', 'ASC').all();
     const cf = all.find(c => /consumidor\s+final/i.test(c.nombre || ''))
-      || all.find(c => c.condicion_iva === CONDICIONES_IVA.CONSUMIDOR_FINAL)
+      || all.find(c => /consumidor[_\s]final/i.test(c.condicion_iva || ''))
       || all[0];
     if (cf) return cf;
 
     const id = this.contactoRepo.create({
       nombre: 'Consumidor Final',
       tipo: 'persona',
-      condicion_iva: CONDICIONES_IVA.CONSUMIDOR_FINAL,
+      condicion_iva: 'Consumidor Final',
       es_cliente: 1,
       es_proveedor: 0,
     });

@@ -9,385 +9,155 @@ import { requirePasswordConfirmation } from '../../../middlewares/security.js';
 import { generateCuentaCorrientePdf } from '../print/cuentaCorrientePdfService.js';
 import { generateTesoreriaPdf } from '../print/tesoreriaPdfService.js';
 import { getEmpresaConfig } from '../../base/services/configService.js';
-import { json, parseBody, handlePdfPrint } from '../../../routes/http.js';
+import { handlePdfPrint, createRouter, orNotFound } from '../../../routes/http.js';
 
-export async function handleTesoreriaRoutes(req, res, pathname, user) {
-  if (pathname === '/api/print/cuenta-corriente-pdf' && req.method === 'POST') {
+const router = createRouter()
+  .post('/api/print/cuenta-corriente-pdf', async ({ req, res }) => {
     await handlePdfPrint(req, res, generateCuentaCorrientePdf, b => `CuentaCorriente_${b.contacto?.nombre || b.contacto?.id || 'contacto'}.pdf`, getEmpresaConfig);
-    return true;
-  }
-  if (pathname === '/api/print/tesoreria-pdf' && req.method === 'POST') {
+  })
+  .post('/api/print/tesoreria-pdf', async ({ req, res }) => {
     await handlePdfPrint(req, res, generateTesoreriaPdf, b => `${b.letra || 'TES'}_${b.doc?.numero || b.doc?.id || 'comprobante'}.pdf`, getEmpresaConfig);
-    return true;
-  }
-  if (pathname === '/api/tesoreria/cuentas' && req.method === 'GET') {
-    json(res, 200, tesSvc.listCuentas());
-    return true;
-  }
-  if (pathname === '/api/tesoreria/cuentas' && req.method === 'POST') {
-    try { json(res, 201, { id: tesSvc.createCuenta(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const ctaAjusteMatch = pathname.match(/^\/api\/tesoreria\/cuentas\/(\d+)\/ajuste$/);
-  if (ctaAjusteMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'ajustar saldo de cuenta' })) return true;
-      json(res, 201, tesSvc.ajustarSaldoCuenta(Number(ctaAjusteMatch[1]), b));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const ctaMatch = pathname.match(/^\/api\/tesoreria\/cuentas\/(\d+)$/);
-  if (ctaMatch && req.method === 'PUT') {
-    if (!tesSvc.updateCuenta(Number(ctaMatch[1]), await parseBody(req))) json(res, 404, { error: 'Cuenta no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (ctaMatch && req.method === 'DELETE') {
-    tesSvc.deleteCuenta(Number(ctaMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  })
 
-  if (pathname === '/api/tesoreria/pagos' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, tesSvc.listPagos({ cuenta_id: qs.get('cuenta_id') || undefined, proveedor_id: qs.get('proveedor_id') || undefined }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/pagos' && req.method === 'POST') {
-    try { json(res, 201, { id: tesSvc.createPago(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const pagoConfMatch = pathname.match(/^\/api\/tesoreria\/pagos\/(\d+)\/confirmar$/);
-  if (pagoConfMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req).catch(() => ({}));
-      if (!tesSvc.confirmarPago(Number(pagoConfMatch[1]), b, user)) json(res, 404, { error: 'Pago no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const pagoArchMatch = pathname.match(/^\/api\/tesoreria\/pagos\/(\d+)\/archivar$/);
-  if (pagoArchMatch && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    if (!tesSvc.archivarPago(Number(pagoArchMatch[1]), b.archivado !== false, user)) json(res, 404, { error: 'Pago no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const pagoAnulMatch = pathname.match(/^\/api\/tesoreria\/pagos\/(\d+)\/anular$/);
-  if (pagoAnulMatch && req.method === 'POST') {
-    try {
-      if (!tesSvc.anularPago(Number(pagoAnulMatch[1]), user)) json(res, 404, { error: 'Pago no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const pagoMatch = pathname.match(/^\/api\/tesoreria\/pagos\/(\d+)$/);
-  if (pagoMatch && req.method === 'GET') {
-    const data = tesSvc.getPagoById(Number(pagoMatch[1]));
-    if (!data) { json(res, 404, { error: 'Pago no encontrado' }); return true; }
-    json(res, 200, data);
-    return true;
-  }
-  if (pagoMatch && req.method === 'DELETE') {
-    tesSvc.deletePago(Number(pagoMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  // --- CUENTAS ---
+  .get('/api/tesoreria/cuentas', () => tesSvc.listCuentas())
+  .post('/api/tesoreria/cuentas', ({ body }) => ({ id: tesSvc.createCuenta(body) }))
+  .post('/api/tesoreria/cuentas/:id/ajuste', ({ req, res, params, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'ajustar saldo de cuenta' })) return;
+    return tesSvc.ajustarSaldoCuenta(Number(params.id), body);
+  })
+  .put('/api/tesoreria/cuentas/:id', ({ params, body }) => { orNotFound(tesSvc.updateCuenta(Number(params.id), body), 'Cuenta no encontrada'); return { ok: true }; })
+  .del('/api/tesoreria/cuentas/:id', ({ params }) => { tesSvc.deleteCuenta(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/tesoreria/cobros' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, tesSvc.listCobros({ cuenta_id: qs.get('cuenta_id') || undefined, cliente_id: qs.get('cliente_id') || undefined }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/cobros' && req.method === 'POST') {
-    try { json(res, 201, { id: tesSvc.createCobro(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const cobroConfMatch = pathname.match(/^\/api\/tesoreria\/cobros\/(\d+)\/confirmar$/);
-  if (cobroConfMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req).catch(() => ({}));
-      if (!tesSvc.confirmarCobro(Number(cobroConfMatch[1]), b, user)) json(res, 404, { error: 'Cobro no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const cobroArchMatch = pathname.match(/^\/api\/tesoreria\/cobros\/(\d+)\/archivar$/);
-  if (cobroArchMatch && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    if (!tesSvc.archivarCobro(Number(cobroArchMatch[1]), b.archivado !== false, user)) json(res, 404, { error: 'Cobro no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const cobroAnulMatch = pathname.match(/^\/api\/tesoreria\/cobros\/(\d+)\/anular$/);
-  if (cobroAnulMatch && req.method === 'POST') {
-    try {
-      if (!tesSvc.anularCobro(Number(cobroAnulMatch[1]), user)) json(res, 404, { error: 'Cobro no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const cobroMatch = pathname.match(/^\/api\/tesoreria\/cobros\/(\d+)$/);
-  if (cobroMatch && req.method === 'GET') {
-    const data = tesSvc.getCobroById(Number(cobroMatch[1]));
-    if (!data) { json(res, 404, { error: 'Cobro no encontrado' }); return true; }
-    json(res, 200, data);
-    return true;
-  }
-  if (cobroMatch && req.method === 'DELETE') {
-    tesSvc.deleteCobro(Number(cobroMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  // --- PAGOS ---
+  .post('/api/tesoreria/pagos/:id/confirmar', ({ params, body, user }) => {
+    orNotFound(tesSvc.confirmarPago(Number(params.id), body || {}, user), 'Pago no encontrado');
+    return { ok: true };
+  }, { status: 200 })
+  .post('/api/tesoreria/pagos/:id/archivar', ({ params, body, user }) => {
+    orNotFound(tesSvc.archivarPago(Number(params.id), body?.archivado !== false, user), 'Pago no encontrado');
+    return { ok: true };
+  }, { status: 200 })
+  .post('/api/tesoreria/pagos/:id/anular', ({ params, user }) => {
+    orNotFound(tesSvc.anularPago(Number(params.id), user), 'Pago no encontrado');
+    return { ok: true };
+  }, { status: 200 })
+  .get('/api/tesoreria/pagos/:id', ({ params }) => orNotFound(tesSvc.getPagoById(Number(params.id)), 'Pago no encontrado'))
+  .del('/api/tesoreria/pagos/:id', ({ params }) => { tesSvc.deletePago(Number(params.id)); return { ok: true }; })
+  .get('/api/tesoreria/pagos', ({ query }) => tesSvc.listPagos({ cuenta_id: query.get('cuenta_id') || undefined, proveedor_id: query.get('proveedor_id') || undefined }))
+  .post('/api/tesoreria/pagos', ({ body, user }) => ({ id: tesSvc.createPago(body, user) }))
 
-  if (pathname === '/api/tesoreria/flujo-caja' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, tesSvc.getFlujoCaja({
-      desde: qs.get('desde') || undefined,
-      hasta: qs.get('hasta') || undefined,
-      cuenta_id: qs.get('cuenta_id') || undefined,
-      granularidad: qs.get('granularidad') || 'semana',
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/flujo-matriz' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, tesSvc.getFlujoMatriz({
-      granularidad: qs.get('granularidad') || 'semana',
-      hist_periodos: qs.get('hist') ? Number(qs.get('hist')) : 4,
-      proy_periodos: qs.get('proy') ? Number(qs.get('proy')) : 6,
-      cuenta_id: qs.get('cuenta_id') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/flujo-operativo' && req.method === 'GET') {
-    json(res, 200, tesSvc.getFlujoOperativo());
-    return true;
-  }
-  if (pathname === '/api/tesoreria/flujo-proyectado' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, tesSvc.getFlujoProyectado({
-      desde: qs.get('desde') || undefined,
-      hasta: qs.get('hasta') || undefined,
-      dias: qs.get('dias') ? Number(qs.get('dias')) : undefined,
-      meses: qs.get('meses') ? Number(qs.get('meses')) : undefined,
-      cuenta_id: qs.get('cuenta_id') || undefined,
-      granularidad: qs.get('granularidad') || 'semana',
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/proyecciones' && req.method === 'GET') {
-    json(res, 200, tesSvc.listProyecciones());
-    return true;
-  }
-  if (pathname === '/api/tesoreria/proyecciones' && req.method === 'POST') {
-    try { json(res, 201, { id: tesSvc.createProyeccion(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const proyMatch = pathname.match(/^\/api\/tesoreria\/proyecciones\/(\d+)$/);
-  if (proyMatch && req.method === 'PUT') {
-    try {
-      if (!tesSvc.updateProyeccion(Number(proyMatch[1]), await parseBody(req))) json(res, 404, { error: 'Proyección no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (proyMatch && req.method === 'DELETE') {
-    tesSvc.deleteProyeccion(Number(proyMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
-  if (pathname === '/api/tesoreria/asientos' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, asientoSvc.listAsientos({
-      diario_id: qs.get('diario_id') || undefined,
-      estado: qs.get('estado') || undefined,
-      desde: qs.get('desde') || undefined,
-      hasta: qs.get('hasta') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/asientos' && req.method === 'POST') {
-    try { json(res, 201, { id: asientoSvc.createAsiento(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const revMatch = pathname.match(/^\/api\/tesoreria\/asientos\/(\d+)\/revertir$/);
-  if (revMatch && req.method === 'POST') {
-    try { json(res, 201, { id: asientoSvc.revertirAsiento(Number(revMatch[1]), await parseBody(req).catch(() => ({}))) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/tesoreria/balance' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, asientoSvc.getBalanceSumasYSaldos({
-      desde: qs.get('desde') || undefined,
-      hasta: qs.get('hasta') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/libro-mayor' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, asientoSvc.getLibroMayor({
-      plan_cuenta_id: qs.get('plan_cuenta_id') || undefined,
-      desde: qs.get('desde') || undefined,
-      hasta: qs.get('hasta') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/estado-resultados' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, asientoSvc.getEstadoResultados({
-      desde: qs.get('desde') || undefined,
-      hasta: qs.get('hasta') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/plan-cuentas/plantillas' && req.method === 'GET') {
-    json(res, 200, listPlanCuentasTemplates());
-    return true;
-  }
-  if (pathname === '/api/tesoreria/plan-cuentas/aplicar-plantilla' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      json(res, 200, applyPlanCuentasTemplate(db, b.plantilla_id));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/tesoreria/plan-cuentas' && req.method === 'GET') {
-    json(res, 200, asientoSvc.planCuentaRepo.findAll());
-    return true;
-  }
-  if (pathname === '/api/tesoreria/plan-cuentas' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      asientoSvc.planCuentaRepo.validate(b);
-      json(res, 201, { id: asientoSvc.planCuentaRepo.create(b) });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const pcMatch = pathname.match(/^\/api\/tesoreria\/plan-cuentas\/(\d+)$/);
-  if (pcMatch && req.method === 'PUT') {
-    try {
-      const b = await parseBody(req);
-      asientoSvc.planCuentaRepo.validate(b, { partial: true });
-      const ok = asientoSvc.planCuentaRepo.update(Number(pcMatch[1]), b);
-      if (!ok) json(res, 404, { error: 'Cuenta contable no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/tesoreria/diarios' && req.method === 'GET') {
-    json(res, 200, asientoSvc.diarioRepo.findAll());
-    return true;
-  }
-  if (pathname === '/api/tesoreria/diarios' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      asientoSvc.diarioRepo.validate(b);
-      json(res, 201, { id: asientoSvc.diarioRepo.create(b) });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const diarioMatch = pathname.match(/^\/api\/tesoreria\/diarios\/(\d+)$/);
-  if (diarioMatch && req.method === 'PUT') {
-    try {
-      const b = await parseBody(req);
-      asientoSvc.diarioRepo.validate(b, { partial: true });
-      const ok = asientoSvc.diarioRepo.update(Number(diarioMatch[1]), b);
-      if (!ok) json(res, 404, { error: 'Diario contable no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/dashboard' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, tesSvc.getDashboardSummary({
-      periodo: qs.get('periodo') || 'mes',
-      desde: qs.get('desde') || '',
-      hasta: qs.get('hasta') || '',
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/transferencias' && req.method === 'POST') {
-    try { json(res, 201, { id: tesSvc.createTransferencia(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
+  // --- COBROS ---
+  .post('/api/tesoreria/cobros/:id/confirmar', ({ params, body, user }) => {
+    orNotFound(tesSvc.confirmarCobro(Number(params.id), body || {}, user), 'Cobro no encontrado');
+    return { ok: true };
+  }, { status: 200 })
+  .post('/api/tesoreria/cobros/:id/archivar', ({ params, body, user }) => {
+    orNotFound(tesSvc.archivarCobro(Number(params.id), body?.archivado !== false, user), 'Cobro no encontrado');
+    return { ok: true };
+  }, { status: 200 })
+  .post('/api/tesoreria/cobros/:id/anular', ({ params, user }) => {
+    orNotFound(tesSvc.anularCobro(Number(params.id), user), 'Cobro no encontrado');
+    return { ok: true };
+  }, { status: 200 })
+  .get('/api/tesoreria/cobros/:id', ({ params }) => orNotFound(tesSvc.getCobroById(Number(params.id)), 'Cobro no encontrado'))
+  .del('/api/tesoreria/cobros/:id', ({ params }) => { tesSvc.deleteCobro(Number(params.id)); return { ok: true }; })
+  .get('/api/tesoreria/cobros', ({ query }) => tesSvc.listCobros({ cuenta_id: query.get('cuenta_id') || undefined, cliente_id: query.get('cliente_id') || undefined }))
+  .post('/api/tesoreria/cobros', ({ body, user }) => ({ id: tesSvc.createCobro(body, user) }))
 
-  if (pathname === '/api/tesoreria/cheques' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, chequeSvc.listCheques({
-      origen: qs.get('origen') || undefined,
-      modalidad: qs.get('modalidad') || undefined,
-      estado: qs.get('estado') || undefined,
-      vencimiento_desde: qs.get('vencimiento_desde') || undefined,
-      vencimiento_hasta: qs.get('vencimiento_hasta') || undefined,
-      search: qs.get('search') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/cheques' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      const id = chequeSvc.registrarChequeTercero({ ...b, generar_asiento: b.generar_asiento === true }, user);
-      json(res, 201, { id });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const chequeMatch = pathname.match(/^\/api\/tesoreria\/cheques\/(\d+)$/);
-  if (chequeMatch && req.method === 'GET') {
-    const ch = chequeSvc.getChequeById(Number(chequeMatch[1]));
-    if (!ch) json(res, 404, { error: 'Cheque no encontrado' });
-    else json(res, 200, ch);
-    return true;
-  }
-  const chequeActMatch = pathname.match(/^\/api\/tesoreria\/cheques\/(\d+)\/(depositar|acreditar|debitar|rechazar)$/);
-  if (chequeActMatch && req.method === 'POST') {
-    const id = Number(chequeActMatch[1]);
-    const act = chequeActMatch[2];
-    try {
-      const b = await parseBody(req).catch(() => ({}));
-      let out = null;
-      if (act === 'depositar') out = chequeSvc.depositarCheque(id, b);
-      else if (act === 'acreditar') out = chequeSvc.acreditarChequeDepositado(id, b);
-      else if (act === 'debitar') out = chequeSvc.debitarCheque(id, b);
-      else if (act === 'rechazar') out = chequeSvc.rechazarCheque(id, b);
-      json(res, 200, out);
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  if (pathname === '/api/monedas' && req.method === 'GET') {
-    json(res, 200, MONEDAS_AR);
-    return true;
-  }
-  if (pathname === '/api/contabilidad/cotizaciones' && req.method === 'GET') {
-    const urlObj = new URL(req.url, 'http://localhost');
-    json(res, 200, contAvSvc.listCotizaciones({ moneda: urlObj.searchParams.get('moneda') || undefined }));
-    return true;
-  }
-  if (pathname === '/api/contabilidad/cotizaciones/vigente' && req.method === 'GET') {
-    const urlObj = new URL(req.url, 'http://localhost');
-    const moneda = urlObj.searchParams.get('moneda') || 'ARS';
-    const fecha = urlObj.searchParams.get('fecha') || '';
-    json(res, 200, { moneda, fecha, cotizacion: contAvSvc.getCotizacionVigente(moneda, fecha) });
-    return true;
-  }
-  if (pathname === '/api/contabilidad/cotizaciones' && req.method === 'POST') {
-    try {
-      const id = contAvSvc.upsertCotizacion(await parseBody(req));
-      json(res, 201, { id });
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  return false;
-}
+  // --- FLUJOS Y PROYECCIONES ---
+  .get('/api/tesoreria/flujo-caja', ({ query }) => tesSvc.getFlujoCaja({
+    desde: query.get('desde') || undefined,
+    hasta: query.get('hasta') || undefined,
+    cuenta_id: query.get('cuenta_id') || undefined,
+    granularidad: query.get('granularidad') || 'semana',
+  }))
+  .get('/api/tesoreria/flujo-matriz', ({ query }) => tesSvc.getFlujoMatriz({
+    granularidad: query.get('granularidad') || 'semana',
+    hist_periodos: query.get('hist') ? Number(query.get('hist')) : 4,
+    proy_periodos: query.get('proy') ? Number(query.get('proy')) : 6,
+    cuenta_id: query.get('cuenta_id') || undefined,
+  }))
+  .get('/api/tesoreria/flujo-operativo', () => tesSvc.getFlujoOperativo())
+  .get('/api/tesoreria/flujo-proyectado', ({ query }) => tesSvc.getFlujoProyectado({
+    desde: query.get('desde') || undefined,
+    hasta: query.get('hasta') || undefined,
+    dias: query.get('dias') ? Number(query.get('dias')) : undefined,
+    meses: query.get('meses') ? Number(query.get('meses')) : undefined,
+    cuenta_id: query.get('cuenta_id') || undefined,
+    granularidad: query.get('granularidad') || 'semana',
+  }))
+  .get('/api/tesoreria/proyecciones', () => tesSvc.listProyecciones())
+  .post('/api/tesoreria/proyecciones', ({ body }) => ({ id: tesSvc.createProyeccion(body) }))
+  .put('/api/tesoreria/proyecciones/:id', ({ params, body }) => { orNotFound(tesSvc.updateProyeccion(Number(params.id), body), 'Proyección no encontrada'); return { ok: true }; })
+  .del('/api/tesoreria/proyecciones/:id', ({ params }) => { tesSvc.deleteProyeccion(Number(params.id)); return { ok: true }; })
+
+  // --- CONTABILIDAD / ASIENTOS / PLAN CUENTAS / DIARIOS ---
+  .post('/api/tesoreria/asientos/:id/revertir', ({ params, body }) => ({ id: asientoSvc.revertirAsiento(Number(params.id), body || {}) }))
+  .get('/api/tesoreria/asientos', ({ query }) => asientoSvc.listAsientos({
+    diario_id: query.get('diario_id') || undefined,
+    estado: query.get('estado') || undefined,
+    desde: query.get('desde') || undefined,
+    hasta: query.get('hasta') || undefined,
+  }))
+  .post('/api/tesoreria/asientos', ({ body }) => ({ id: asientoSvc.createAsiento(body) }))
+  .get('/api/tesoreria/balance', ({ query }) => asientoSvc.getBalanceSumasYSaldos({ desde: query.get('desde') || undefined, hasta: query.get('hasta') || undefined }))
+  .get('/api/tesoreria/libro-mayor', ({ query }) => asientoSvc.getLibroMayor({
+    plan_cuenta_id: query.get('plan_cuenta_id') || undefined,
+    desde: query.get('desde') || undefined,
+    hasta: query.get('hasta') || undefined,
+  }))
+  .get('/api/tesoreria/estado-resultados', ({ query }) => asientoSvc.getEstadoResultados({ desde: query.get('desde') || undefined, hasta: query.get('hasta') || undefined }))
+
+  .get('/api/tesoreria/plan-cuentas/plantillas', () => listPlanCuentasTemplates())
+  .post('/api/tesoreria/plan-cuentas/aplicar-plantilla', ({ body }) => applyPlanCuentasTemplate(db, body.plantilla_id), { status: 200 })
+  .get('/api/tesoreria/plan-cuentas', () => asientoSvc.planCuentaRepo.findAll())
+  .post('/api/tesoreria/plan-cuentas', ({ body }) => { asientoSvc.planCuentaRepo.validate(body); return { id: asientoSvc.planCuentaRepo.create(body) }; })
+  .put('/api/tesoreria/plan-cuentas/:id', ({ params, body }) => {
+    asientoSvc.planCuentaRepo.validate(body, { partial: true });
+    orNotFound(asientoSvc.planCuentaRepo.update(Number(params.id), body), 'Cuenta contable no encontrada');
+    return { ok: true };
+  })
+  .get('/api/tesoreria/diarios', () => asientoSvc.diarioRepo.findAll())
+  .post('/api/tesoreria/diarios', ({ body }) => { asientoSvc.diarioRepo.validate(body); return { id: asientoSvc.diarioRepo.create(body) }; })
+  .put('/api/tesoreria/diarios/:id', ({ params, body }) => {
+    asientoSvc.diarioRepo.validate(body, { partial: true });
+    orNotFound(asientoSvc.diarioRepo.update(Number(params.id), body), 'Diario contable no encontrado');
+    return { ok: true };
+  })
+
+  .get('/api/dashboard', ({ query }) => tesSvc.getDashboardSummary({
+    periodo: query.get('periodo') || 'mes',
+    desde: query.get('desde') || '',
+    hasta: query.get('hasta') || '',
+  }))
+  .post('/api/tesoreria/transferencias', ({ body }) => ({ id: tesSvc.createTransferencia(body) }))
+
+  // --- CHEQUES ---
+  .post('/api/tesoreria/cheques/:id/depositar', ({ params, body }) => chequeSvc.depositarCheque(Number(params.id), body || {}), { status: 200 })
+  .post('/api/tesoreria/cheques/:id/acreditar', ({ params, body }) => chequeSvc.acreditarChequeDepositado(Number(params.id), body || {}), { status: 200 })
+  .post('/api/tesoreria/cheques/:id/debitar', ({ params, body }) => chequeSvc.debitarCheque(Number(params.id), body || {}), { status: 200 })
+  .post('/api/tesoreria/cheques/:id/rechazar', ({ params, body }) => chequeSvc.rechazarCheque(Number(params.id), body || {}), { status: 200 })
+  .get('/api/tesoreria/cheques/:id', ({ params }) => orNotFound(chequeSvc.getChequeById(Number(params.id)), 'Cheque no encontrado'))
+  .get('/api/tesoreria/cheques', ({ query }) => chequeSvc.listCheques({
+    origen: query.get('origen') || undefined,
+    modalidad: query.get('modalidad') || undefined,
+    estado: query.get('estado') || undefined,
+    vencimiento_desde: query.get('vencimiento_desde') || undefined,
+    vencimiento_hasta: query.get('vencimiento_hasta') || undefined,
+    search: query.get('search') || undefined,
+  }))
+  .post('/api/tesoreria/cheques', ({ body, user }) => ({
+    id: chequeSvc.registrarChequeTercero({ ...body, generar_asiento: body.generar_asiento === true }, user),
+  }))
+
+  .get('/api/monedas', () => MONEDAS_AR)
+  .get('/api/contabilidad/cotizaciones/vigente', ({ query }) => {
+    const moneda = query.get('moneda') || 'ARS';
+    const fecha = query.get('fecha') || '';
+    return { moneda, fecha, cotizacion: contAvSvc.getCotizacionVigente(moneda, fecha) };
+  })
+  .get('/api/contabilidad/cotizaciones', ({ query }) => contAvSvc.listCotizaciones({ moneda: query.get('moneda') || undefined }))
+  .post('/api/contabilidad/cotizaciones', ({ body }) => ({ id: contAvSvc.upsertCotizacion(body) }));
+
+export const handleTesoreriaRoutes = router.handler();

@@ -72,3 +72,106 @@ export async function handlePdfPrint(req, res, generatorFn, getFilename, getEmpr
     json(res, 400, { error: e.message });
   }
 }
+
+export function sendPdf(res, pdfBuf, filename = 'documento.pdf') {
+  const safeName = String(filename || 'documento.pdf').replace(/[^a-zA-Z0-9_.-]+/g, '_');
+  res.writeHead(200, {
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `inline; filename="${safeName}"`,
+    'Content-Length': pdfBuf.length,
+  });
+  res.end(pdfBuf);
+}
+
+export function sendCsv(res, csvText, filename = 'datos.csv') {
+  const safeName = String(filename || 'datos.csv').replace(/[^a-zA-Z0-9_.-]+/g, '_');
+  res.writeHead(200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${safeName}"`,
+  });
+  res.end(csvText);
+}
+
+export function orNotFound(val, message = 'Recurso no encontrado') {
+  if (val === null || val === undefined || val === false) {
+    const err = new Error(message);
+    err.status = 404;
+    throw err;
+  }
+  return val;
+}
+
+function compilePattern(pattern) {
+  if (pattern instanceof RegExp) return { regex: pattern, keys: [] };
+  const keys = [];
+  const escaped = String(pattern).replace(/\/:([a-zA-Z0-9_]+)/g, (_, k) => {
+    keys.push(k);
+    return '/([^/]+)';
+  });
+  return { regex: new RegExp(`^${escaped}$`), keys };
+}
+
+/**
+ * Micro-router declarativo sin dependencias: centraliza params, query, parseBody, 404 y try/catch.
+ */
+export function createRouter() {
+  const routes = [];
+
+  const add = (methods, pattern, fn, opts = {}) => {
+    const methodSet = new Set(Array.isArray(methods) ? methods : [methods]);
+    const { regex, keys } = compilePattern(pattern);
+    routes.push({ methods: methodSet, regex, keys, fn, status: opts.status || 200, maxBytes: opts.maxBytes || 2e6 });
+    return router;
+  };
+
+  const router = {
+    get: (p, fn, opts) => add('GET', p, fn, opts),
+    post: (p, fn, opts) => add('POST', p, fn, { status: 201, ...opts }),
+    put: (p, fn, opts) => add(['PUT', 'PATCH'], p, fn, opts),
+    del: (p, fn, opts) => add('DELETE', p, fn, opts),
+    handler() {
+      return async (req, res, pathname, user = null) => {
+        for (const r of routes) {
+          if (!r.methods.has(req.method)) continue;
+          const m = pathname.match(r.regex);
+          if (!m) continue;
+          try {
+            const params = {};
+            r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
+            const query = new URL(req.url, 'http://localhost').searchParams;
+            const hasBody = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH';
+            const body = hasBody ? await parseBody(req, r.maxBytes) : {};
+            const result = await r.fn({ req, res, pathname, user, params, query, body });
+            if (result !== undefined && !res.writableEnded) {
+              json(res, r.status, result);
+            }
+          } catch (e) {
+            if (!res.writableEnded) json(res, e.status || 400, { error: e.message });
+          }
+          return true;
+        }
+        return false;
+      };
+    },
+  };
+  return router;
+}
+
+/** Registra las 5 rutas CRUD estándar sobre un `createRouter()`. */
+export function mountCrud(router, basePath, { list, get, create, update, remove, notFoundMsg = 'No encontrado' }) {
+  if (list) router.get(basePath, ({ query, user }) => list(query, user));
+  if (create) router.post(basePath, ({ body, user }) => ({ id: create(body, user) }));
+  if (get) router.get(`${basePath}/:id`, ({ params }) => orNotFound(get(Number(params.id)), notFoundMsg));
+  if (update) {
+    router.put(`${basePath}/:id`, ({ params, body, user }) => {
+      orNotFound(update(Number(params.id), body, user), notFoundMsg);
+      return { ok: true };
+    });
+  }
+  if (remove) {
+    router.del(`${basePath}/:id`, ({ params }) => {
+      orNotFound(remove(Number(params.id)), notFoundMsg);
+      return { ok: true };
+    });
+  }
+}

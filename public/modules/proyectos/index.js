@@ -26,10 +26,10 @@ export function registerProyectosFrontend(registry, addRoute) {
   addRoute('/proyectos/expedientes', guard(() => renderExpedientesView()), 'proyectos.ver');
   addRoute('/proyectos/contratos', guard(() => renderContratosView()), 'proyectos.ver');
   addRoute('/proyectos/archivos', guard(() => renderArchivosView()), 'proyectos.ver');
-  addRoute(/^\/proyectos\/(\d+)$/, guard(([, id]) => renderProyectoDetalleView(id)), 'proyectos.ver');
+  addRoute('/proyectos/:id', guard((_container, { id }) => renderProyectoDetalleView(id)), 'proyectos.ver');
   addRoute('/mi-dia', guard(() => renderMiDiaView()), 'proyectos.ver');
   // Portal público de firma electrónica (Ley 25.506)
-  addRoute(/^\/firmar\/([a-f0-9]{16,128})$/i, ([, token]) => renderFirmarPublicView(document.getElementById('app-view'), token));
+  addRoute('/firmar/:token', (container, { token }) => renderFirmarPublicView(container || document.getElementById('app-view'), token));
   // Retrocompatibilidad: /tareas sigue disponible sin exigir permiso proyectos.ver
   addRoute('/tareas', renderTareasView);
 }

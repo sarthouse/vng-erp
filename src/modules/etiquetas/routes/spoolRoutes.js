@@ -1,4 +1,4 @@
-import { json, parseBody } from '../../../routes/http.js';
+import { createRouter, sendPdf } from '../../../routes/http.js';
 import {
   listImpresoras,
   saveImpresora,
@@ -12,102 +12,39 @@ import {
   testImpresoraSpool,
 } from '../services/printSpoolService.js';
 
-export async function handleSpoolRoutes(req, res, pathname, user = null) {
-  if (!pathname.startsWith('/api/spool')) return false;
+const router = createRouter();
 
-  const send = (status, data) => {
-    json(res, status, data);
-    return true;
-  };
+router.get('/api/spool/impresoras/sistema', () => detectarImpresorasSistema());
+router.get('/api/spool/impresoras', ({ query }) => listImpresoras({
+  rol: query.get('rol') || null,
+  incluir_inactivas: query.get('incluir_inactivas') === '1',
+}));
+router.post('/api/spool/impresoras', ({ body, user }) => saveImpresora(body, user));
+router.put('/api/spool/impresoras/:id', ({ params, body, user }) => saveImpresora({ ...body, id: Number(params.id) }, user));
+router.del('/api/spool/impresoras/:id', ({ params, user }) => deleteImpresora(Number(params.id), user));
+router.post('/api/spool/impresoras/:id/test', ({ params, user }) => testImpresoraSpool(Number(params.id), user), { status: 200 });
 
-  try {
-    const urlObj = new URL(req.url, 'http://localhost');
+router.get('/api/spool/jobs', ({ query }) => listPrintJobs({
+  estado: query.get('estado') || null,
+  impresora_id: Number(query.get('impresora_id')) || null,
+  limit: Number(query.get('limit')) || 50,
+}));
+router.post('/api/spool/jobs/:id/reintentar', ({ params, user }) => reintentarPrintJob(Number(params.id), user), { status: 200 });
+router.post('/api/spool/jobs/:id/cancelar', ({ params, user }) => cancelarPrintJob(Number(params.id), user), { status: 200 });
 
-    if (pathname === '/api/spool/impresoras/sistema' && req.method === 'GET') {
-      return send(200, await detectarImpresorasSistema());
-    }
+router.post('/api/spool/imprimir-etiquetas', async ({ body, user, res }) => {
+  const resSpool = await imprimirEtiquetasSpool(body, user);
+  if (resSpool.pdf_buffer) { sendPdf(res, resSpool.pdf_buffer, 'etiquetas.pdf'); return; }
+  return resSpool;
+}, { status: 200 });
 
-    if (pathname === '/api/spool/impresoras' && req.method === 'GET') {
-      const rol = urlObj.searchParams.get('rol') || null;
-      const incluirInactivas = urlObj.searchParams.get('incluir_inactivas') === '1';
-      return send(200, listImpresoras({ rol, incluir_inactivas: incluirInactivas }));
-    }
-
-    if (pathname === '/api/spool/impresoras' && req.method === 'POST') {
-      const b = await parseBody(req);
-      return send(201, saveImpresora(b, user));
-    }
-
-    const impMatch = pathname.match(/^\/api\/spool\/impresoras\/(\d+)$/);
-    if (impMatch) {
-      const id = Number(impMatch[1]);
-      if (req.method === 'PUT') {
-        const b = await parseBody(req);
-        return send(200, saveImpresora({ ...b, id }, user));
-      }
-      if (req.method === 'DELETE') {
-        return send(200, deleteImpresora(id, user));
-      }
-    }
-
-    const testMatch = pathname.match(/^\/api\/spool\/impresoras\/(\d+)\/test$/);
-    if (testMatch && req.method === 'POST') {
-      return send(200, await testImpresoraSpool(Number(testMatch[1]), user));
-    }
-
-    if (pathname === '/api/spool/jobs' && req.method === 'GET') {
-      return send(200, listPrintJobs({
-        estado: urlObj.searchParams.get('estado') || null,
-        impresora_id: Number(urlObj.searchParams.get('impresora_id')) || null,
-        limit: Number(urlObj.searchParams.get('limit')) || 50,
-      }));
-    }
-
-    const retryMatch = pathname.match(/^\/api\/spool\/jobs\/(\d+)\/reintentar$/);
-    if (retryMatch && req.method === 'POST') {
-      return send(200, await reintentarPrintJob(Number(retryMatch[1]), user));
-    }
-
-    const cancelMatch = pathname.match(/^\/api\/spool\/jobs\/(\d+)\/cancelar$/);
-    if (cancelMatch && req.method === 'POST') {
-      return send(200, cancelarPrintJob(Number(cancelMatch[1]), user));
-    }
-
-    if (pathname === '/api/spool/imprimir-etiquetas' && req.method === 'POST') {
-      const b = await parseBody(req);
-      const resSpool = await imprimirEtiquetasSpool(b, user);
-      if (resSpool.pdf_buffer) {
-        res.writeHead(200, {
-          'Content-Type': 'application/pdf',
-          'Content-Disposition': 'inline; filename="etiquetas.pdf"',
-          'Content-Length': resSpool.pdf_buffer.length,
-          'Cache-Control': 'no-store',
-        });
-        res.end(resSpool.pdf_buffer);
-        return true;
-      }
-      return send(200, resSpool);
-    }
-
-    const ticketMatch = pathname.match(/^\/api\/spool\/imprimir-ticket\/(\d+)$/);
-    if (ticketMatch && req.method === 'POST') {
-      const b = await parseBody(req).catch(() => ({}));
-      const resSpool = await imprimirTicketVentaSpool(Number(ticketMatch[1]), b, user);
-      if (resSpool.pdf_buffer && (!resSpool.transport || resSpool.transport.mode === 'browser')) {
-        res.writeHead(200, {
-          'Content-Type': 'application/pdf',
-          'Content-Disposition': `inline; filename="ticket_${ticketMatch[1]}.pdf"`,
-          'Content-Length': resSpool.pdf_buffer.length,
-          'Cache-Control': 'no-store',
-        });
-        res.end(resSpool.pdf_buffer);
-        return true;
-      }
-      return send(200, { ...resSpool, pdf_buffer: undefined });
-    }
-
-    return send(404, { error: 'Endpoint de spool no encontrado' });
-  } catch (err) {
-    return send(err.status || 400, { error: err.message });
+router.post('/api/spool/imprimir-ticket/:id', async ({ params, body, user, res }) => {
+  const resSpool = await imprimirTicketVentaSpool(Number(params.id), body || {}, user);
+  if (resSpool.pdf_buffer && (!resSpool.transport || resSpool.transport.mode === 'browser')) {
+    sendPdf(res, resSpool.pdf_buffer, `ticket_${params.id}.pdf`);
+    return;
   }
-}
+  return { ...resSpool, pdf_buffer: undefined };
+}, { status: 200 });
+
+export const handleSpoolRoutes = router.handler();

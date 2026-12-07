@@ -5,349 +5,157 @@ import * as activoSvc from '../../contabilidad/services/activoFijoService.js';
 import { COMPROBANTES_AR } from '../services/fiscalRules.js';
 import { getPagoById } from '../../tesoreria/services/tesoreriaService.js';
 import { generateRetencionPdf } from '../print/retencionPdfService.js';
+import { getConfig } from '../../base/services/configService.js';
 import { requirePasswordConfirmation } from '../../../middlewares/security.js';
-import { json, parseBody } from '../../../routes/http.js';
+import { json, sendPdf, createRouter, orNotFound, mountCrud } from '../../../routes/http.js';
 
-export async function handleFiscalRoutes(req, res, pathname, user = null) {
-  const qs = new URL(req.url, 'http://localhost').searchParams;
+function sendTxtDownload(res, filename, content) {
+  res.writeHead(200, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store',
+  });
+  res.end(content);
+}
 
-  if (pathname === '/api/fiscal/catalogo' && req.method === 'GET') {
-    json(res, 200, { comprobantes: COMPROBANTES_AR });
-    return true;
-  }
+const router = createRouter()
+  .get('/api/fiscal/catalogo', () => ({ comprobantes: COMPROBANTES_AR }))
+  .get('/api/fiscal/jurisdicciones', () => libroIvaSvc.listJurisdicciones())
 
-  if (pathname === '/api/fiscal/jurisdicciones' && req.method === 'GET') {
-    json(res, 200, libroIvaSvc.listJurisdicciones());
-    return true;
-  }
+  .get('/api/fiscal/padron', ({ query }) => libroIvaSvc.listPadronAlicuotas({
+    cuit: query.get('cuit') || undefined,
+    jurisdiccion_codigo: query.get('jurisdiccion_codigo') || undefined,
+    tipo: query.get('tipo') || undefined,
+  }))
+  .post('/api/fiscal/padron/import', ({ body }) => libroIvaSvc.importPadronCsv(body.contenido || body.text || '', {
+    jurisdiccion_codigo: body.jurisdiccion_codigo || '902',
+    tipo: body.tipo || 'percepcion',
+    origen: body.origen || 'import_padron',
+  }), { status: 200 })
+  .post('/api/fiscal/padron', ({ body }) => ({ id: libroIvaSvc.upsertPadronAlicuota(body) }))
+  .del('/api/fiscal/padron/:id', ({ params }) => { libroIvaSvc.deletePadronAlicuota(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/fiscal/padron' && req.method === 'GET') {
-    json(res, 200, libroIvaSvc.listPadronAlicuotas({
-      cuit: qs.get('cuit') || undefined,
-      jurisdiccion_codigo: qs.get('jurisdiccion_codigo') || undefined,
-      tipo: qs.get('tipo') || undefined,
-    }));
-    return true;
-  }
-
-  if (pathname === '/api/fiscal/padron' && req.method === 'POST') {
-    try {
-      const id = libroIvaSvc.upsertPadronAlicuota(await parseBody(req));
-      json(res, 201, { id });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-
-  if (pathname === '/api/fiscal/padron/import' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      const out = libroIvaSvc.importPadronCsv(b.contenido || b.text || '', {
-        jurisdiccion_codigo: b.jurisdiccion_codigo || '902',
-        tipo: b.tipo || 'percepcion',
-        origen: b.origen || 'import_padron',
-      });
-      json(res, 200, out);
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-
-  const padronDelMatch = pathname.match(/^\/api\/fiscal\/padron\/(\d+)$/);
-  if (padronDelMatch && req.method === 'DELETE') {
-    libroIvaSvc.deletePadronAlicuota(Number(padronDelMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
-
-  if (pathname === '/api/fiscal/sugerir-percepciones' && req.method === 'POST') {
-    try {
-      json(res, 200, libroIvaSvc.sugerirPercepciones(await parseBody(req)));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-
-  if (pathname === '/api/fiscal/libro-iva' && req.method === 'GET') {
-    json(res, 200, libroIvaSvc.getLibroIva({
-      tipo: qs.get('tipo') || 'ventas',
-      desde: qs.get('desde') || '',
-      hasta: qs.get('hasta') || '',
-      incluir_no_fiscales: qs.get('incluir_no_fiscales') === '1',
-    }));
-    return true;
-  }
-
-  if (pathname === '/api/fiscal/libro-iva/export' && req.method === 'GET') {
-    const tipo = qs.get('tipo') || 'ventas';
-    const archivo = qs.get('archivo') || 'cbte';
+  .post('/api/fiscal/sugerir-percepciones', ({ body }) => libroIvaSvc.sugerirPercepciones(body), { status: 200 })
+  .get('/api/fiscal/libro-iva/export', ({ res, query }) => {
     const out = libroIvaSvc.exportLibroIvaTxt({
-      tipo,
-      desde: qs.get('desde') || '',
-      hasta: qs.get('hasta') || '',
+      tipo: query.get('tipo') || 'ventas',
+      desde: query.get('desde') || '',
+      hasta: query.get('hasta') || '',
     });
-    const isAlic = archivo === 'alicuotas';
-    const filename = isAlic ? out.alicuotasFilename : out.cbteFilename;
-    const content = isAlic ? out.alicuotasTxt : out.cbteTxt;
-    res.writeHead(200, {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${filename}"`,
-      'Cache-Control': 'no-store',
-    });
-    res.end(content);
-    return true;
-  }
-
-  if (pathname === '/api/fiscal/libros-auxiliares' && req.method === 'GET') {
-    json(res, 200, libroIvaSvc.getLibroAuxiliar({
-      categoria: qs.get('categoria') || 'percepciones',
-      jurisdiccion_codigo: qs.get('jurisdiccion_codigo') || '',
-      desde: qs.get('desde') || '',
-      hasta: qs.get('hasta') || '',
-    }));
-    return true;
-  }
-
-  if (pathname === '/api/fiscal/libros-auxiliares/sicore' && req.method === 'GET') {
-    const out = libroIvaSvc.exportSicoreTxt({
-      desde: qs.get('desde') || '',
-      hasta: qs.get('hasta') || '',
-    });
-    res.writeHead(200, {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${out.filename}"`,
-      'Cache-Control': 'no-store',
-    });
-    res.end(out.content);
-    return true;
-  }
-
-  if (pathname === '/api/fiscal/libros-auxiliares/sifere' && req.method === 'GET') {
+    const isAlic = (query.get('archivo') || 'cbte') === 'alicuotas';
+    sendTxtDownload(res, isAlic ? out.alicuotasFilename : out.cbteFilename, isAlic ? out.alicuotasTxt : out.cbteTxt);
+  })
+  .get('/api/fiscal/libro-iva', ({ query }) => libroIvaSvc.getLibroIva({
+    tipo: query.get('tipo') || 'ventas',
+    desde: query.get('desde') || '',
+    hasta: query.get('hasta') || '',
+    incluir_no_fiscales: query.get('incluir_no_fiscales') === '1',
+  }))
+  .get('/api/fiscal/libros-auxiliares/sicore', ({ res, query }) => {
+    const out = libroIvaSvc.exportSicoreTxt({ desde: query.get('desde') || '', hasta: query.get('hasta') || '' });
+    sendTxtDownload(res, out.filename, out.content);
+  })
+  .get('/api/fiscal/libros-auxiliares/sifere', ({ res, query }) => {
     const out = libroIvaSvc.exportSifereTxt({
-      categoria: qs.get('categoria') || 'percepciones',
-      desde: qs.get('desde') || '',
-      hasta: qs.get('hasta') || '',
+      categoria: query.get('categoria') || 'percepciones',
+      desde: query.get('desde') || '',
+      hasta: query.get('hasta') || '',
     });
-    res.writeHead(200, {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${out.filename}"`,
-      'Cache-Control': 'no-store',
-    });
-    res.end(out.content);
-    return true;
-  }
+    sendTxtDownload(res, out.filename, out.content);
+  })
+  .get('/api/fiscal/libros-auxiliares', ({ query }) => libroIvaSvc.getLibroAuxiliar({
+    categoria: query.get('categoria') || 'percepciones',
+    jurisdiccion_codigo: query.get('jurisdiccion_codigo') || '',
+    desde: query.get('desde') || '',
+    hasta: query.get('hasta') || '',
+  }))
+  .get('/api/fiscal/reporte-jurisdicciones', ({ query }) => libroIvaSvc.getReporteJurisdicciones({
+    tipo: query.get('tipo') || 'ventas',
+    desde: query.get('desde') || '',
+    hasta: query.get('hasta') || '',
+  }))
 
-  if (pathname === '/api/fiscal/reporte-jurisdicciones' && req.method === 'GET') {
-    json(res, 200, libroIvaSvc.getReporteJurisdicciones({
-      tipo: qs.get('tipo') || 'ventas',
-      desde: qs.get('desde') || '',
-      hasta: qs.get('hasta') || '',
-    }));
-    return true;
-  }
-
-  const retPdfMatch = pathname.match(/^\/api\/tesoreria\/pagos\/(\d+)\/retencion\/(\d+)\/pdf$/);
-  if (retPdfMatch && req.method === 'GET') {
-    const pagoData = getPagoById(Number(retPdfMatch[1]));
-    if (!pagoData) { json(res, 404, { error: 'Pago no encontrado' }); return true; }
-    const ret = (pagoData.retenciones || []).find(r => Number(r.id) === Number(retPdfMatch[2]));
-    if (!ret) { json(res, 404, { error: 'Retención no encontrada' }); return true; }
+  .get('/api/tesoreria/pagos/:pagoId/retencion/:retId/pdf', ({ res, params }) => {
+    const pagoData = orNotFound(getPagoById(Number(params.pagoId)), 'Pago no encontrado');
+    const ret = orNotFound((pagoData.retenciones || []).find(r => Number(r.id) === Number(params.retId)), 'Retención no encontrada');
     const emp = getConfig()?.empresa || {};
-    const pdfBuf = generateRetencionPdf({ pago: pagoData.pago, retencion: ret }, emp);
     const safeCert = String(ret.numero_certificado || ret.id).replace(/[^a-zA-Z0-9_-]+/g, '_');
-    res.writeHead(200, {
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="Certificado_Retencion_${safeCert}.pdf"`,
-      'Content-Length': pdfBuf.length,
-      'Cache-Control': 'no-store',
-    });
-    res.end(pdfBuf);
-    return true;
-  }
+    sendPdf(res, generateRetencionPdf({ pago: pagoData.pago, retencion: ret }, emp), `Certificado_Retencion_${safeCert}.pdf`);
+  })
 
-  // --- IMPUTACIONES (Conciliación N-a-N Facturas ↔ Pagos/Cobros/NC) ---
-  if (pathname === '/api/tesoreria/imputaciones/cuadre' && req.method === 'GET') {
-    json(res, 200, impSvc.getCuadreCuentasCorrientes({ fecha_corte: qs.get('fecha_corte') || undefined }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/imputaciones/estado-cuenta' && req.method === 'GET') {
-    const cId = Number(qs.get('contacto_id'));
-    if (!cId) { json(res, 400, { error: 'contacto_id requerido' }); return true; }
-    json(res, 200, impSvc.getEstadoCuentaContacto(cId, qs.get('dominio') || 'ventas'));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/imputaciones' && req.method === 'POST') {
-    try {
-      const id = impSvc.crearImputacion(await parseBody(req));
-      json(res, 201, { id });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const impDelMatch = pathname.match(/^\/api\/tesoreria\/imputaciones\/(\d+)$/);
-  if (impDelMatch && req.method === 'DELETE') {
-    impSvc.eliminarImputacion(Number(impDelMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  // --- IMPUTACIONES ---
+  .get('/api/tesoreria/imputaciones/cuadre', ({ query }) => impSvc.getCuadreCuentasCorrientes({ fecha_corte: query.get('fecha_corte') || undefined }))
+  .get('/api/tesoreria/imputaciones/estado-cuenta', ({ res, query }) => {
+    const cId = Number(query.get('contacto_id'));
+    if (!cId) { json(res, 400, { error: 'contacto_id requerido' }); return; }
+    return impSvc.getEstadoCuentaContacto(cId, query.get('dominio') || 'ventas');
+  })
+  .post('/api/tesoreria/imputaciones', ({ body }) => ({ id: impSvc.crearImputacion(body) }))
+  .del('/api/tesoreria/imputaciones/:id', ({ params }) => { impSvc.eliminarImputacion(Number(params.id)); return { ok: true }; })
 
   // --- POSICIÓN MENSUAL DE IVA ---
-  if (pathname === '/api/fiscal/posicion-iva' && req.method === 'GET') {
-    json(res, 200, contAvSvc.getPosicionMensualIva({
-      desde: qs.get('desde') || '',
-      hasta: qs.get('hasta') || '',
-      saldo_tecnico_anterior: Number(qs.get('saldo_tecnico_anterior')) || 0,
-      saldo_libre_anterior: Number(qs.get('saldo_libre_anterior')) || 0,
-    }));
-    return true;
-  }
-  if (pathname === '/api/fiscal/posicion-iva/contabilizar' && req.method === 'POST') {
-    try {
-      json(res, 201, contAvSvc.contabilizarPosicionIva(await parseBody(req)));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
+  .get('/api/fiscal/posicion-iva', ({ query }) => contAvSvc.getPosicionMensualIva({
+    desde: query.get('desde') || '',
+    hasta: query.get('hasta') || '',
+    saldo_tecnico_anterior: Number(query.get('saldo_tecnico_anterior')) || 0,
+    saldo_libre_anterior: Number(query.get('saldo_libre_anterior')) || 0,
+  }))
+  .post('/api/fiscal/posicion-iva/contabilizar', ({ body }) => contAvSvc.contabilizarPosicionIva(body))
 
   // --- CONCILIACIÓN BANCARIA ---
-  if (pathname === '/api/tesoreria/conciliacion' && req.method === 'GET') {
-    json(res, 200, contAvSvc.listExtractoMovimientos({
-      cuenta_id: qs.get('cuenta_id') || undefined,
-      estado: qs.get('estado') || undefined,
-      desde: qs.get('desde') || undefined,
-      hasta: qs.get('hasta') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/conciliacion/sistema' && req.method === 'GET') {
-    const ctaId = Number(qs.get('cuenta_id'));
-    if (!ctaId) { json(res, 400, { error: 'cuenta_id requerido' }); return true; }
-    json(res, 200, contAvSvc.listMovimientosSistemaCuenta(ctaId));
-    return true;
-  }
-  if (pathname === '/api/tesoreria/conciliacion/importar' && req.method === 'POST') {
-    try { json(res, 200, contAvSvc.importarExtractoCsv(await parseBody(req))); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/tesoreria/conciliacion/auto' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      json(res, 200, contAvSvc.autoConciliarExtracto(b.cuenta_id));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const concMatch = pathname.match(/^\/api\/tesoreria\/conciliacion\/(\d+)\/(conciliar|ignorar|desconciliar)$/);
-  if (concMatch && req.method === 'POST') {
-    try {
-      const id = Number(concMatch[1]);
-      const action = concMatch[2];
-      if (action === 'conciliar') contAvSvc.conciliarExtractoItem(id, await parseBody(req));
-      else if (action === 'ignorar') contAvSvc.ignorarExtractoItem(id);
-      else contAvSvc.desconciliarExtractoItem(id);
-      json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
+  .get('/api/tesoreria/conciliacion/sistema', ({ res, query }) => {
+    const ctaId = Number(query.get('cuenta_id'));
+    if (!ctaId) { json(res, 400, { error: 'cuenta_id requerido' }); return; }
+    return contAvSvc.listMovimientosSistemaCuenta(ctaId);
+  })
+  .post('/api/tesoreria/conciliacion/importar', ({ body }) => contAvSvc.importarExtractoCsv(body), { status: 200 })
+  .post('/api/tesoreria/conciliacion/auto', ({ body }) => contAvSvc.autoConciliarExtracto(body.cuenta_id), { status: 200 })
+  .post('/api/tesoreria/conciliacion/:id/conciliar', ({ params, body }) => { contAvSvc.conciliarExtractoItem(Number(params.id), body); return { ok: true }; }, { status: 200 })
+  .post('/api/tesoreria/conciliacion/:id/ignorar', ({ params }) => { contAvSvc.ignorarExtractoItem(Number(params.id)); return { ok: true }; }, { status: 200 })
+  .post('/api/tesoreria/conciliacion/:id/desconciliar', ({ params }) => { contAvSvc.desconciliarExtractoItem(Number(params.id)); return { ok: true }; }, { status: 200 })
+  .get('/api/tesoreria/conciliacion', ({ query }) => contAvSvc.listExtractoMovimientos({
+    cuenta_id: query.get('cuenta_id') || undefined,
+    estado: query.get('estado') || undefined,
+    desde: query.get('desde') || undefined,
+    hasta: query.get('hasta') || undefined,
+  }))
 
   // --- MULTIMONEDA Y COTIZACIONES ---
-  if (pathname === '/api/fiscal/cotizaciones' && req.method === 'GET') {
-    json(res, 200, contAvSvc.listCotizaciones({ moneda: qs.get('moneda') || undefined }));
-    return true;
-  }
-  if (pathname === '/api/fiscal/cotizaciones/vigente' && req.method === 'GET') {
-    json(res, 200, {
-      moneda: (qs.get('moneda') || 'ARS').toUpperCase(),
-      cotizacion: contAvSvc.getCotizacionVigente(qs.get('moneda') || 'ARS', qs.get('fecha') || ''),
-    });
-    return true;
-  }
-  if (pathname === '/api/fiscal/cotizaciones' && req.method === 'POST') {
-    try { json(res, 201, { id: contAvSvc.upsertCotizacion(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
+  .get('/api/fiscal/cotizaciones/vigente', ({ query }) => ({
+    moneda: (query.get('moneda') || 'ARS').toUpperCase(),
+    cotizacion: contAvSvc.getCotizacionVigente(query.get('moneda') || 'ARS', query.get('fecha') || ''),
+  }))
+  .get('/api/fiscal/cotizaciones', ({ query }) => contAvSvc.listCotizaciones({ moneda: query.get('moneda') || undefined }))
+  .post('/api/fiscal/cotizaciones', ({ body }) => ({ id: contAvSvc.upsertCotizacion(body) }))
 
   // --- CIERRE DE EJERCICIO ---
-  if (pathname === '/api/contabilidad/cierres' && req.method === 'GET') {
-    json(res, 200, contAvSvc.listCierresEjercicio());
-    return true;
-  }
-  if (pathname === '/api/contabilidad/cierres/preview' && req.method === 'GET') {
-    try {
-      json(res, 200, contAvSvc.previewCierreEjercicio({
-        fecha_desde: qs.get('fecha_desde') || '',
-        fecha_hasta: qs.get('fecha_hasta') || '',
-      }));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/contabilidad/cierres' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'ejecutar cierre de ejercicio' })) return true;
-      json(res, 201, contAvSvc.ejecutarCierreEjercicio(b));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const cierreReabrirMatch = pathname.match(/^\/api\/contabilidad\/cierres\/(\d+)\/reabrir$/);
-  if (cierreReabrirMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'reabrir cierre de ejercicio' })) return true;
-      contAvSvc.reabrirCierreEjercicio(Number(cierreReabrirMatch[1]));
-      json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
+  .get('/api/contabilidad/cierres/preview', ({ query }) => contAvSvc.previewCierreEjercicio({
+    fecha_desde: query.get('fecha_desde') || '',
+    fecha_hasta: query.get('fecha_hasta') || '',
+  }))
+  .get('/api/contabilidad/cierres', () => contAvSvc.listCierresEjercicio())
+  .post('/api/contabilidad/cierres', ({ req, res, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'ejecutar cierre de ejercicio' })) return;
+    return contAvSvc.ejecutarCierreEjercicio(body);
+  })
+  .post('/api/contabilidad/cierres/:id/reabrir', ({ req, res, params, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'reabrir cierre de ejercicio' })) return;
+    contAvSvc.reabrirCierreEjercicio(Number(params.id));
+    return { ok: true };
+  }, { status: 200 })
 
-  // ── Activos Fijos (Bienes de Uso) y Amortizaciones ──────────────────────────
-  if (pathname === '/api/activos' && req.method === 'GET') {
-    json(res, 200, activoSvc.listActivosFijos({ estado: qs.get('estado') || undefined }));
-    return true;
-  }
-  if (pathname === '/api/activos' && req.method === 'POST') {
-    try { json(res, 201, { id: activoSvc.createActivoFijo(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/activos/amortizaciones' && req.method === 'GET') {
-    json(res, 200, activoSvc.listAmortizacionesPeriodo(qs.get('periodo') || null));
-    return true;
-  }
-  if (pathname === '/api/activos/amortizar' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      json(res, 200, activoSvc.amortizarPeriodo(b.periodo, { fecha: b.fecha }, user));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const activoBajaMatch = pathname.match(/^\/api\/activos\/(\d+)\/baja$/);
-  if (activoBajaMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req).catch(() => ({}));
-      json(res, 200, activoSvc.darDeBajaActivo(Number(activoBajaMatch[1]), b, user));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const activoMatch = pathname.match(/^\/api\/activos\/(\d+)$/);
-  if (activoMatch && req.method === 'GET') {
-    const det = activoSvc.getActivoFijoById(Number(activoMatch[1]));
-    if (!det) json(res, 404, { error: 'Activo fijo no encontrado' });
-    else json(res, 200, det);
-    return true;
-  }
-  if (activoMatch && req.method === 'PUT') {
-    try {
-      const ok = activoSvc.updateActivoFijo(Number(activoMatch[1]), await parseBody(req), user);
-      if (!ok) json(res, 404, { error: 'Activo fijo no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (activoMatch && req.method === 'DELETE') {
-    try {
-      const ok = activoSvc.deleteActivoFijo(Number(activoMatch[1]));
-      if (!ok) json(res, 404, { error: 'Activo fijo no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
+  // --- ACTIVOS FIJOS ---
+  .get('/api/activos/amortizaciones', ({ query }) => activoSvc.listAmortizacionesPeriodo(query.get('periodo') || null))
+  .post('/api/activos/amortizar', ({ body, user }) => activoSvc.amortizarPeriodo(body.periodo, { fecha: body.fecha }, user), { status: 200 })
+  .post('/api/activos/:id/baja', ({ params, body, user }) => activoSvc.darDeBajaActivo(Number(params.id), body || {}, user), { status: 200 });
 
-  return false;
-}
+mountCrud(router, '/api/activos', {
+  list: (query) => activoSvc.listActivosFijos({ estado: query.get('estado') || undefined }),
+  get: (id) => activoSvc.getActivoFijoById(id),
+  create: (body, user) => activoSvc.createActivoFijo(body, user),
+  update: (id, body, user) => activoSvc.updateActivoFijo(id, body, user),
+  remove: (id) => activoSvc.deleteActivoFijo(id),
+  notFoundMsg: 'Activo fijo no encontrado',
+});
+
+export const handleFiscalRoutes = router.handler();

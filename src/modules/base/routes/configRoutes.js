@@ -6,480 +6,203 @@ import * as afipSvc from '../../afip/services/afipService.js';
 import * as smtpSvc from '../services/smtpService.js';
 import { saveUploadedImage } from '../services/uploadService.js';
 import { requirePasswordConfirmation } from '../../../middlewares/security.js';
-import { json, parseBody, parseBinaryBody } from '../../../routes/http.js';
+import { json, parseBody, parseBinaryBody, createRouter, orNotFound, mountCrud } from '../../../routes/http.js';
 
-export async function handleConfigRoutes(req, res, pathname, user = null) {
-  if (pathname === '/api/config/empresas' && req.method === 'GET') {
-    json(res, 200, configSvc.listEmpresas());
-    return true;
-  }
-  if (pathname === '/api/config/empresas' && req.method === 'POST') {
-    try {
-      const id = configSvc.createEmpresa(await parseBody(req), user);
-      json(res, 201, { id, empresa: configSvc.getEmpresaConfig(id) });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const empMatch = pathname.match(/^\/api\/config\/empresas\/(\d+)$/);
-  if (empMatch && req.method === 'PUT') {
-    try {
-      const updated = configSvc.updateEmpresa(Number(empMatch[1]), await parseBody(req));
-      if (!updated) json(res, 404, { error: 'Empresa no encontrada' });
-      else json(res, 200, updated);
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/config' && req.method === 'GET') {
-    json(res, 200, configSvc.getConfig());
-    return true;
-  }
-  if (pathname === '/api/categorias' && req.method === 'GET') {
-    json(res, 200, configSvc.getConfig().categorias || []);
-    return true;
-  }
-
-  if (pathname === '/api/categorias' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!b.nombre?.trim()) { json(res, 400, { error: 'El nombre es obligatorio' }); return true; }
-    try {
-      json(res, 201, {
-        id: configSvc.createCategoria({
-          nombre: b.nombre,
-          padre_id: b.padre_id,
-          descripcion: b.descripcion,
-        }),
-      });
+function withUniqueConflict(fn, msg) {
+  try { return fn(); }
+  catch (e) {
+    if (String(e.message).includes('UNIQUE')) {
+      const err = new Error(msg);
+      err.status = 409;
+      throw err;
     }
-    catch (e) {
-      if (String(e.message).includes('UNIQUE')) { json(res, 409, { error: 'Esa categoría ya existe.' }); return true; }
-      throw e;
-    }
-    return true;
+    throw e;
   }
-  const catMatch = pathname.match(/^\/api\/categorias\/(\d+)$/);
-  if (catMatch && req.method === 'PUT') {
-    const b = await parseBody(req);
-    if (!b.nombre?.trim()) { json(res, 400, { error: 'El nombre es obligatorio' }); return true; }
-    try {
-      const ok = configSvc.updateCategoria(Number(catMatch[1]), {
-        nombre: b.nombre,
-        padre_id: b.padre_id,
-        descripcion: b.descripcion,
-      });
-      if (!ok) json(res, 404, { error: 'Categoría no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) {
-      if (String(e.message).includes('UNIQUE')) { json(res, 409, { error: 'Esa categoría ya existe.' }); return true; }
-      throw e;
-    }
-    return true;
-  }
-  if (catMatch && req.method === 'DELETE') {
-    configSvc.deleteCategoria(Number(catMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+}
 
-  if (pathname === '/api/unidades' && req.method === 'GET') {
-    json(res, 200, configSvc.getConfig().unidades || []);
-    return true;
-  }
-  if (pathname === '/api/unidades' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!b.nombre?.trim() || !b.grupo?.trim()) { json(res, 400, { error: 'Nombre y grupo son obligatorios' }); return true; }
-    try { json(res, 201, { id: configSvc.createUnidad(b) }); }
-    catch (e) {
-      if (String(e.message).includes('UNIQUE')) { json(res, 409, { error: 'Esa unidad ya existe.' }); return true; }
-      throw e;
-    }
-    return true;
-  }
-  const unitMatch = pathname.match(/^\/api\/unidades\/(\d+)$/);
-  if (unitMatch && req.method === 'PUT') {
-    configSvc.updateUnidad(Number(unitMatch[1]), await parseBody(req));
-    json(res, 200, { ok: true });
-    return true;
-  }
-  if (unitMatch && req.method === 'DELETE') {
-    configSvc.deleteUnidad(Number(unitMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+const router = createRouter()
+  // --- EMPRESAS Y CONFIG GENERAL ---
+  .get('/api/config/empresas', () => configSvc.listEmpresas())
+  .post('/api/config/empresas', ({ body, user }) => {
+    const id = configSvc.createEmpresa(body, user);
+    return { id, empresa: configSvc.getEmpresaConfig(id) };
+  })
+  .put('/api/config/empresas/:id', ({ params, body }) => orNotFound(configSvc.updateEmpresa(Number(params.id), body), 'Empresa no encontrada'))
+  .get('/api/config', () => configSvc.getConfig())
 
-  if (pathname === '/api/variantes' && req.method === 'GET') {
-    json(res, 200, configSvc.getConfig().variantes || []);
-    return true;
-  }
-  if (pathname === '/api/variantes' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!b.atributo?.trim() || !b.valor?.trim()) { json(res, 400, { error: 'Atributo y valor son obligatorios' }); return true; }
-    try { json(res, 201, { id: configSvc.createVariante(b) }); }
-    catch (e) {
-      if (String(e.message).includes('UNIQUE')) { json(res, 409, { error: 'Esa variante ya existe.' }); return true; }
-      throw e;
-    }
-    return true;
-  }
-  if (pathname === '/api/variantes/seed-talles' && req.method === 'POST') {
-    configSvc.seedTallesVariantes();
-    json(res, 200, { ok: true });
-    return true;
-  }
-  const varMatch = pathname.match(/^\/api\/variantes\/(\d+)$/);
-  if (varMatch && req.method === 'DELETE') {
-    configSvc.deleteVariante(Number(varMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
-  const varAttrMatch = pathname.match(/^\/api\/variantes\/atributo\/(.+)$/);
-  if (varAttrMatch && req.method === 'DELETE') {
-    configSvc.deleteVarianteAtributo(decodeURIComponent(varAttrMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  // --- CATEGORIAS, UNIDADES, VARIANTES, ETAPAS ---
+  .get('/api/categorias', () => configSvc.getConfig().categorias || [])
+  .post('/api/categorias', ({ body }) => {
+    if (!body.nombre?.trim()) throw new Error('El nombre es obligatorio');
+    return withUniqueConflict(() => ({
+      id: configSvc.createCategoria({ nombre: body.nombre, padre_id: body.padre_id, descripcion: body.descripcion }),
+    }), 'Esa categoría ya existe.');
+  })
+  .put('/api/categorias/:id', ({ params, body }) => {
+    if (!body.nombre?.trim()) throw new Error('El nombre es obligatorio');
+    return withUniqueConflict(() => {
+      orNotFound(configSvc.updateCategoria(Number(params.id), { nombre: body.nombre, padre_id: body.padre_id, descripcion: body.descripcion }), 'Categoría no encontrada');
+      return { ok: true };
+    }, 'Esa categoría ya existe.');
+  })
+  .del('/api/categorias/:id', ({ params }) => { configSvc.deleteCategoria(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/config/puntos-venta/cais' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    const pvId = qs.get('punto_venta_id');
-    json(res, 200, configSvc.listPuntoVentaCais(pvId ? Number(pvId) : null));
-    return true;
-  }
-  if (pathname === '/api/config/puntos-venta/cais' && req.method === 'POST') {
-    try {
-      const id = configSvc.savePuntoVentaCai(await parseBody(req));
-      json(res, 201, { id });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const pvCaiMatch = pathname.match(/^\/api\/config\/puntos-venta\/cais\/(\d+)$/);
-  if (pvCaiMatch && req.method === 'PUT') {
-    try {
-      const id = configSvc.savePuntoVentaCai({ ...(await parseBody(req)), id: Number(pvCaiMatch[1]) });
-      if (!id) json(res, 404, { error: 'CAI no encontrado' });
-      else json(res, 200, { ok: true, id });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pvCaiMatch && req.method === 'DELETE') {
-    configSvc.deletePuntoVentaCai(Number(pvCaiMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  .get('/api/unidades', () => configSvc.getConfig().unidades || [])
+  .post('/api/unidades', ({ body }) => {
+    if (!body.nombre?.trim() || !body.grupo?.trim()) throw new Error('Nombre y grupo son obligatorios');
+    return withUniqueConflict(() => ({ id: configSvc.createUnidad(body) }), 'Esa unidad ya existe.');
+  })
+  .put('/api/unidades/:id', ({ params, body }) => { configSvc.updateUnidad(Number(params.id), body); return { ok: true }; })
+  .del('/api/unidades/:id', ({ params }) => { configSvc.deleteUnidad(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/puntos-venta' && req.method === 'GET') {
-    json(res, 200, configSvc.listPuntosVenta());
-    return true;
-  }
-  if (pathname === '/api/puntos-venta' && req.method === 'POST') {
-    const b = await parseBody(req);
-    try { json(res, 201, { id: configSvc.createPuntoVenta(b) }); }
-    catch (e) {
-      if (String(e.message).includes('UNIQUE')) json(res, 409, { error: 'Ya existe un punto de venta con ese número.' });
-      else json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  const pvMatch = pathname.match(/^\/api\/puntos-venta\/(\d+)$/);
-  if (pvMatch && req.method === 'PUT') {
-    const b = await parseBody(req);
-    try {
-      if (!configSvc.updatePuntoVenta(Number(pvMatch[1]), b)) json(res, 404, { error: 'Punto de venta no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) {
-      if (String(e.message).includes('UNIQUE')) json(res, 409, { error: 'Ya existe un punto de venta con ese número.' });
-      else json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  if (pvMatch && req.method === 'DELETE') {
-    try { configSvc.deletePuntoVenta(Number(pvMatch[1])); json(res, 200, { ok: true }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/secuencias/siguiente' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    const pv = qs.get('pv') ?? qs.get('punto_venta');
-    const code = qs.get('code') || null;
-    json(res, 200, configSvc.getNextNumeroDocumento(qs.get('tipo') || 'venta', pv, { code }));
-    return true;
-  }
-  if (pathname === '/api/config/tipos-comprobante' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, configSvc.listTiposComprobante({
-      activo: qs.get('activo') ?? undefined,
-      clase: qs.get('clase') || undefined,
-      ambito: qs.get('ambito') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/config/tipos-comprobante' && req.method === 'POST') {
-    try { json(res, 201, { id: configSvc.createTipoComprobante(await parseBody(req)) }); }
-    catch (e) {
-      if (String(e.message).includes('UNIQUE')) { json(res, 409, { error: 'Ya existe un tipo de comprobante con ese código.' }); return true; }
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  const tcMatch = pathname.match(/^\/api\/config\/tipos-comprobante\/(\d+)$/);
-  if (tcMatch && req.method === 'PUT') {
-    try {
-      const ok = configSvc.updateTipoComprobante(Number(tcMatch[1]), await parseBody(req));
-      if (!ok) json(res, 404, { error: 'Tipo de comprobante no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/secuencias' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, configSvc.listSecuencias({ dominio: qs.get('dominio') || undefined }));
-    return true;
-  }
-  if (pathname === '/api/secuencias' && req.method === 'POST') {
-    try { json(res, 201, { id: configSvc.createSecuencia(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const seqMatch = pathname.match(/^\/api\/secuencias\/(\d+)$/);
-  if (seqMatch && req.method === 'PUT') {
-    try {
-      const ok = configSvc.updateSecuencia(Number(seqMatch[1]), await parseBody(req));
-      if (!ok) json(res, 404, { error: 'Secuencia no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (seqMatch && req.method === 'DELETE') {
-    configSvc.deleteSecuencia(Number(seqMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  .get('/api/variantes', () => configSvc.getConfig().variantes || [])
+  .post('/api/variantes/seed-talles', () => { configSvc.seedTallesVariantes(); return { ok: true }; }, { status: 200 })
+  .post('/api/variantes', ({ body }) => {
+    if (!body.atributo?.trim() || !body.valor?.trim()) throw new Error('Atributo y valor son obligatorios');
+    return withUniqueConflict(() => ({ id: configSvc.createVariante(body) }), 'Esa variante ya existe.');
+  })
+  .del('/api/variantes/atributo/:attr', ({ params }) => { configSvc.deleteVarianteAtributo(decodeURIComponent(params.attr)); return { ok: true }; })
+  .del('/api/variantes/:id', ({ params }) => { configSvc.deleteVariante(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/empresa' && req.method === 'GET') {
-    json(res, 200, configSvc.getEmpresaConfig());
-    return true;
-  }
-  if (pathname === '/api/empresa' && req.method === 'PUT') {
-    json(res, 200, configSvc.updateEmpresaConfig(await parseBody(req)));
-    return true;
-  }
+  .post('/api/etapas', ({ body }) => {
+    if (!body.nombre?.trim()) throw new Error('El nombre de la etapa es obligatorio');
+    return withUniqueConflict(() => ({ id: configSvc.createEtapa(body) }), 'Esa etapa ya existe.');
+  })
+  .put('/api/etapas/:id', ({ params, body }) => { orNotFound(configSvc.updateEtapa(Number(params.id), body), 'Etapa no encontrada'); return { ok: true }; })
+  .del('/api/etapas/:id', ({ params }) => { configSvc.deleteEtapa(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/impuestos' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, configSvc.listImpuestos({
-      aplica_a: qs.get('aplica_a') || undefined,
-      tipo: qs.get('tipo') || undefined,
-      solo_activos: qs.get('solo_activos') === '1',
-    }));
-    return true;
-  }
-  if (pathname === '/api/impuestos' && req.method === 'POST') {
-    try { json(res, 201, { id: configSvc.createImpuesto(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const impMatch = pathname.match(/^\/api\/impuestos\/(\d+)$/);
-  if (impMatch && req.method === 'PUT') {
-    if (!configSvc.updateImpuesto(Number(impMatch[1]), await parseBody(req))) json(res, 404, { error: 'Impuesto no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (impMatch && req.method === 'DELETE') {
-    configSvc.deleteImpuesto(Number(impMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  // --- PUNTOS DE VENTA, CAIs, TIPOS COMPROBANTE, SECUENCIAS ---
+  .get('/api/config/puntos-venta/cais', ({ query }) => {
+    const pvId = query.get('punto_venta_id');
+    return configSvc.listPuntoVentaCais(pvId ? Number(pvId) : null);
+  })
+  .post('/api/config/puntos-venta/cais', ({ body }) => ({ id: configSvc.savePuntoVentaCai(body) }))
+  .put('/api/config/puntos-venta/cais/:id', ({ params, body }) => {
+    const id = orNotFound(configSvc.savePuntoVentaCai({ ...body, id: Number(params.id) }), 'CAI no encontrado');
+    return { ok: true, id };
+  })
+  .del('/api/config/puntos-venta/cais/:id', ({ params }) => { configSvc.deletePuntoVentaCai(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/importar/contactos' && req.method === 'POST') {
-    const b = await parseBody(req, 5e6);
-    json(res, 200, importSvc.importContactos(b.rows || [], {}, { dryRun: Boolean(b.dryRun) }));
-    return true;
-  }
-  if (pathname === '/api/importar/proveedores' && req.method === 'POST') {
-    const b = await parseBody(req, 5e6);
-    json(res, 200, importSvc.importContactos(b.rows || [], { es_proveedor: true }, { dryRun: Boolean(b.dryRun) }));
-    return true;
-  }
-  if (pathname === '/api/importar/productos' && req.method === 'POST') {
-    const b = await parseBody(req, 5e6);
-    json(res, 200, importSvc.importProductos(b.rows || [], { dryRun: Boolean(b.dryRun) }));
-    return true;
-  }
-  if (pathname === '/api/importar/recetas' && req.method === 'POST') {
-    const b = await parseBody(req, 5e6);
-    json(res, 200, importSvc.importRecetas(b.rows || [], { dryRun: Boolean(b.dryRun) }));
-    return true;
-  }
-  if (pathname === '/api/importar/clientes' && req.method === 'POST') {
-    const b = await parseBody(req, 5e6);
-    json(res, 200, importSvc.importContactos(b.rows || [], { es_cliente: true }, { dryRun: Boolean(b.dryRun) }));
-    return true;
-  }
+  .get('/api/puntos-venta', () => configSvc.listPuntosVenta())
+  .post('/api/puntos-venta', ({ body }) => withUniqueConflict(() => ({ id: configSvc.createPuntoVenta(body) }), 'Ya existe un punto de venta con ese número.'))
+  .put('/api/puntos-venta/:id', ({ params, body }) => withUniqueConflict(() => {
+    orNotFound(configSvc.updatePuntoVenta(Number(params.id), body), 'Punto de venta no encontrado');
+    return { ok: true };
+  }, 'Ya existe un punto de venta con ese número.'))
+  .del('/api/puntos-venta/:id', ({ params }) => { configSvc.deletePuntoVenta(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/json/entidades' && req.method === 'GET') {
-    json(res, 200, jsonExSvc.listExchangeEntities());
-    return true;
-  }
-  const jsonTplMatch = pathname.match(/^\/api\/json\/plantilla\/([a-z_]+)$/);
-  if (jsonTplMatch && req.method === 'GET') {
-    try { json(res, 200, jsonExSvc.getTemplateJson(jsonTplMatch[1])); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const jsonExpMatch = pathname.match(/^\/api\/json\/exportar\/([a-z_]+)$/);
-  if (jsonExpMatch && req.method === 'GET') {
-    try { json(res, 200, jsonExSvc.exportEntityJson(jsonExpMatch[1])); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const jsonImpMatch = pathname.match(/^\/api\/json\/importar\/([a-z_]+)$/);
-  if (jsonImpMatch && req.method === 'POST') {
-    const b = await parseBody(req, 10e6);
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    const mode = qs.get('mode') || b?.mode || 'upsert';
-    const dryRun = qs.get('dryRun') === '1' || qs.get('dryRun') === 'true' || Boolean(b?.dryRun);
-    try { json(res, 200, jsonExSvc.importEntityJson(jsonImpMatch[1], b, { mode, dryRun })); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
+  .get('/api/secuencias/siguiente', ({ query }) => {
+    const pv = query.get('pv') ?? query.get('punto_venta');
+    return configSvc.getNextNumeroDocumento(query.get('tipo') || 'venta', pv, { code: query.get('code') || null });
+  })
+  .get('/api/config/tipos-comprobante', ({ query }) => configSvc.listTiposComprobante({
+    activo: query.get('activo') ?? undefined,
+    clase: query.get('clase') || undefined,
+    ambito: query.get('ambito') || undefined,
+  }))
+  .post('/api/config/tipos-comprobante', ({ body }) => withUniqueConflict(() => ({ id: configSvc.createTipoComprobante(body) }), 'Ya existe un tipo de comprobante con ese código.'))
+  .put('/api/config/tipos-comprobante/:id', ({ params, body }) => {
+    orNotFound(configSvc.updateTipoComprobante(Number(params.id), body), 'Tipo de comprobante no encontrado');
+    return { ok: true };
+  })
 
-  if (pathname === '/api/etapas' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!b.nombre?.trim()) { json(res, 400, { error: 'El nombre de la etapa es obligatorio' }); return true; }
-    try { json(res, 201, { id: configSvc.createEtapa(b) }); }
-    catch (e) {
-      if (String(e.message).includes('UNIQUE')) { json(res, 409, { error: 'Esa etapa ya existe.' }); return true; }
-      throw e;
-    }
-    return true;
-  }
-  const etapaCfgMatch = pathname.match(/^\/api\/etapas\/(\d+)$/);
-  if (etapaCfgMatch && req.method === 'PUT') {
-    if (!configSvc.updateEtapa(Number(etapaCfgMatch[1]), await parseBody(req))) json(res, 404, { error: 'Etapa no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (etapaCfgMatch && req.method === 'DELETE') {
-    configSvc.deleteEtapa(Number(etapaCfgMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  .get('/api/empresa', () => configSvc.getEmpresaConfig())
+  .put('/api/empresa', ({ body }) => configSvc.updateEmpresaConfig(body))
 
-  // ── AFIP / ARCA Facturación Electrónica y Padrón ────────────────────────
-  if (pathname === '/api/afip/config' && req.method === 'GET') {
-    json(res, 200, afipSvc.getAfipStatus());
-    return true;
-  }
-  if (pathname === '/api/afip/generar-keys' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'generar claves criptográficas AFIP' })) return true;
-      json(res, 200, afipSvc.generarAfipKeys({ cn: b.cn || 'vanguard' }));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/afip/csr/download' && req.method === 'GET') {
-    try {
-      const csr = afipSvc.getAfipCsr();
-      res.writeHead(200, {
-        'Content-Type': 'application/pkcs10',
-        'Content-Disposition': 'attachment; filename="afip_solicitud.csr"',
-      });
-      res.end(csr);
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/afip/subir-crt' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'cargar certificado AFIP' })) return true;
-      json(res, 200, afipSvc.guardarAfipCertificado(b.crt || ''));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/afip/entorno' && req.method === 'PUT') {
-    try {
-      const b = await parseBody(req);
-      if (requirePasswordConfirmation(req, res, user, b, { actionLabel: 'cambiar entorno AFIP' })) return true;
-      json(res, 200, afipSvc.setAfipEntorno(b.entorno));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/afip/estado' && req.method === 'GET') {
-    try { json(res, 200, await afipSvc.checkEstadoAfip()); }
-    catch (e) { json(res, 502, { error: e.message }); }
-    return true;
-  }
-  const padronMatch = pathname.match(/^\/api\/afip\/padron\/(\d{7,15})$/);
-  if (padronMatch && req.method === 'GET') {
-    try { json(res, 200, await afipSvc.consultarPadronAfip(padronMatch[1])); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/afip/xml' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, afipSvc.listAfipXmlLogs({
-      entidad_tipo: qs.get('entidad_tipo') || undefined,
-      entidad_id: qs.get('entidad_id') || undefined,
-      entorno: qs.get('entorno') || undefined,
-    }));
-    return true;
-  }
-  const xmlDetMatch = pathname.match(/^\/api\/afip\/xml\/(\d+)$/);
-  if (xmlDetMatch && req.method === 'GET') {
-    const log = afipSvc.getAfipXmlLogById(Number(xmlDetMatch[1]));
-    if (!log) json(res, 404, { error: 'Registro XML no encontrado' });
-    else json(res, 200, log);
-    return true;
-  }
-  const xmlDlMatch = pathname.match(/^\/api\/afip\/xml\/(\d+)\/download$/);
-  if (xmlDlMatch && req.method === 'GET') {
-    const log = afipSvc.getAfipXmlLogById(Number(xmlDlMatch[1]));
-    if (!log) { json(res, 404, { error: 'Registro XML no encontrado' }); return true; }
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    const parte = qs.get('parte') === 'req' ? 'req' : 'res';
-    const xml = parte === 'req' ? log.request_xml : log.response_xml;
-    if (!xml) { json(res, 404, { error: 'XML vacío' }); return true; }
+  // --- IMPORTACION CSV / JSON ---
+  .post('/api/importar/contactos', ({ body }) => importSvc.importContactos(body.rows || [], {}, { dryRun: Boolean(body.dryRun) }), { status: 200, maxBytes: 5e6 })
+  .post('/api/importar/proveedores', ({ body }) => importSvc.importContactos(body.rows || [], { es_proveedor: true }, { dryRun: Boolean(body.dryRun) }), { status: 200, maxBytes: 5e6 })
+  .post('/api/importar/productos', ({ body }) => importSvc.importProductos(body.rows || [], { dryRun: Boolean(body.dryRun) }), { status: 200, maxBytes: 5e6 })
+  .post('/api/importar/recetas', ({ body }) => importSvc.importRecetas(body.rows || [], { dryRun: Boolean(body.dryRun) }), { status: 200, maxBytes: 5e6 })
+  .post('/api/importar/clientes', ({ body }) => importSvc.importContactos(body.rows || [], { es_cliente: true }, { dryRun: Boolean(body.dryRun) }), { status: 200, maxBytes: 5e6 })
+
+  .get('/api/json/entidades', () => jsonExSvc.listExchangeEntities())
+  .get('/api/json/plantilla/:entity', ({ params }) => jsonExSvc.getTemplateJson(params.entity))
+  .get('/api/json/exportar/:entity', ({ params }) => jsonExSvc.exportEntityJson(params.entity))
+  .post('/api/json/importar/:entity', ({ params, query, body }) => {
+    const mode = query.get('mode') || body?.mode || 'upsert';
+    const dryRun = query.get('dryRun') === '1' || query.get('dryRun') === 'true' || Boolean(body?.dryRun);
+    return jsonExSvc.importEntityJson(params.entity, body, { mode, dryRun });
+  }, { status: 200, maxBytes: 10e6 })
+
+  // --- AFIP / ARCA ---
+  .get('/api/afip/config', () => afipSvc.getAfipStatus())
+  .post('/api/afip/generar-keys', ({ req, res, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'generar claves criptográficas AFIP' })) return;
+    return afipSvc.generarAfipKeys({ cn: body.cn || 'vanguard' });
+  }, { status: 200 })
+  .get('/api/afip/csr/download', ({ res }) => {
+    const csr = afipSvc.getAfipCsr();
+    res.writeHead(200, {
+      'Content-Type': 'application/pkcs10',
+      'Content-Disposition': 'attachment; filename="afip_solicitud.csr"',
+    });
+    res.end(csr);
+  })
+  .post('/api/afip/subir-crt', ({ req, res, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'cargar certificado AFIP' })) return;
+    return afipSvc.guardarAfipCertificado(body.crt || '');
+  }, { status: 200 })
+  .put('/api/afip/entorno', ({ req, res, body, user }) => {
+    if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'cambiar entorno AFIP' })) return;
+    return afipSvc.setAfipEntorno(body.entorno);
+  })
+  .get('/api/afip/estado', async () => {
+    try { return await afipSvc.checkEstadoAfip(); }
+    catch (e) { e.status = 502; throw e; }
+  })
+  .get('/api/afip/padron/:cuit', ({ params }) => afipSvc.consultarPadronAfip(params.cuit))
+  .get('/api/afip/xml/:id/download', ({ res, params, query }) => {
+    const log = orNotFound(afipSvc.getAfipXmlLogById(Number(params.id)), 'Registro XML no encontrado');
+    const parte = query.get('parte') === 'req' ? 'req' : 'res';
+    const xml = orNotFound(parte === 'req' ? log.request_xml : log.response_xml, 'XML vacío');
     const fname = `${log.entorno}_${log.servicio}_${log.operacion}_${log.id}_${parte}.xml`;
     res.writeHead(200, {
       'Content-Type': 'application/xml; charset=utf-8',
       'Content-Disposition': `attachment; filename="${fname}"`,
     });
     res.end(xml);
-    return true;
-  }
+  })
+  .get('/api/afip/xml/:id', ({ params }) => orNotFound(afipSvc.getAfipXmlLogById(Number(params.id)), 'Registro XML no encontrado'))
+  .get('/api/afip/xml', ({ query }) => afipSvc.listAfipXmlLogs({
+    entidad_tipo: query.get('entidad_tipo') || undefined,
+    entidad_id: query.get('entidad_id') || undefined,
+    entorno: query.get('entorno') || undefined,
+  }))
 
-  // ── Campos Personalizados por Entidad ───────────────────────────────────────
-  if (pathname === '/api/custom-fields' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    try {
-      json(res, 200, customFieldSvc.listCustomFieldDefs({
-        entidad: qs.get('entidad') || null,
-        soloActivos: qs.get('activos') === '1',
-      }));
-    } catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/custom-fields' && req.method === 'POST') {
-    try { json(res, 201, { id: customFieldSvc.createCustomFieldDef(await parseBody(req)) }); }
-    catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  const cfMatch = pathname.match(/^\/api\/custom-fields\/(\d+)$/);
-  if (cfMatch && req.method === 'PUT') {
-    try {
-      const ok = customFieldSvc.updateCustomFieldDef(Number(cfMatch[1]), await parseBody(req));
-      if (!ok) json(res, 404, { error: 'Campo personalizado no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  if (cfMatch && req.method === 'DELETE') {
-    const ok = customFieldSvc.deleteCustomFieldDef(Number(cfMatch[1]));
-    if (!ok) json(res, 404, { error: 'Campo personalizado no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
+  .post('/api/config/smtp/test', ({ body }) => smtpSvc.testSmtpConnection(body, { testTo: body.test_to || '' }), { status: 200 });
 
+mountCrud(router, '/api/secuencias', {
+  list: (query) => configSvc.listSecuencias({ dominio: query.get('dominio') || undefined }),
+  create: (body) => configSvc.createSecuencia(body),
+  update: (id, body) => configSvc.updateSecuencia(id, body),
+  remove: (id) => configSvc.deleteSecuencia(id),
+  notFoundMsg: 'Secuencia no encontrada',
+});
+
+mountCrud(router, '/api/impuestos', {
+  list: (query) => configSvc.listImpuestos({
+    aplica_a: query.get('aplica_a') || undefined,
+    tipo: query.get('tipo') || undefined,
+    solo_activos: query.get('solo_activos') === '1',
+  }),
+  create: (body) => configSvc.createImpuesto(body),
+  update: (id, body) => configSvc.updateImpuesto(id, body),
+  remove: (id) => configSvc.deleteImpuesto(id),
+  notFoundMsg: 'Impuesto no encontrado',
+});
+
+mountCrud(router, '/api/custom-fields', {
+  list: (query) => customFieldSvc.listCustomFieldDefs({ entidad: query.get('entidad') || null, soloActivos: query.get('activos') === '1' }),
+  create: (body) => customFieldSvc.createCustomFieldDef(body),
+  update: (id, body) => customFieldSvc.updateCustomFieldDef(id, body),
+  remove: (id) => customFieldSvc.deleteCustomFieldDef(id),
+  notFoundMsg: 'Campo personalizado no encontrado',
+});
+
+const dispatch = router.handler();
+
+export async function handleConfigRoutes(req, res, pathname, user = null) {
   if (pathname === '/api/uploads/imagen' && req.method === 'POST') {
     try {
       const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
@@ -495,17 +218,5 @@ export async function handleConfigRoutes(req, res, pathname, user = null) {
     }
     return true;
   }
-
-  if (pathname === '/api/config/smtp/test' && req.method === 'POST') {
-    const b = await parseBody(req);
-    try {
-      const result = await smtpSvc.testSmtpConnection(b, { testTo: b.test_to || '' });
-      json(res, 200, result);
-    } catch (e) {
-      json(res, 400, { error: e.message || 'No se pudo conectar al servidor SMTP' });
-    }
-    return true;
-  }
-
-  return false;
+  return dispatch(req, res, pathname, user);
 }

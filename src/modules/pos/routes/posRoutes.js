@@ -1,4 +1,4 @@
-import { json, parseBody } from '../../../routes/http.js';
+import { createRouter } from '../../../routes/http.js';
 import {
   getContextoPos,
   listSesionesPos,
@@ -10,63 +10,20 @@ import {
   procesarVentaPos,
 } from '../services/posService.js';
 
-export async function handlePosRoutes(req, res, pathname, user = null) {
-  if (!pathname.startsWith('/api/pos')) return false;
+const router = createRouter();
 
-  const send = (status, data) => {
-    json(res, status, data);
-    return true;
-  };
+router.get('/api/pos/contexto', ({ user }) => getContextoPos(user));
+router.get('/api/pos/productos', ({ query }) => buscarProductosPos({
+  q: query.get('q') || '',
+  lista_precio_id: Number(query.get('lista_precio_id')) || null,
+  ubicacion_id: Number(query.get('ubicacion_id')) || null,
+  limit: Number(query.get('limit')) || 30,
+}));
+router.get('/api/pos/sesiones', ({ query }) => listSesionesPos({ limit: Number(query.get('limit')) || 30 }));
+router.post('/api/pos/sesiones/abrir', ({ body, user }) => abrirSesionPos(body, user));
+router.get('/api/pos/sesiones/:id', ({ params }) => getResumenSesionPos(Number(params.id)));
+router.post('/api/pos/sesiones/:id/movimientos', ({ params, body, user }) => registrarMovimientoCajaPos(Number(params.id), body, user));
+router.post('/api/pos/sesiones/:id/cerrar', ({ params, body, user }) => cerrarSesionPos(Number(params.id), body, user), { status: 200 });
+router.post('/api/pos/ventas', ({ body, user }) => procesarVentaPos(body, user));
 
-  try {
-    const urlObj = new URL(req.url, 'http://localhost');
-
-    if (pathname === '/api/pos/contexto' && req.method === 'GET') {
-      return send(200, getContextoPos(user));
-    }
-
-    if (pathname === '/api/pos/productos' && req.method === 'GET') {
-      return send(200, buscarProductosPos({
-        q: urlObj.searchParams.get('q') || '',
-        lista_precio_id: Number(urlObj.searchParams.get('lista_precio_id')) || null,
-        ubicacion_id: Number(urlObj.searchParams.get('ubicacion_id')) || null,
-        limit: Number(urlObj.searchParams.get('limit')) || 30,
-      }));
-    }
-
-    if (pathname === '/api/pos/sesiones' && req.method === 'GET') {
-      return send(200, listSesionesPos({ limit: Number(urlObj.searchParams.get('limit')) || 30 }));
-    }
-
-    if (pathname === '/api/pos/sesiones/abrir' && req.method === 'POST') {
-      const b = await parseBody(req);
-      return send(201, abrirSesionPos(b, user));
-    }
-
-    const sesionMatch = pathname.match(/^\/api\/pos\/sesiones\/(\d+)$/);
-    if (sesionMatch && req.method === 'GET') {
-      return send(200, getResumenSesionPos(Number(sesionMatch[1])));
-    }
-
-    const movMatch = pathname.match(/^\/api\/pos\/sesiones\/(\d+)\/movimientos$/);
-    if (movMatch && req.method === 'POST') {
-      const b = await parseBody(req);
-      return send(201, registrarMovimientoCajaPos(Number(movMatch[1]), b, user));
-    }
-
-    const closeMatch = pathname.match(/^\/api\/pos\/sesiones\/(\d+)\/cerrar$/);
-    if (closeMatch && req.method === 'POST') {
-      const b = await parseBody(req);
-      return send(200, cerrarSesionPos(Number(closeMatch[1]), b, user));
-    }
-
-    if (pathname === '/api/pos/ventas' && req.method === 'POST') {
-      const b = await parseBody(req);
-      return send(201, await procesarVentaPos(b, user));
-    }
-
-    return send(404, { error: 'Endpoint POS no encontrado' });
-  } catch (err) {
-    return send(err.status || 400, { error: err.message });
-  }
-}
+export const handlePosRoutes = router.handler();

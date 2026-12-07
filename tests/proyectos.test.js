@@ -1,3 +1,7 @@
+import { handleTareaRoutes, handleProyectoRoutes } from '../src/modules/proyectos/routes/proyectoRoutes.js';
+import { handleFirmaRoutes, handlePublicFirmaRoutes } from '../src/modules/proyectos/routes/firmaRoutes.js';
+import { handleArchivoRoutes } from '../src/modules/proyectos/routes/archivoRoutes.js';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -568,5 +572,61 @@ test('Proyectos PDF Creator & Converter: crear PDF de texto, CSV->PDF y construc
     assert.equal(archSvc.inspectAdjuntoPdf(convCsv.id).pageCount, 1);
     const createdForm = archSvc.createAcroFormPdfAdjunto({ title: 'Encuesta', fields: [{ name: 'ok', label: 'OK', type: 'checkbox' }] }, admin.user);
     assert.equal(archSvc.inspectAdjuntoPdf(createdForm.id).fields.length, 1);
+  });
+});
+
+function mockReqRes(method, url, body = null) {
+  const req = new EventEmitter();
+  req.method = method;
+  req.url = url;
+  req.headers = {};
+  if (body !== null) {
+    queueMicrotask(() => {
+      req.emit('data', JSON.stringify(body));
+      req.emit('end');
+    });
+  } else {
+    queueMicrotask(() => req.emit('end'));
+  }
+  const chunks = [];
+  const res = {
+    statusCode: 200,
+    headers: {},
+    writableEnded: false,
+    writeHead(st, hdrs = {}) { this.statusCode = st; Object.assign(this.headers, hdrs); },
+    end(buf) { if (buf) chunks.push(Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf))); this.writableEnded = true; },
+    json() { return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null'); },
+  };
+  return { req, res };
+}
+
+test('Router declarativo (http.js): CRUD, params, query y 404 en rutas de proyectos/firmas/archivos', async () => {
+  await withIsolatedDb(async () => {
+    const admin = authSvc.setupInitialAdmin({ username: 'admin_rt', nombre: 'Admin Router', password: 'Password123!' });
+    const c1 = mockReqRes('POST', '/api/proyectos', { nombre: 'Proyecto Router' });
+    assert.equal(await handleProyectoRoutes(c1.req, c1.res, '/api/proyectos', admin.user), true);
+    assert.equal(c1.res.statusCode, 201);
+    const pid = c1.res.json().id;
+
+    const g1 = mockReqRes('GET', `/api/proyectos/${pid}`);
+    await handleProyectoRoutes(g1.req, g1.res, `/api/proyectos/${pid}`, admin.user);
+    assert.equal(g1.res.statusCode, 200);
+    assert.equal(g1.res.json().nombre, 'Proyecto Router');
+
+    const nf = mockReqRes('GET', '/api/proyectos/99999');
+    await handleProyectoRoutes(nf.req, nf.res, '/api/proyectos/99999', admin.user);
+    assert.equal(nf.res.statusCode, 404);
+
+    const arch = mockReqRes('GET', '/api/archivos?categoria=pdf');
+    assert.equal(await handleArchivoRoutes(arch.req, arch.res, '/api/archivos', admin.user), true);
+    assert.equal(arch.res.statusCode, 200);
+    assert.ok(Array.isArray(arch.res.json()));
+
+    const tNo = mockReqRes('GET', '/api/tareas/99999');
+    await handleTareaRoutes(tNo.req, tNo.res, '/api/tareas/99999', admin.user);
+    assert.equal(tNo.res.statusCode, 404);
+
+    assert.equal(await handleFirmaRoutes(mockReqRes('GET', '/api/otro').req, mockReqRes('GET', '/api/otro').res, '/api/otro', admin.user), false);
+    assert.equal(await handlePublicFirmaRoutes(mockReqRes('GET', '/api/firmas/public/noexiste1234567890').req, mockReqRes('GET', '/api/firmas/public/noexiste1234567890').res, '/api/firmas/public/noexiste1234567890'), true);
   });
 });

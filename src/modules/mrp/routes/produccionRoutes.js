@@ -7,318 +7,138 @@ import { buildRecetaFichaPdf } from '../print/recetaPdfService.js';
 import { generatePresupuestoPdf } from '../print/presupuestoPdfService.js';
 import { generateOrdenPdf } from '../print/ordenPdfService.js';
 import { getEmpresaConfig } from '../../base/services/configService.js';
-import { json, parseBody, handlePdfPrint } from '../../../routes/http.js';
+import { json, handlePdfPrint, sendPdf, createRouter, orNotFound } from '../../../routes/http.js';
 
-export async function handleProduccionRoutes(req, res, pathname, user) {
-  if (pathname === '/api/print/presupuesto-pdf' && req.method === 'POST') {
+const recetaPdfHandler = ({ res, params, query }) => {
+  const pdfBuf = orNotFound(
+    buildRecetaFichaPdf(Number(params.id), { conCostos: query.get('con_costos') !== '0' }),
+    'Receta no encontrada',
+  );
+  sendPdf(res, pdfBuf, `ficha-receta-${params.id}.pdf`);
+};
+
+const legacyEntregaGone = ({ res }) => {
+  json(res, 410, { error: 'Circuito legacy de entregas deprecado. Usá /api/operaciones-stock.' });
+};
+
+const router = createRouter()
+  .post('/api/print/presupuesto-pdf', async ({ req, res }) => {
     await handlePdfPrint(req, res, (b, emp) => generatePresupuestoPdf(b.presupuesto || b, emp), b => `Presupuesto_${b.presupuesto?.id || b.id || 'presupuesto'}.pdf`, getEmpresaConfig);
-    return true;
-  }
-  if (pathname === '/api/print/orden-pdf' && req.method === 'POST') {
+  })
+  .post('/api/print/orden-pdf', async ({ req, res }) => {
     await handlePdfPrint(req, res, generateOrdenPdf, b => `Orden_${b.orden?.codigo || b.codigo || b.id || 'orden'}.pdf`, getEmpresaConfig);
-    return true;
-  }
-  // --- ORDENES DE PRODUCCION Y CRONOGRAMA ---
-  if (pathname === '/api/ordenes' && req.method === 'GET') {
-    json(res, 200, prodSvc.listOrdenes());
-    return true;
-  }
-  if (pathname === '/api/ordenes' && req.method === 'POST') {
-    const b = await parseBody(req);
-    try { json(res, 201, { id: prodSvc.createOrden(b, user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const ordenMatch = pathname.match(/^\/api\/ordenes\/(\d+)$/);
-  if (ordenMatch && req.method === 'GET') {
-    const det = prodSvc.getOrdenDetalle(Number(ordenMatch[1]));
-    if (!det) json(res, 404, { error: 'Orden no encontrada' });
-    else json(res, 200, det);
-    return true;
-  }
-  if (ordenMatch && req.method === 'DELETE') {
-    prodSvc.deleteOrden(Number(ordenMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
-  const ordenIngresoMatch = pathname.match(/^\/api\/ordenes\/(\d+)\/ingresar$/);
-  if (ordenIngresoMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      json(res, 200, prodSvc.registrarIngresoParcialOrden(Number(ordenIngresoMatch[1]), b, user));
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const ordArchMatch = pathname.match(/^\/api\/ordenes\/(\d+)\/archivar$/);
-  if (ordArchMatch && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    if (!prodSvc.archivarOrden(Number(ordArchMatch[1]), b.archivado !== false, user)) json(res, 404, { error: 'Orden no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const ordCancelMatch = pathname.match(/^\/api\/ordenes\/(\d+)\/cancelar$/);
-  if (ordCancelMatch && req.method === 'POST') {
-    try {
-      if (!prodSvc.cancelarOrden(Number(ordCancelMatch[1]), user)) json(res, 404, { error: 'Orden no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const ordenEtapaMatch = pathname.match(/^\/api\/orden-etapas\/(\d+)$/);
-  if (ordenEtapaMatch && req.method === 'PUT') {
-    try {
-      const b = await parseBody(req);
-      if (!prodSvc.updateOrdenEtapa(Number(ordenEtapaMatch[1]), b, user)) json(res, 404, { error: 'Etapa de orden no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/cronograma-compras' && req.method === 'GET') {
-    json(res, 200, prodSvc.computeCronogramaCompras());
-    return true;
-  }
+  })
 
-  // --- CURVA (respaldada por Presupuesto Borrador) ---
-  if (pathname === '/api/curva' && req.method === 'GET') {
-    const presId = new URL(req.url, 'http://localhost').searchParams.get('presupuesto_id');
-    json(res, 200, curvaSvc.computeCurvaSummary(presId ? Number(presId) : null));
-    return true;
-  }
-  if (pathname === '/api/curva' && req.method === 'PUT') {
-    const b = await parseBody(req);
-    const presId = curvaSvc.updateCurva(b.items || [], {
-      presupuesto_id: b.presupuesto_id ? Number(b.presupuesto_id) : null,
+  // --- ORDENES DE PRODUCCION Y CRONOGRAMA ---
+  .get('/api/ordenes', () => prodSvc.listOrdenes())
+  .post('/api/ordenes', ({ body, user }) => ({ id: prodSvc.createOrden(body, user) }))
+  .post('/api/ordenes/:id/ingresar', ({ params, body, user }) => prodSvc.registrarIngresoParcialOrden(Number(params.id), body, user), { status: 200 })
+  .post('/api/ordenes/:id/archivar', ({ params, body, user }) => {
+    orNotFound(prodSvc.archivarOrden(Number(params.id), body?.archivado !== false, user), 'Orden no encontrada');
+    return { ok: true };
+  }, { status: 200 })
+  .post('/api/ordenes/:id/cancelar', ({ params, user }) => {
+    orNotFound(prodSvc.cancelarOrden(Number(params.id), user), 'Orden no encontrada');
+    return { ok: true };
+  }, { status: 200 })
+  .get('/api/ordenes/:id', ({ params }) => orNotFound(prodSvc.getOrdenDetalle(Number(params.id)), 'Orden no encontrada'))
+  .del('/api/ordenes/:id', ({ params }) => { prodSvc.deleteOrden(Number(params.id)); return { ok: true }; })
+  .put('/api/orden-etapas/:id', ({ params, body, user }) => {
+    orNotFound(prodSvc.updateOrdenEtapa(Number(params.id), body, user), 'Etapa de orden no encontrada');
+    return { ok: true };
+  })
+  .get('/api/cronograma-compras', () => prodSvc.computeCronogramaCompras())
+
+  // --- CURVA ---
+  .get('/api/curva', ({ query }) => {
+    const presId = query.get('presupuesto_id');
+    return curvaSvc.computeCurvaSummary(presId ? Number(presId) : null);
+  })
+  .put('/api/curva', ({ body, user }) => {
+    const presId = curvaSvc.updateCurva(body.items || [], {
+      presupuesto_id: body.presupuesto_id ? Number(body.presupuesto_id) : null,
       usuario_id: user?.id || null,
     });
-    json(res, 200, curvaSvc.computeCurvaSummary(presId));
-    return true;
-  }
-  if (pathname === '/api/curva/clear' && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    curvaSvc.clearCurva(b?.presupuesto_id ? Number(b.presupuesto_id) : null);
-    json(res, 200, curvaSvc.computeCurvaSummary(b?.presupuesto_id ? Number(b.presupuesto_id) : null));
-    return true;
-  }
-  if (pathname === '/api/curva/to-pedidos' && req.method === 'POST') {
-    const created = pedSvc.createPedidosFromCurva(await parseBody(req).catch(() => ({})));
-    json(res, 201, { created });
-    return true;
-  }
+    return curvaSvc.computeCurvaSummary(presId);
+  })
+  .post('/api/curva/clear', ({ body }) => {
+    const presId = body?.presupuesto_id ? Number(body.presupuesto_id) : null;
+    curvaSvc.clearCurva(presId);
+    return curvaSvc.computeCurvaSummary(presId);
+  }, { status: 200 })
+  .post('/api/curva/to-pedidos', ({ body }) => ({ created: pedSvc.createPedidosFromCurva(body || {}) }))
 
   // --- RECETAS ---
-  if (pathname === '/api/recetas' && req.method === 'GET') {
-    json(res, 200, recSvc.listRecetas());
-    return true;
-  }
-  if (pathname === '/api/recetas' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!b.plantilla_id || !b.nombre?.trim()) { json(res, 400, { error: 'Producto y nombre de receta son obligatorios' }); return true; }
-    json(res, 201, { id: recSvc.createReceta(b) });
-    return true;
-  }
-  const recMatch = pathname.match(/^\/api\/recetas\/(\d+)$/);
-  if (recMatch && req.method === 'GET') {
-    const data = recSvc.getRecetaById(Number(recMatch[1]));
-    if (!data) json(res, 404, { error: 'Receta no encontrada' });
-    else json(res, 200, data);
-    return true;
-  }
-  if (recMatch && req.method === 'PUT') {
-    if (!recSvc.updateReceta(Number(recMatch[1]), await parseBody(req))) json(res, 404, { error: 'Receta no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (recMatch && req.method === 'DELETE') {
-    recSvc.deleteReceta(Number(recMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
-  const recPdfMatch = pathname.match(/^\/api\/recetas\/(\d+)\/pdf$/);
-  if (recPdfMatch && (req.method === 'GET' || req.method === 'POST')) {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    const conCostos = qs.get('con_costos') !== '0';
-    const pdfBuf = buildRecetaFichaPdf(Number(recPdfMatch[1]), { conCostos });
-    if (!pdfBuf) {
-      json(res, 404, { error: 'Receta no encontrada' });
-      return true;
-    }
-    res.writeHead(200, {
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="ficha-receta-${recPdfMatch[1]}.pdf"`,
-      'Content-Length': pdfBuf.length,
-    });
-    res.end(pdfBuf);
-    return true;
-  }
-  const recCostoMatch = pathname.match(/^\/api\/recetas\/(\d+)\/calcular-costo$/);
-  if (recCostoMatch && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    const resCosto = recSvc.calcularCostoDesdeReceta(Number(recCostoMatch[1]), { aplicar: b?.aplicar !== false, user });
-    if (!resCosto) json(res, 404, { error: 'Receta no encontrada' });
-    else json(res, 200, resCosto);
-    return true;
-  }
-  const recDupMatch = pathname.match(/^\/api\/recetas\/(\d+)\/duplicar$/);
-  if (recDupMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req).catch(() => ({}));
-      const newId = recSvc.duplicateReceta(Number(recDupMatch[1]), b);
-      if (!newId) json(res, 404, { error: 'Receta no encontrada' });
-      else json(res, 201, { id: newId });
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  const recLinePostMatch = pathname.match(/^\/api\/recetas\/(\d+)\/lineas$/);
-  if (recLinePostMatch && req.method === 'POST') {
-    try {
-      json(res, 201, { id: recSvc.addRecetaLinea(Number(recLinePostMatch[1]), await parseBody(req)) });
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  const recEtapaPostMatch = pathname.match(/^\/api\/recetas\/(\d+)\/etapas$/);
-  if (recEtapaPostMatch && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!b.nombre?.trim()) { json(res, 400, { error: 'El nombre de la etapa es obligatorio' }); return true; }
-    json(res, 201, { id: recSvc.addRecetaEtapa(Number(recEtapaPostMatch[1]), b) });
-    return true;
-  }
-  const recEtapaMatch = pathname.match(/^\/api\/receta-etapas\/(\d+)$/);
-  if (recEtapaMatch && req.method === 'PUT') {
-    if (!recSvc.updateRecetaEtapa(Number(recEtapaMatch[1]), await parseBody(req))) json(res, 404, { error: 'Etapa de receta no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (recEtapaMatch && req.method === 'DELETE') {
-    recSvc.deleteRecetaEtapa(Number(recEtapaMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
-  const recLineMatch = pathname.match(/^\/api\/receta-lineas\/(\d+)$/);
-  if (recLineMatch && req.method === 'PUT') {
-    if (!recSvc.updateRecetaLinea(Number(recLineMatch[1]), await parseBody(req))) json(res, 404, { error: 'Línea de receta no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (recLineMatch && req.method === 'DELETE') {
-    recSvc.deleteRecetaLinea(Number(recLineMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  .get('/api/recetas', () => recSvc.listRecetas())
+  .post('/api/recetas', ({ body }) => {
+    if (!body.plantilla_id || !body.nombre?.trim()) throw new Error('Producto y nombre de receta son obligatorios');
+    return { id: recSvc.createReceta(body) };
+  })
+  .get('/api/recetas/:id/pdf', recetaPdfHandler)
+  .post('/api/recetas/:id/pdf', recetaPdfHandler)
+  .post('/api/recetas/:id/calcular-costo', ({ params, body, user }) =>
+    orNotFound(recSvc.calcularCostoDesdeReceta(Number(params.id), { aplicar: body?.aplicar !== false, user }), 'Receta no encontrada'), { status: 200 })
+  .post('/api/recetas/:id/duplicar', ({ params, body }) => ({
+    id: orNotFound(recSvc.duplicateReceta(Number(params.id), body || {}), 'Receta no encontrada'),
+  }))
+  .post('/api/recetas/:id/lineas', ({ params, body }) => ({ id: recSvc.addRecetaLinea(Number(params.id), body) }))
+  .post('/api/recetas/:id/etapas', ({ params, body }) => {
+    if (!body.nombre?.trim()) throw new Error('El nombre de la etapa es obligatorio');
+    return { id: recSvc.addRecetaEtapa(Number(params.id), body) };
+  })
+  .get('/api/recetas/:id', ({ params }) => orNotFound(recSvc.getRecetaById(Number(params.id)), 'Receta no encontrada'))
+  .put('/api/recetas/:id', ({ params, body }) => { orNotFound(recSvc.updateReceta(Number(params.id), body), 'Receta no encontrada'); return { ok: true }; })
+  .del('/api/recetas/:id', ({ params }) => { recSvc.deleteReceta(Number(params.id)); return { ok: true }; })
+  .put('/api/receta-etapas/:id', ({ params, body }) => { orNotFound(recSvc.updateRecetaEtapa(Number(params.id), body), 'Etapa de receta no encontrada'); return { ok: true }; })
+  .del('/api/receta-etapas/:id', ({ params }) => { recSvc.deleteRecetaEtapa(Number(params.id)); return { ok: true }; })
+  .put('/api/receta-lineas/:id', ({ params, body }) => { orNotFound(recSvc.updateRecetaLinea(Number(params.id), body), 'Línea de receta no encontrada'); return { ok: true }; })
+  .del('/api/receta-lineas/:id', ({ params }) => { recSvc.deleteRecetaLinea(Number(params.id)); return { ok: true }; })
 
   // --- PRESUPUESTOS ---
-  if (pathname === '/api/presupuesto' && req.method === 'GET') {
-    const presId = new URL(req.url, 'http://localhost').searchParams.get('presupuesto_id');
-    json(res, 200, presSvc.computePresupuestoLive(presId ? Number(presId) : null));
-    return true;
-  }
-  if (pathname === '/api/presupuestos' && req.method === 'GET') {
-    const estado = new URL(req.url, 'http://localhost').searchParams.get('estado');
-    json(res, 200, presSvc.listPresupuestos({ estado: estado || undefined }));
-    return true;
-  }
-  if (pathname === '/api/presupuestos' && req.method === 'POST') {
-    json(res, 201, { id: presSvc.savePresupuestoSnapshot(await parseBody(req)) });
-    return true;
-  }
-  const presToPedidosMatch = pathname.match(/^\/api\/presupuestos\/(\d+)\/to-pedidos$/);
-  if (presToPedidosMatch && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    const created = pedSvc.createPedidosFromCurva({ ...b, presupuesto_id: Number(presToPedidosMatch[1]) });
-    json(res, 201, { created });
-    return true;
-  }
-  const presMatch = pathname.match(/^\/api\/presupuestos\/(\d+)$/);
-  if (presMatch && req.method === 'GET') {
-    const p = presSvc.getPresupuestoById(Number(presMatch[1]));
-    if (!p) json(res, 404, { error: 'Presupuesto no encontrado' });
-    else json(res, 200, p);
-    return true;
-  }
-  if (presMatch && req.method === 'DELETE') {
-    presSvc.deletePresupuesto(Number(presMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  .get('/api/presupuesto', ({ query }) => {
+    const presId = query.get('presupuesto_id');
+    return presSvc.computePresupuestoLive(presId ? Number(presId) : null);
+  })
+  .get('/api/presupuestos', ({ query }) => presSvc.listPresupuestos({ estado: query.get('estado') || undefined }))
+  .post('/api/presupuestos', ({ body }) => ({ id: presSvc.savePresupuestoSnapshot(body) }))
+  .post('/api/presupuestos/:id/to-pedidos', ({ params, body }) => ({
+    created: pedSvc.createPedidosFromCurva({ ...(body || {}), presupuesto_id: Number(params.id) }),
+  }))
+  .get('/api/presupuestos/:id', ({ params }) => orNotFound(presSvc.getPresupuestoById(Number(params.id)), 'Presupuesto no encontrado'))
+  .del('/api/presupuestos/:id', ({ params }) => { presSvc.deletePresupuesto(Number(params.id)); return { ok: true }; })
 
   // --- PEDIDOS, ENTREGAS Y PENDIENTES ---
-  if (pathname === '/api/pedidos' && req.method === 'GET') {
-    json(res, 200, pedSvc.listPedidos());
-    return true;
-  }
-  if (pathname === '/api/pedidos' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!b.plantilla_id && (!Array.isArray(b.lineas) || !b.lineas.length)) {
-      json(res, 400, { error: 'El producto es obligatorio' });
-      return true;
-    }
-    try { json(res, 201, pedSvc.createPedido(b)); }
+  .get('/api/pedidos', () => pedSvc.listPedidos())
+  .post('/api/pedidos', ({ body }) => {
+    if (!body.plantilla_id && (!Array.isArray(body.lineas) || !body.lineas.length)) throw new Error('El producto es obligatorio');
+    try { return pedSvc.createPedido(body); }
     catch (e) {
-      if (String(e.message).includes('UNIQUE')) { json(res, 409, { error: 'Ese número de lote/pedido ya existe.' }); return true; }
+      if (String(e.message).includes('UNIQUE')) {
+        const err = new Error('Ese número de lote/pedido ya existe.');
+        err.status = 409;
+        throw err;
+      }
       throw e;
     }
-    return true;
-  }
-  const pedArchMatch = pathname.match(/^\/api\/pedidos\/(\d+)\/archivar$/);
-  if (pedArchMatch && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    if (!pedSvc.archivarPedido(Number(pedArchMatch[1]), b.archivado !== false)) json(res, 404, { error: 'Pedido no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const pedCancelMatch = pathname.match(/^\/api\/pedidos\/(\d+)\/cancelar$/);
-  if (pedCancelMatch && req.method === 'POST') {
-    try {
-      if (!pedSvc.cancelarPedido(Number(pedCancelMatch[1]))) json(res, 404, { error: 'Pedido no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const pedMatch = pathname.match(/^\/api\/pedidos\/(\d+)$/);
-  if (pedMatch && req.method === 'GET') {
-    const det = pedSvc.getPedidoDetalle(Number(pedMatch[1]));
-    if (!det) json(res, 404, { error: 'Pedido no encontrado' });
-    else json(res, 200, det);
-    return true;
-  }
-  if (pedMatch && req.method === 'PUT') {
-    if (!pedSvc.updatePedido(Number(pedMatch[1]), await parseBody(req))) json(res, 404, { error: 'Pedido no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (pedMatch && req.method === 'DELETE') {
-    pedSvc.deletePedido(Number(pedMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
-  const snapMatch = pathname.match(/^\/api\/pedido-insumos\/(\d+)$/);
-  if (snapMatch && req.method === 'PATCH') {
-    const b = await parseBody(req);
-    pedSvc.toggleSnapshotComprado(Number(snapMatch[1]), b.comprado);
-    json(res, 200, { ok: true });
-    return true;
-  }
-  if (pathname === '/api/entregas' && req.method === 'GET') {
-    json(res, 200, pedSvc.listEntregas());
-    return true;
-  }
-  const entMatch = pathname.match(/^\/api\/entregas\/(\d+)$/);
-  if (entMatch && req.method === 'GET') {
-    const e = pedSvc.getEntregaById(Number(entMatch[1]));
-    if (!e) json(res, 404, { error: 'Entrega no encontrada' });
-    else json(res, 200, e);
-    return true;
-  }
-  if ((pathname === '/api/entregas' || entMatch) && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
-    json(res, 410, { error: 'Circuito legacy de entregas deprecado. Usá /api/operaciones-stock.' });
-    return true;
-  }
-  if (pathname === '/api/pendientes' && req.method === 'GET') {
-    json(res, 200, prodSvc.getPendientesOperativos());
-    return true;
-  }
-  return false;
-}
+  })
+  .post('/api/pedidos/:id/archivar', ({ params, body }) => {
+    orNotFound(pedSvc.archivarPedido(Number(params.id), body?.archivado !== false), 'Pedido no encontrado');
+    return { ok: true };
+  }, { status: 200 })
+  .post('/api/pedidos/:id/cancelar', ({ params }) => {
+    orNotFound(pedSvc.cancelarPedido(Number(params.id)), 'Pedido no encontrado');
+    return { ok: true };
+  }, { status: 200 })
+  .get('/api/pedidos/:id', ({ params }) => orNotFound(pedSvc.getPedidoDetalle(Number(params.id)), 'Pedido no encontrado'))
+  .put('/api/pedidos/:id', ({ params, body }) => { orNotFound(pedSvc.updatePedido(Number(params.id), body), 'Pedido no encontrado'); return { ok: true }; })
+  .del('/api/pedidos/:id', ({ params }) => { pedSvc.deletePedido(Number(params.id)); return { ok: true }; })
+  .put('/api/pedido-insumos/:id', ({ params, body }) => { pedSvc.toggleSnapshotComprado(Number(params.id), body.comprado); return { ok: true }; })
+
+  .get('/api/entregas', () => pedSvc.listEntregas())
+  .post('/api/entregas', legacyEntregaGone)
+  .get('/api/entregas/:id', ({ params }) => orNotFound(pedSvc.getEntregaById(Number(params.id)), 'Entrega no encontrada'))
+  .put('/api/entregas/:id', legacyEntregaGone)
+  .del('/api/entregas/:id', legacyEntregaGone)
+  .get('/api/pendientes', () => prodSvc.getPendientesOperativos());
+
+export const handleProduccionRoutes = router.handler();

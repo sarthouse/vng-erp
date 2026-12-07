@@ -170,7 +170,7 @@
 
 .sx-9b5b0a { color:var(--muted,var(--color-muted)); }
 
-.sx-aef58a { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:18px; }
+.sx-aef58a { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 300px),1fr)); gap:18px; }
 
 .sx-4c7b29 { margin:0 0 8px; }
 
@@ -292,7 +292,7 @@
 
 .sx-957822 { width:150px; }
 
-.sx-1e4e90 { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; }
+.sx-1e4e90 { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 320px),1fr)); gap:16px; }
 
 .sx-89030c { border:1px solid var(--color-border); border-radius:8px; padding:14px; }
 
@@ -308,7 +308,7 @@
 
 .sx-1d7326 { display:flex; gap:8px; margin-top:12px; }
 
-.sx-dff70c { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:1rem; margin-bottom:1rem; }
+.sx-dff70c { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap:1rem; margin-bottom:1rem; }
 
 .sx-5a9b7a { font-size:0.75rem; margin-left:4px; }
 
@@ -332,7 +332,7 @@
 
 .sx-d43169 { margin-top:8px; }
 
-.sx-da7c1b { display:grid; grid-template-columns:repeat(auto-fit,minmax(360px,1fr)); gap:16px; }
+.sx-da7c1b { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 360px),1fr)); gap:16px; }
 
 .sx-1e3191 { margin-bottom:0.75rem; padding-top:0; }
 

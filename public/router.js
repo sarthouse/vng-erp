@@ -49,13 +49,19 @@ function renderStatusPage(container, { code, title, message, pathname, retryable
 
 export function addRoute(pattern, handler, permission = null) {
   const keys = [];
-  const regexStr = pattern.replace(/:([^/]+)/g, (_, key) => {
-    keys.push(key);
-    return '([^/]+)';
-  });
+  let regex;
+  if (pattern instanceof RegExp) {
+    regex = pattern;
+  } else {
+    const regexStr = String(pattern).replace(/:([^/]+)/g, (_, key) => {
+      keys.push(key);
+      return '([^/]+)';
+    });
+    regex = new RegExp(`^${regexStr}/?$`);
+  }
   routes.push({
     pattern,
-    regex: new RegExp(`^${regexStr}/?$`),
+    regex,
     keys,
     handler,
     permission,

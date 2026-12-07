@@ -3,342 +3,118 @@ import * as lsdSvc from '../services/libroSueldosDigitalService.js';
 import { generateNominaPdf } from '../print/nominaPdfService.js';
 import { generateRecibosSueldoPdf } from '../print/reciboSueldoPdfService.js';
 import { getConfig } from '../../base/services/configService.js';
-import { json, parseBody } from '../../../routes/http.js';
+import { sendPdf, createRouter, orNotFound } from '../../../routes/http.js';
 
-export async function handleNominaRoutes(req, res, pathname, user = null) {
-  if (!pathname.startsWith('/api/nomina')) return false;
-  const qs = new URL(req.url, 'http://localhost').searchParams;
-
-  if (pathname === '/api/nomina/parametros' && req.method === 'GET') {
-    json(res, 200, nominaSvc.getParametrosPrevisionales());
-    return true;
-  }
-  if (pathname === '/api/nomina/parametros' && req.method === 'PUT') {
-    try { json(res, 200, nominaSvc.updateParametrosPrevisionales(await parseBody(req))); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/nomina/conceptos' && req.method === 'GET') {
-    json(res, 200, nominaSvc.listConceptos({ soloActivos: qs.get('activos') === '1' }));
-    return true;
-  }
-  if (pathname === '/api/nomina/conceptos' && req.method === 'POST') {
-    try { json(res, 201, { id: nominaSvc.createConcepto(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const nomConcMatch = pathname.match(/^\/api\/nomina\/conceptos\/(\d+)$/);
-  if (nomConcMatch && req.method === 'PUT') {
-    try {
-      const ok = nominaSvc.updateConcepto(Number(nomConcMatch[1]), await parseBody(req), user);
-      if (!ok) json(res, 404, { error: 'Concepto no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (nomConcMatch && req.method === 'DELETE') {
-    try {
-      const ok = nominaSvc.deleteConcepto(Number(nomConcMatch[1]));
-      if (!ok) json(res, 404, { error: 'Concepto no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/nomina/lsd/conceptos.txt' && req.method === 'GET') {
-    const txt = lsdSvc.exportarConceptosLsdTxt();
-    const buf = Buffer.from(txt, 'utf8');
-    res.writeHead(200, {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Content-Disposition': 'attachment; filename="ARCA_LSD_Conceptos.txt"',
-      'Content-Length': buf.length,
-    });
-    res.end(buf);
-    return true;
-  }
-  if (pathname === '/api/nomina/empleados' && req.method === 'GET') {
-    json(res, 200, nominaSvc.listEmpleados({ soloActivos: qs.get('activos') === '1' }));
-    return true;
-  }
-  if (pathname === '/api/nomina/empleados' && req.method === 'POST') {
-    try { json(res, 201, { id: nominaSvc.createEmpleado(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const empMatch = pathname.match(/^\/api\/nomina\/empleados\/(\d+)$/);
-  if (empMatch && req.method === 'GET') {
-    const det = nominaSvc.getEmpleadoDetalle(Number(empMatch[1]));
-    if (!det) json(res, 404, { error: 'Empleado no encontrado' });
-    else json(res, 200, det);
-    return true;
-  }
-  if (empMatch && req.method === 'PUT') {
-    try {
-      const ok = nominaSvc.updateEmpleado(Number(empMatch[1]), await parseBody(req), user);
-      if (!ok) json(res, 404, { error: 'Empleado no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (empMatch && req.method === 'DELETE') {
-    try {
-      const ok = nominaSvc.deleteEmpleado(Number(empMatch[1]));
-      if (!ok) json(res, 404, { error: 'Empleado no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/nomina/licencias' && req.method === 'GET') {
-    json(res, 200, nominaSvc.listLicencias({
-      empleado_id: qs.get('empleado_id') ? Number(qs.get('empleado_id')) : undefined,
-      periodo: qs.get('periodo') || undefined,
-      tipo: qs.get('tipo') || undefined,
-      estado: qs.get('estado') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/nomina/licencias' && req.method === 'POST') {
-    try { json(res, 201, { id: nominaSvc.createLicencia(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const licMatch = pathname.match(/^\/api\/nomina\/licencias\/(\d+)$/);
-  if (licMatch && req.method === 'PUT') {
-    try {
-      const ok = nominaSvc.updateLicencia(Number(licMatch[1]), await parseBody(req), user);
-      if (!ok) json(res, 404, { error: 'Licencia no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (licMatch && req.method === 'DELETE') {
-    const ok = nominaSvc.deleteLicencia(Number(licMatch[1]));
-    if (!ok) json(res, 404, { error: 'Licencia no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const licEstadoMatch = pathname.match(/^\/api\/nomina\/licencias\/(\d+)\/estado$/);
-  if (licEstadoMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      const ok = nominaSvc.cambiarEstadoLicencia(Number(licEstadoMatch[1]), b.estado, user);
-      if (!ok) json(res, 404, { error: 'Licencia no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/nomina/calendario-ausencias' && req.method === 'GET') {
-    json(res, 200, nominaSvc.getCalendarioAusencias({ mes: qs.get('mes') || undefined }));
-    return true;
-  }
-  if (pathname === '/api/nomina/contratos' && req.method === 'GET') {
-    json(res, 200, nominaSvc.listContratos({
-      empleado_id: qs.get('empleado_id') ? Number(qs.get('empleado_id')) : undefined,
-      estado: qs.get('estado') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/nomina/contratos' && req.method === 'POST') {
-    try { json(res, 201, nominaSvc.createContrato(await parseBody(req), user)); }
-    catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  const ctEstadoMatch = pathname.match(/^\/api\/nomina\/contratos\/(\d+)\/estado$/);
-  if (ctEstadoMatch && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      json(res, 200, nominaSvc.cambiarEstadoContrato(Number(ctEstadoMatch[1]), b.estado, user));
-    } catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/nomina/feriados' && req.method === 'GET') {
-    json(res, 200, nominaSvc.listFeriados({
-      anio: qs.get('anio') ? Number(qs.get('anio')) : undefined,
-      soloActivos: qs.get('activos') === '1',
-    }));
-    return true;
-  }
-  if (pathname === '/api/nomina/feriados' && req.method === 'POST') {
-    try { json(res, 201, nominaSvc.createFeriado(await parseBody(req), user)); }
-    catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  const ferMatch = pathname.match(/^\/api\/nomina\/feriados\/(\d+)$/);
-  if (ferMatch && req.method === 'DELETE') {
-    const ok = nominaSvc.deleteFeriado(Number(ferMatch[1]));
-    if (!ok) json(res, 404, { error: 'Feriado no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  if (pathname === '/api/nomina/asignaciones-licencia' && req.method === 'GET') {
-    json(res, 200, nominaSvc.listAsignacionesLicencia({
-      empleado_id: qs.get('empleado_id') ? Number(qs.get('empleado_id')) : undefined,
-      anio: qs.get('anio') ? Number(qs.get('anio')) : undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/nomina/asignaciones-licencia' && req.method === 'POST') {
-    try { json(res, 201, nominaSvc.saveAsignacionLicencia(await parseBody(req), user)); }
-    catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/nomina/asignaciones-licencia/generar-vacaciones' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req).catch(() => ({}));
-      json(res, 200, nominaSvc.generarAsignacionesVacacionesAnuales(b.anio || new Date().getFullYear(), user));
-    } catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/nomina/entradas-trabajo' && req.method === 'GET') {
-    json(res, 200, nominaSvc.listEntradasTrabajo({
-      empleado_id: qs.get('empleado_id') ? Number(qs.get('empleado_id')) : undefined,
-      periodo: qs.get('periodo') || undefined,
-      estado: qs.get('estado') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/nomina/entradas-trabajo' && req.method === 'POST') {
-    try { json(res, 201, nominaSvc.createEntradaTrabajo(await parseBody(req), user)); }
-    catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  const entMatch = pathname.match(/^\/api\/nomina\/entradas-trabajo\/(\d+)$/);
-  if (entMatch && req.method === 'DELETE') {
-    try {
-      const ok = nominaSvc.deleteEntradaTrabajo(Number(entMatch[1]));
-      if (!ok) json(res, 404, { error: 'Entrada de trabajo no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, e.status || 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/nomina/liquidaciones' && req.method === 'GET') {
-    json(res, 200, nominaSvc.listLiquidaciones());
-    return true;
-  }
-  if (pathname === '/api/nomina/liquidaciones' && req.method === 'POST') {
-    try { json(res, 201, { id: nominaSvc.createLiquidacion(await parseBody(req), user) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const recUpdMatch = pathname.match(/^\/api\/nomina\/recibos\/(\d+)$/);
-  if (recUpdMatch && req.method === 'PUT') {
-    try {
-      const ok = nominaSvc.updateRecibo(Number(recUpdMatch[1]), await parseBody(req), user);
-      if (!ok) json(res, 404, { error: 'Recibo no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const recNovMatch = pathname.match(/^\/api\/nomina\/recibos\/(\d+)\/novedades$/);
-  if (recNovMatch && req.method === 'POST') {
-    try {
-      await nominaSvc.addReciboNovedad(Number(recNovMatch[1]), await parseBody(req), user);
-      json(res, 201, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const recLinDelMatch = pathname.match(/^\/api\/nomina\/recibo-lineas\/(\d+)$/);
-  if (recLinDelMatch && req.method === 'PUT') {
-    try {
-      const ok = nominaSvc.updateReciboLinea(Number(recLinDelMatch[1]), await parseBody(req), user);
-      if (!ok) json(res, 404, { error: 'Línea no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (recLinDelMatch && req.method === 'DELETE') {
-    try {
-      const ok = nominaSvc.deleteReciboLinea(Number(recLinDelMatch[1]), user);
-      if (!ok) json(res, 404, { error: 'Línea no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const liqLsdMatch = pathname.match(/^\/api\/nomina\/liquidaciones\/(\d+)\/lsd\.txt$/);
-  if (liqLsdMatch && req.method === 'GET') {
-    try {
-      const txt = lsdSvc.exportarLiquidacionLsdTxt(Number(liqLsdMatch[1]));
-      const buf = Buffer.from(txt, 'utf8');
-      res.writeHead(200, {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Content-Disposition': `attachment; filename="ARCA_LSD_Liq_${liqLsdMatch[1]}.txt"`,
-        'Content-Length': buf.length,
-      });
-      res.end(buf);
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const liqF931Match = pathname.match(/^\/api\/nomina\/liquidaciones\/(\d+)\/f931$/);
-  if (liqF931Match && req.method === 'GET') {
-    try { json(res, 200, lsdSvc.getPapelTrabajoF931(Number(liqF931Match[1]))); }
-    catch (e) { json(res, 404, { error: e.message }); }
-    return true;
-  }
-  const liqRecPdfMatch = pathname.match(/^\/api\/nomina\/liquidaciones\/(\d+)\/recibos-pdf$/);
-  if (liqRecPdfMatch && (req.method === 'POST' || req.method === 'GET')) {
-    const det = nominaSvc.getLiquidacionById(Number(liqRecPdfMatch[1]));
-    if (!det) { json(res, 404, { error: 'Liquidación no encontrada' }); return true; }
-    const emp = getConfig()?.empresa || {};
-    const params = nominaSvc.getParametrosPrevisionales();
-    const body = req.method === 'POST' ? await parseBody(req).catch(() => ({})) : {};
-    const reciboId = qs.get('recibo_id') || body.recibo_id || null;
-    const pdfBuf = generateRecibosSueldoPdf(det, emp, { reciboId, params });
-    res.writeHead(200, {
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="Recibos_Sueldo_${det.liquidacion.periodo || liqRecPdfMatch[1]}.pdf"`,
-      'Content-Length': pdfBuf.length,
-      'Cache-Control': 'no-store',
-    });
-    res.end(pdfBuf);
-    return true;
-  }
-  const liqPdfMatch = pathname.match(/^\/api\/nomina\/liquidaciones\/(\d+)\/pdf$/);
-  if (liqPdfMatch && (req.method === 'POST' || req.method === 'GET')) {
-    const det = nominaSvc.getLiquidacionById(Number(liqPdfMatch[1]));
-    if (!det) { json(res, 404, { error: 'Liquidación no encontrada' }); return true; }
-    const emp = getConfig()?.empresa || {};
-    const pdfBuf = generateNominaPdf({ ...det, items: det.recibos }, emp);
-    res.writeHead(200, {
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="Liquidacion_Sueldos_${det.liquidacion.periodo || liqPdfMatch[1]}.pdf"`,
-      'Content-Length': pdfBuf.length,
-      'Cache-Control': 'no-store',
-    });
-    res.end(pdfBuf);
-    return true;
-  }
-  const liqConfMatch = pathname.match(/^\/api\/nomina\/liquidaciones\/(\d+)\/confirmar$/);
-  if (liqConfMatch && req.method === 'POST') {
-    try {
-      const ok = nominaSvc.confirmarLiquidacion(Number(liqConfMatch[1]), user);
-      if (!ok) json(res, 404, { error: 'Liquidación no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const liqAnulMatch = pathname.match(/^\/api\/nomina\/liquidaciones\/(\d+)\/anular$/);
-  if (liqAnulMatch && req.method === 'POST') {
-    try {
-      const ok = nominaSvc.anularLiquidacion(Number(liqAnulMatch[1]), user);
-      if (!ok) json(res, 404, { error: 'Liquidación no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const liqMatch = pathname.match(/^\/api\/nomina\/liquidaciones\/(\d+)$/);
-  if (liqMatch && req.method === 'GET') {
-    const det = nominaSvc.getLiquidacionById(Number(liqMatch[1]));
-    if (!det) json(res, 404, { error: 'Liquidación no encontrada' });
-    else json(res, 200, det);
-    return true;
-  }
-  if (liqMatch && req.method === 'DELETE') {
-    try {
-      const ok = nominaSvc.deleteLiquidacion(Number(liqMatch[1]));
-      if (!ok) json(res, 404, { error: 'Liquidación no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-
-  return false;
+function sendTxtAttachment(res, txt, filename) {
+  const buf = Buffer.from(txt, 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Content-Length': buf.length,
+  });
+  res.end(buf);
 }
+
+const recibosPdfHandler = ({ res, params, query, body }) => {
+  const det = orNotFound(nominaSvc.getLiquidacionById(Number(params.id)), 'Liquidación no encontrada');
+  const emp = getConfig()?.empresa || {};
+  const p = nominaSvc.getParametrosPrevisionales();
+  const reciboId = query.get('recibo_id') || body?.recibo_id || null;
+  sendPdf(res, generateRecibosSueldoPdf(det, emp, { reciboId, params: p }), `Recibos_Sueldo_${det.liquidacion.periodo || params.id}.pdf`);
+};
+
+const nominaPdfHandler = ({ res, params }) => {
+  const det = orNotFound(nominaSvc.getLiquidacionById(Number(params.id)), 'Liquidación no encontrada');
+  const emp = getConfig()?.empresa || {};
+  sendPdf(res, generateNominaPdf({ ...det, items: det.recibos }, emp), `Liquidacion_Sueldos_${det.liquidacion.periodo || params.id}.pdf`);
+};
+
+const router = createRouter()
+  .get('/api/nomina/parametros', () => nominaSvc.getParametrosPrevisionales())
+  .put('/api/nomina/parametros', ({ body }) => nominaSvc.updateParametrosPrevisionales(body))
+
+  .get('/api/nomina/conceptos', ({ query }) => nominaSvc.listConceptos({ soloActivos: query.get('activos') === '1' }))
+  .post('/api/nomina/conceptos', ({ body, user }) => ({ id: nominaSvc.createConcepto(body, user) }))
+  .put('/api/nomina/conceptos/:id', ({ params, body, user }) => { orNotFound(nominaSvc.updateConcepto(Number(params.id), body, user), 'Concepto no encontrado'); return { ok: true }; })
+  .del('/api/nomina/conceptos/:id', ({ params }) => { orNotFound(nominaSvc.deleteConcepto(Number(params.id)), 'Concepto no encontrado'); return { ok: true }; })
+
+  .get('/api/nomina/lsd/conceptos.txt', ({ res }) => { sendTxtAttachment(res, lsdSvc.exportarConceptosLsdTxt(), 'ARCA_LSD_Conceptos.txt'); })
+
+  .get('/api/nomina/empleados', ({ query }) => nominaSvc.listEmpleados({ soloActivos: query.get('activos') === '1' }))
+  .post('/api/nomina/empleados', ({ body, user }) => ({ id: nominaSvc.createEmpleado(body, user) }))
+  .get('/api/nomina/empleados/:id', ({ params }) => orNotFound(nominaSvc.getEmpleadoDetalle(Number(params.id)), 'Empleado no encontrado'))
+  .put('/api/nomina/empleados/:id', ({ params, body, user }) => { orNotFound(nominaSvc.updateEmpleado(Number(params.id), body, user), 'Empleado no encontrado'); return { ok: true }; })
+  .del('/api/nomina/empleados/:id', ({ params }) => { orNotFound(nominaSvc.deleteEmpleado(Number(params.id)), 'Empleado no encontrado'); return { ok: true }; })
+
+  .post('/api/nomina/licencias/:id/estado', ({ params, body, user }) => {
+    orNotFound(nominaSvc.cambiarEstadoLicencia(Number(params.id), body.estado, user), 'Licencia no encontrada');
+    return { ok: true };
+  }, { status: 200 })
+  .put('/api/nomina/licencias/:id', ({ params, body, user }) => { orNotFound(nominaSvc.updateLicencia(Number(params.id), body, user), 'Licencia no encontrada'); return { ok: true }; })
+  .del('/api/nomina/licencias/:id', ({ params }) => { orNotFound(nominaSvc.deleteLicencia(Number(params.id)), 'Licencia no encontrada'); return { ok: true }; })
+  .get('/api/nomina/licencias', ({ query }) => nominaSvc.listLicencias({
+    empleado_id: query.get('empleado_id') ? Number(query.get('empleado_id')) : undefined,
+    periodo: query.get('periodo') || undefined,
+    tipo: query.get('tipo') || undefined,
+    estado: query.get('estado') || undefined,
+  }))
+  .post('/api/nomina/licencias', ({ body, user }) => ({ id: nominaSvc.createLicencia(body, user) }))
+  .get('/api/nomina/calendario-ausencias', ({ query }) => nominaSvc.getCalendarioAusencias({ mes: query.get('mes') || undefined }))
+
+  .post('/api/nomina/contratos/:id/estado', ({ params, body, user }) => nominaSvc.cambiarEstadoContrato(Number(params.id), body.estado, user), { status: 200 })
+  .get('/api/nomina/contratos', ({ query }) => nominaSvc.listContratos({
+    empleado_id: query.get('empleado_id') ? Number(query.get('empleado_id')) : undefined,
+    estado: query.get('estado') || undefined,
+  }))
+  .post('/api/nomina/contratos', ({ body, user }) => nominaSvc.createContrato(body, user))
+
+  .get('/api/nomina/feriados', ({ query }) => nominaSvc.listFeriados({
+    anio: query.get('anio') ? Number(query.get('anio')) : undefined,
+    soloActivos: query.get('activos') === '1',
+  }))
+  .post('/api/nomina/feriados', ({ body, user }) => nominaSvc.createFeriado(body, user))
+  .del('/api/nomina/feriados/:id', ({ params }) => { orNotFound(nominaSvc.deleteFeriado(Number(params.id)), 'Feriado no encontrado'); return { ok: true }; })
+
+  .post('/api/nomina/asignaciones-licencia/generar-vacaciones', ({ body, user }) =>
+    nominaSvc.generarAsignacionesVacacionesAnuales(body?.anio || new Date().getFullYear(), user), { status: 200 })
+  .get('/api/nomina/asignaciones-licencia', ({ query }) => nominaSvc.listAsignacionesLicencia({
+    empleado_id: query.get('empleado_id') ? Number(query.get('empleado_id')) : undefined,
+    anio: query.get('anio') ? Number(query.get('anio')) : undefined,
+  }))
+  .post('/api/nomina/asignaciones-licencia', ({ body, user }) => nominaSvc.saveAsignacionLicencia(body, user))
+
+  .get('/api/nomina/entradas-trabajo', ({ query }) => nominaSvc.listEntradasTrabajo({
+    empleado_id: query.get('empleado_id') ? Number(query.get('empleado_id')) : undefined,
+    periodo: query.get('periodo') || undefined,
+    estado: query.get('estado') || undefined,
+  }))
+  .post('/api/nomina/entradas-trabajo', ({ body, user }) => nominaSvc.createEntradaTrabajo(body, user))
+  .del('/api/nomina/entradas-trabajo/:id', ({ params }) => { orNotFound(nominaSvc.deleteEntradaTrabajo(Number(params.id)), 'Entrada de trabajo no encontrada'); return { ok: true }; })
+
+  .post('/api/nomina/recibos/:id/novedades', async ({ params, body, user }) => {
+    await nominaSvc.addReciboNovedad(Number(params.id), body, user);
+    return { ok: true };
+  })
+  .put('/api/nomina/recibos/:id', ({ params, body, user }) => { orNotFound(nominaSvc.updateRecibo(Number(params.id), body, user), 'Recibo no encontrado'); return { ok: true }; })
+  .put('/api/nomina/recibo-lineas/:id', ({ params, body, user }) => { orNotFound(nominaSvc.updateReciboLinea(Number(params.id), body, user), 'Línea no encontrada'); return { ok: true }; })
+  .del('/api/nomina/recibo-lineas/:id', ({ params, user }) => { orNotFound(nominaSvc.deleteReciboLinea(Number(params.id), user), 'Línea no encontrada'); return { ok: true }; })
+
+  .get('/api/nomina/liquidaciones/:id/lsd.txt', ({ res, params }) => {
+    sendTxtAttachment(res, lsdSvc.exportarLiquidacionLsdTxt(Number(params.id)), `ARCA_LSD_Liq_${params.id}.txt`);
+  })
+  .get('/api/nomina/liquidaciones/:id/f931', ({ params }) => {
+    try { return lsdSvc.getPapelTrabajoF931(Number(params.id)); }
+    catch (e) { e.status = 404; throw e; }
+  })
+  .get('/api/nomina/liquidaciones/:id/recibos-pdf', recibosPdfHandler)
+  .post('/api/nomina/liquidaciones/:id/recibos-pdf', recibosPdfHandler)
+  .get('/api/nomina/liquidaciones/:id/pdf', nominaPdfHandler)
+  .post('/api/nomina/liquidaciones/:id/pdf', nominaPdfHandler)
+  .post('/api/nomina/liquidaciones/:id/confirmar', ({ params, user }) => { orNotFound(nominaSvc.confirmarLiquidacion(Number(params.id), user), 'Liquidación no encontrada'); return { ok: true }; }, { status: 200 })
+  .post('/api/nomina/liquidaciones/:id/anular', ({ params, user }) => { orNotFound(nominaSvc.anularLiquidacion(Number(params.id), user), 'Liquidación no encontrada'); return { ok: true }; }, { status: 200 })
+  .get('/api/nomina/liquidaciones/:id', ({ params }) => orNotFound(nominaSvc.getLiquidacionById(Number(params.id)), 'Liquidación no encontrada'))
+  .del('/api/nomina/liquidaciones/:id', ({ params }) => { orNotFound(nominaSvc.deleteLiquidacion(Number(params.id)), 'Liquidación no encontrada'); return { ok: true }; })
+  .get('/api/nomina/liquidaciones', () => nominaSvc.listLiquidaciones())
+  .post('/api/nomina/liquidaciones', ({ body, user }) => ({ id: nominaSvc.createLiquidacion(body, user) }));
+
+export const handleNominaRoutes = router.handler();

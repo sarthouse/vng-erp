@@ -4,7 +4,7 @@ import * as authSvc from '../services/authService.js';
 import * as dbMgrSvc from '../services/dbManagerService.js';
 import { defaultDemoSandboxService } from '../services/demoSandboxService.js';
 import { checkRateLimit } from '../../../middlewares/security.js';
-import { json, parseBody, cookieFlags } from '../../../routes/http.js';
+import { json, cookieFlags, createRouter } from '../../../routes/http.js';
 
 function isMasterUnlocked(req, bodyKey = '') {
   const headerKey = req.headers['x-db-master-key'] || '';
@@ -15,110 +15,74 @@ function isMasterUnlocked(req, bodyKey = '') {
   return Boolean(val && Number(val) > Date.now());
 }
 
-export async function handleDbRoutes(req, res, pathname) {
-  if (pathname === '/api/databases/current' && req.method === 'GET') {
-    json(res, 200, { current: getCurrentDbName(), unlocked: isMasterUnlocked(req) });
-    return true;
-  }
-  if (pathname === '/api/databases/unlock' && req.method === 'POST') {
-    const rl = checkRateLimit(req, 'db-unlock', { max: 10, windowMs: 10 * 60 * 1000 });
-    if (!rl.allowed) { json(res, 429, { error: `Demasiados intentos. Probá en ${rl.retryAfterSec}s.` }); return true; }
-    const b = await parseBody(req);
-    if (!dbMgrSvc.verifyMasterKey(b.master_key)) {
-      json(res, 403, { error: 'Clave maestra incorrecta' });
-      return true;
-    }
-    const signedMgr = authSvc.signValue(String(Date.now() + 3600 * 1000));
-    res.setHeader('Set-Cookie', `calc_db_mgr=${encodeURIComponent(signedMgr)}; ${cookieFlags(3600)}`);
-    json(res, 200, { ok: true, current: getCurrentDbName(), databases: dbMgrSvc.listDatabases() });
-    return true;
-  }
-  if (pathname === '/api/databases' && req.method === 'GET') {
-    if (!isMasterUnlocked(req)) { json(res, 403, { error: 'Se requiere clave maestra' }); return true; }
-    json(res, 200, { current: getCurrentDbName(), databases: dbMgrSvc.listDatabases() });
-    return true;
-  }
-  if (pathname === '/api/databases' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!isMasterUnlocked(req, b.master_key)) { json(res, 403, { error: 'Se requiere clave maestra' }); return true; }
-    try { json(res, 201, dbMgrSvc.createDatabase(b.name)); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/databases/duplicate' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!isMasterUnlocked(req, b.master_key)) { json(res, 403, { error: 'Se requiere clave maestra' }); return true; }
-    try { json(res, 201, dbMgrSvc.duplicateDatabase(b.source, b.target)); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/databases/select' && req.method === 'POST') {
-    const b = await parseBody(req);
-    if (!isMasterUnlocked(req, b.master_key)) { json(res, 403, { error: 'Se requiere clave maestra' }); return true; }
-    try {
-      const target = String(b.name || '').trim();
-      const targetPath = getDbPath(target);
-      if (!fs.existsSync(targetPath)) { json(res, 404, { error: `La base "${target}" no existe` }); return true; }
-      const signedDb = authSvc.signValue(target);
-      res.setHeader('Set-Cookie', [
-        `calc_db=${encodeURIComponent(signedDb)}; ${cookieFlags(2592000)}`,
-        `calc_sid=; ${cookieFlags(0)}`,
-      ]);
-      json(res, 200, { ok: true, current: target });
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  const dbBackupMatch = pathname.match(/^\/api\/databases\/([a-zA-Z0-9_-]+)\/backup$/);
-  if (dbBackupMatch && req.method === 'GET') {
-    if (!isMasterUnlocked(req)) { json(res, 403, { error: 'Se requiere clave maestra' }); return true; }
-    try {
-      const name = dbBackupMatch[1];
-      const dbPath = getDbPath(name);
-      if (!fs.existsSync(dbPath)) { json(res, 404, { error: 'Base no encontrada' }); return true; }
-      const conn = getConnection(name);
-      try { conn.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch { /* ignore */ }
-      const stamp = new Date().toISOString().slice(0, 10);
-      res.writeHead(200, {
-        'Content-Type': 'application/x-sqlite3',
-        'Content-Disposition': `attachment; filename="${name}-backup-${stamp}.sqlite"`,
-      });
-      fs.createReadStream(dbPath).pipe(res);
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-    return true;
-  }
-  const dbMatch = pathname.match(/^\/api\/databases\/([a-zA-Z0-9_-]+)$/);
-  if (dbMatch && req.method === 'DELETE') {
-    if (!isMasterUnlocked(req)) { json(res, 403, { error: 'Se requiere clave maestra' }); return true; }
-    try { json(res, 200, dbMgrSvc.deleteDatabase(dbMatch[1])); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/demo/start' && req.method === 'POST') {
-    const rl = checkRateLimit(req, 'demo-start', { max: 15, windowMs: 10 * 60 * 1000 });
-    if (!rl.allowed) { json(res, 429, { error: `Demasiados intentos. Probá en ${rl.retryAfterSec}s.` }); return true; }
-    try {
-      const b = await parseBody(req);
-      const cookies = authSvc.parseCookies(req);
-      const existingDb = cookies.calc_db ? authSvc.unsignValue(cookies.calc_db) : '';
-      const result = defaultDemoSandboxService.startDemoSession({
-        existingDb,
-        reset: Boolean(b?.reset),
-      });
-      const signedDb = authSvc.signValue(result.dbName);
-      const setCookies = [`calc_db=${encodeURIComponent(signedDb)}; ${cookieFlags(result.ttlHours * 3600)}`];
-      if (!result.reused || b?.reset) {
-        setCookies.push(`calc_sid=; ${cookieFlags(0)}`);
-      }
-      res.setHeader('Set-Cookie', setCookies);
-      json(res, 200, { ok: true, db: result.dbName, reused: result.reused, ttl_hours: result.ttlHours });
-    } catch (e) {
-      json(res, e.status || 400, { error: e.message });
-    }
-    return true;
-  }
+function requireMaster(req, res, bodyKey = '') {
+  if (isMasterUnlocked(req, bodyKey)) return true;
+  json(res, 403, { error: 'Se requiere clave maestra' });
   return false;
 }
+
+const router = createRouter();
+
+router
+  .get('/api/databases/current', ({ req }) => ({ current: getCurrentDbName(), unlocked: isMasterUnlocked(req) }))
+  .post('/api/databases/unlock', ({ req, res, body }) => {
+    const rl = checkRateLimit(req, 'db-unlock', { max: 10, windowMs: 10 * 60 * 1000 });
+    if (!rl.allowed) { json(res, 429, { error: `Demasiados intentos. Probá en ${rl.retryAfterSec}s.` }); return; }
+    if (!dbMgrSvc.verifyMasterKey(body.master_key)) { json(res, 403, { error: 'Clave maestra incorrecta' }); return; }
+    const signedMgr = authSvc.signValue(String(Date.now() + 3600 * 1000));
+    res.setHeader('Set-Cookie', `calc_db_mgr=${encodeURIComponent(signedMgr)}; ${cookieFlags(3600)}`);
+    return { ok: true, current: getCurrentDbName(), databases: dbMgrSvc.listDatabases() };
+  }, { status: 200 })
+  .get('/api/databases', ({ req, res }) => {
+    if (!requireMaster(req, res)) return;
+    return { current: getCurrentDbName(), databases: dbMgrSvc.listDatabases() };
+  })
+  .post('/api/databases/duplicate', ({ req, res, body }) => {
+    if (!requireMaster(req, res, body.master_key)) return;
+    return dbMgrSvc.duplicateDatabase(body.source, body.target);
+  })
+  .post('/api/databases/select', ({ req, res, body }) => {
+    if (!requireMaster(req, res, body.master_key)) return;
+    const target = String(body.name || '').trim();
+    if (!fs.existsSync(getDbPath(target))) { json(res, 404, { error: `La base "${target}" no existe` }); return; }
+    const signedDb = authSvc.signValue(target);
+    res.setHeader('Set-Cookie', [
+      `calc_db=${encodeURIComponent(signedDb)}; ${cookieFlags(2592000)}`,
+      `calc_sid=; ${cookieFlags(0)}`,
+    ]);
+    return { ok: true, current: target };
+  }, { status: 200 })
+  .post('/api/databases', ({ req, res, body }) => {
+    if (!requireMaster(req, res, body.master_key)) return;
+    return dbMgrSvc.createDatabase(body.name);
+  })
+  .get('/api/databases/:name/backup', ({ req, res, params }) => {
+    if (!requireMaster(req, res)) return;
+    const dbPath = getDbPath(params.name);
+    if (!fs.existsSync(dbPath)) { json(res, 404, { error: 'Base no encontrada' }); return; }
+    try { getConnection(params.name).exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch { /* ignore */ }
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.writeHead(200, {
+      'Content-Type': 'application/x-sqlite3',
+      'Content-Disposition': `attachment; filename="${params.name}-backup-${stamp}.sqlite"`,
+    });
+    fs.createReadStream(dbPath).pipe(res);
+  })
+  .del('/api/databases/:name', ({ req, res, params }) => {
+    if (!requireMaster(req, res)) return;
+    return dbMgrSvc.deleteDatabase(params.name);
+  })
+  .post('/api/demo/start', ({ req, res, body }) => {
+    const rl = checkRateLimit(req, 'demo-start', { max: 15, windowMs: 10 * 60 * 1000 });
+    if (!rl.allowed) { json(res, 429, { error: `Demasiados intentos. Probá en ${rl.retryAfterSec}s.` }); return; }
+    const cookies = authSvc.parseCookies(req);
+    const existingDb = cookies.calc_db ? authSvc.unsignValue(cookies.calc_db) : '';
+    const result = defaultDemoSandboxService.startDemoSession({ existingDb, reset: Boolean(body?.reset) });
+    const signedDb = authSvc.signValue(result.dbName);
+    const setCookies = [`calc_db=${encodeURIComponent(signedDb)}; ${cookieFlags(result.ttlHours * 3600)}`];
+    if (!result.reused || body?.reset) setCookies.push(`calc_sid=; ${cookieFlags(0)}`);
+    res.setHeader('Set-Cookie', setCookies);
+    return { ok: true, db: result.dbName, reused: result.reused, ttl_hours: result.ttlHours };
+  }, { status: 200 });
+
+export const handleDbRoutes = router.handler();

@@ -5,354 +5,157 @@ import * as ticketSvc from '../services/ticketFacturacionService.js';
 import * as cfgSvc from '../../base/services/configService.js';
 import { generateVentaPdf } from '../print/ventaPdfService.js';
 import { envioRepo, cuponRepo, recargoRepo, validarCupon } from '../services/comercialReglasService.js';
-import { json, parseBody, handlePdfPrint } from '../../../routes/http.js';
+import { handlePdfPrint, createRouter, orNotFound, mountCrud } from '../../../routes/http.js';
 
-export async function handleVentasRoutes(req, res, pathname, user) {
-  if (pathname === '/api/print/venta-pdf' && req.method === 'POST') {
+const router = createRouter()
+  .post('/api/print/venta-pdf', async ({ req, res }) => {
     await handlePdfPrint(req, res, (b, emp) => generateVentaPdf(cfgSvc.resolveVentaCaiPayload(b), emp), b => `Comprobante_${b.venta?.numero || b.venta?.id || 'comprobante'}.pdf`, cfgSvc.getEmpresaConfig);
-    return true;
-  }
-  if (pathname === '/api/ventas/envios' && req.method === 'GET') {
-    json(res, 200, envioRepo.findAll());
-    return true;
-  }
-  if (pathname === '/api/ventas/envios' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      envioRepo.validate(b);
-      json(res, 201, { id: envioRepo.create(b) });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const envMatch = pathname.match(/^\/api\/ventas\/envios\/(\d+)$/);
-  if (envMatch && req.method === 'PUT') {
-    try {
-      const b = await parseBody(req);
-      envioRepo.validate(b, { partial: true });
-      const ok = envioRepo.update(Number(envMatch[1]), b);
-      if (!ok) json(res, 404, { error: 'Método de envío no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (envMatch && req.method === 'DELETE') {
-    envioRepo.delete(Number(envMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  })
 
-  if (pathname === '/api/ventas/cupones' && req.method === 'GET') {
-    json(res, 200, cuponRepo.findAll());
-    return true;
-  }
-  if (pathname === '/api/ventas/cupones/validar' && req.method === 'POST') {
-    try { json(res, 200, validarCupon(await parseBody(req))); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/ventas/cupones' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      if (b.codigo) b.codigo = String(b.codigo).trim().toUpperCase();
-      cuponRepo.validate(b);
-      json(res, 201, { id: cuponRepo.create(b) });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const cupMatch = pathname.match(/^\/api\/ventas\/cupones\/(\d+)$/);
-  if (cupMatch && req.method === 'PUT') {
-    try {
-      const b = await parseBody(req);
-      if (b.codigo) b.codigo = String(b.codigo).trim().toUpperCase();
-      cuponRepo.validate(b, { partial: true });
-      const ok = cuponRepo.update(Number(cupMatch[1]), b);
-      if (!ok) json(res, 404, { error: 'Cupón no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (cupMatch && req.method === 'DELETE') {
-    cuponRepo.delete(Number(cupMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
+  // --- REGLAS COMERCIALES (ENVIOS, CUPONES, RECARGOS) ---
+  .get('/api/ventas/envios', () => envioRepo.findAll())
+  .post('/api/ventas/envios', ({ body }) => { envioRepo.validate(body); return { id: envioRepo.create(body) }; })
+  .put('/api/ventas/envios/:id', ({ params, body }) => {
+    envioRepo.validate(body, { partial: true });
+    orNotFound(envioRepo.update(Number(params.id), body), 'Método de envío no encontrado');
+    return { ok: true };
+  })
+  .del('/api/ventas/envios/:id', ({ params }) => { envioRepo.delete(Number(params.id)); return { ok: true }; })
 
-  if (pathname === '/api/ventas/recargos' && req.method === 'GET') {
-    json(res, 200, recargoRepo.findAll());
-    return true;
-  }
-  if (pathname === '/api/ventas/recargos' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
-      recargoRepo.validate(b);
-      json(res, 201, { id: recargoRepo.create(b) });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const recMatch = pathname.match(/^\/api\/ventas\/recargos\/(\d+)$/);
-  if (recMatch && req.method === 'PUT') {
-    try {
-      const b = await parseBody(req);
-      recargoRepo.validate(b, { partial: true });
-      const ok = recargoRepo.update(Number(recMatch[1]), b);
-      if (!ok) json(res, 404, { error: 'Recargo no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (recMatch && req.method === 'DELETE') {
-    recargoRepo.delete(Number(recMatch[1]));
-    json(res, 200, { ok: true });
-    return true;
-  }
-  if (pathname === '/api/ventas' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, ventaSvc.listVentas({
-      contacto_id: qs.get('contacto_id') || qs.get('cliente_id') || undefined,
-      estado: qs.get('estado') || undefined,
-      clase: qs.get('clase') || undefined,
-    }));
-    return true;
-  }
-  if (pathname === '/api/ventas' && req.method === 'POST') {
-    try {
-      const b = await parseBody(req);
+  .post('/api/ventas/cupones/validar', ({ body }) => validarCupon(body), { status: 200 })
+  .get('/api/ventas/cupones', () => cuponRepo.findAll())
+  .post('/api/ventas/cupones', ({ body }) => {
+    if (body.codigo) body.codigo = String(body.codigo).trim().toUpperCase();
+    cuponRepo.validate(body);
+    return { id: cuponRepo.create(body) };
+  })
+  .put('/api/ventas/cupones/:id', ({ params, body }) => {
+    if (body.codigo) body.codigo = String(body.codigo).trim().toUpperCase();
+    cuponRepo.validate(body, { partial: true });
+    orNotFound(cuponRepo.update(Number(params.id), body), 'Cupón no encontrado');
+    return { ok: true };
+  })
+  .del('/api/ventas/cupones/:id', ({ params }) => { cuponRepo.delete(Number(params.id)); return { ok: true }; })
+
+  .get('/api/ventas/recargos', () => recargoRepo.findAll())
+  .post('/api/ventas/recargos', ({ body }) => { recargoRepo.validate(body); return { id: recargoRepo.create(body) }; })
+  .put('/api/ventas/recargos/:id', ({ params, body }) => {
+    recargoRepo.validate(body, { partial: true });
+    orNotFound(recargoRepo.update(Number(params.id), body), 'Recargo no encontrado');
+    return { ok: true };
+  })
+  .del('/api/ventas/recargos/:id', ({ params }) => { recargoRepo.delete(Number(params.id)); return { ok: true }; })
+
+  // --- VENTAS ---
+  .get('/api/ventas/pendientes-factura', () => ticketSvc.listTicketsPendientesFactura())
+  .post('/api/ventas/:id/cae', async ({ params, user }) => {
+    const ventaId = Number(params.id);
+    const prev = ventaSvc.getVentaById(ventaId)?.venta;
+    const result = await afipSvc.emitirFacturaAfip(ventaId);
+    if (prev && ['Borrador', 'Presupuesto'].includes(prev.estado)) {
+      ventaSvc.updateVenta(ventaId, { estado: 'Confirmada' }, user);
+    }
+    return result;
+  }, { status: 200 })
+  .post('/api/ventas/:id/facturar-ticket', ({ params, user }) => ticketSvc.facturarTicket(Number(params.id), user), { status: 200 })
+  .post('/api/ventas/:id/archivar', ({ params, body, user }) => {
+    orNotFound(ventaSvc.archivarVenta(Number(params.id), body?.archivado !== false, user), 'Venta no encontrada');
+    return { ok: true };
+  }, { status: 200 })
+  .post('/api/ventas/:id/nota-credito', ({ params, body, user }) => ({
+    id: ventaSvc.generarNotaCreditoDesdeVenta(Number(params.id), body || {}, user),
+  }))
+  .get('/api/ventas/:id', ({ params }) => orNotFound(ventaSvc.getVentaById(Number(params.id)), 'Venta no encontrada'))
+  .put('/api/ventas/:id', ({ params, body, user }) => {
+    const id = Number(params.id);
+    const prev = ventaSvc.getVentaById(id)?.venta || null;
+    if (prev) {
       ventaSvc.assertFiscalVentaConfirmable({
-        diario_id: b.diario_id,
-        caracter: b.caracter || 'fiscal',
-        estado: b.estado || 'Confirmada',
-        cae: b.cae,
+        diario_id: body.diario_id !== undefined ? body.diario_id : prev.diario_id,
+        caracter: body.caracter !== undefined ? body.caracter : prev.caracter,
+        estado: body.estado !== undefined ? body.estado : prev.estado,
+        cae: body.cae !== undefined ? body.cae : prev.cae,
+        prev,
       }, { assertAfipConfig: afipSvc.assertAfipEntornoConfigurado });
-      json(res, 201, { id: ventaSvc.createVenta(b, user) });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const caeMatch = pathname.match(/^\/api\/ventas\/(\d+)\/cae$/);
-  if (caeMatch && req.method === 'POST') {
-    try {
-      const ventaId = Number(caeMatch[1]);
-      const prev = ventaSvc.getVentaById(ventaId)?.venta;
-      const result = await afipSvc.emitirFacturaAfip(ventaId);
-      if (prev && ['Borrador', 'Presupuesto'].includes(prev.estado)) {
-        ventaSvc.updateVenta(ventaId, { estado: 'Confirmada' }, user);
-      }
-      json(res, 200, result);
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/ventas/pendientes-factura' && req.method === 'GET') {
-    json(res, 200, ticketSvc.listTicketsPendientesFactura());
-    return true;
-  }
-  const tkFactMatch = pathname.match(/^\/api\/ventas\/(\d+)\/facturar-ticket$/);
-  if (tkFactMatch && req.method === 'POST') {
-    try { json(res, 200, await ticketSvc.facturarTicket(Number(tkFactMatch[1]), user)); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const vtaArchMatch = pathname.match(/^\/api\/ventas\/(\d+)\/archivar$/);
-  if (vtaArchMatch && req.method === 'POST') {
-    const b = await parseBody(req).catch(() => ({}));
-    if (!ventaSvc.archivarVenta(Number(vtaArchMatch[1]), b.archivado !== false, user)) json(res, 404, { error: 'Venta no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const vtaMatch = pathname.match(/^\/api\/ventas\/(\d+)$/);
-  if (vtaMatch && req.method === 'GET') {
-    const d = ventaSvc.getVentaById(Number(vtaMatch[1]));
-    if (!d) json(res, 404, { error: 'Venta no encontrada' });
-    else json(res, 200, d);
-    return true;
-  }
-  if (vtaMatch && req.method === 'PUT') {
-    try {
-      const id = Number(vtaMatch[1]);
-      const b = await parseBody(req);
-      const prev = ventaSvc.getVentaById(id)?.venta || null;
-      if (prev) {
-        ventaSvc.assertFiscalVentaConfirmable({
-          diario_id: b.diario_id !== undefined ? b.diario_id : prev.diario_id,
-          caracter: b.caracter !== undefined ? b.caracter : prev.caracter,
-          estado: b.estado !== undefined ? b.estado : prev.estado,
-          cae: b.cae !== undefined ? b.cae : prev.cae,
-          prev,
-        }, { assertAfipConfig: afipSvc.assertAfipEntornoConfigurado });
-      }
-      if (!ventaSvc.updateVenta(id, b, user)) json(res, 404, { error: 'Venta no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (vtaMatch && req.method === 'DELETE') {
-    try {
-      ventaSvc.deleteVenta(Number(vtaMatch[1]));
-      json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
+    }
+    orNotFound(ventaSvc.updateVenta(id, body, user), 'Venta no encontrada');
+    return { ok: true };
+  })
+  .del('/api/ventas/:id', ({ params }) => { ventaSvc.deleteVenta(Number(params.id)); return { ok: true }; })
+  .get('/api/ventas', ({ query }) => ventaSvc.listVentas({
+    contacto_id: query.get('contacto_id') || query.get('cliente_id') || undefined,
+    estado: query.get('estado') || undefined,
+    clase: query.get('clase') || undefined,
+  }))
+  .post('/api/ventas', ({ body, user }) => {
+    ventaSvc.assertFiscalVentaConfirmable({
+      diario_id: body.diario_id,
+      caracter: body.caracter || 'fiscal',
+      estado: body.estado || 'Confirmada',
+      cae: body.cae,
+    }, { assertAfipConfig: afipSvc.assertAfipEntornoConfigurado });
+    return { id: ventaSvc.createVenta(body, user) };
+  })
 
-  // ── Términos de Pago ──────────────────────────────────────────────────────
-  if (pathname === '/api/terminos-pago' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, condSvc.listTerminosPago({ solo_activos: qs.get('solo_activos') === '1' }));
-    return true;
-  }
-  if (pathname === '/api/terminos-pago' && req.method === 'POST') {
-    try { json(res, 201, { id: condSvc.createTerminoPago(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const tpMatch = pathname.match(/^\/api\/terminos-pago\/(\d+)$/);
-  if (tpMatch && req.method === 'PUT') {
-    try {
-      if (!condSvc.updateTerminoPago(Number(tpMatch[1]), await parseBody(req))) json(res, 404, { error: 'Término no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (tpMatch && req.method === 'DELETE') {
-    if (!condSvc.deleteTerminoPago(Number(tpMatch[1]))) json(res, 404, { error: 'Término no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
+  // --- LISTAS DE PRECIOS (rutas estáticas e items antes de :id) ---
+  .get('/api/listas-precios/resolver', ({ query }) => condSvc.resolverPrecioLista({
+    lista_precio_id: query.get('lista_precio_id') ? Number(query.get('lista_precio_id')) : null,
+    contacto_id: query.get('contacto_id') ? Number(query.get('contacto_id')) : null,
+    producto_id: query.get('producto_id') ? Number(query.get('producto_id')) : null,
+    cantidad: query.get('cantidad') ? Number(query.get('cantidad')) : 1,
+    precio_base: query.get('precio_base') !== null ? Number(query.get('precio_base')) : null,
+  }))
+  .get('/api/listas-precios/items', ({ query }) => {
+    const plantillaId = query.get('plantilla_id');
+    return plantillaId ? condSvc.listListaPrecioItemsByPlantilla(Number(plantillaId)) : [];
+  })
+  .put('/api/listas-precios/items/:id', ({ params, body }) => { orNotFound(condSvc.updateListaPrecioItem(Number(params.id), body), 'Regla no encontrada'); return { ok: true }; })
+  .del('/api/listas-precios/items/:id', ({ params }) => { orNotFound(condSvc.deleteListaPrecioItem(Number(params.id)), 'Regla no encontrada'); return { ok: true }; })
+  .post('/api/listas-precios/:id/items', ({ params, body }) => ({ id: condSvc.addListaPrecioItem(Number(params.id), body) }))
 
-  // ── Métodos de Pago ───────────────────────────────────────────────────────
-  if (pathname === '/api/metodos-pago' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, condSvc.listMetodosPago({ solo_activos: qs.get('solo_activos') === '1' }));
-    return true;
-  }
-  if (pathname === '/api/metodos-pago' && req.method === 'POST') {
-    try { json(res, 201, { id: condSvc.createMetodoPago(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const mpMatch = pathname.match(/^\/api\/metodos-pago\/(\d+)$/);
-  if (mpMatch && req.method === 'PUT') {
-    try {
-      if (!condSvc.updateMetodoPago(Number(mpMatch[1]), await parseBody(req))) json(res, 404, { error: 'Método no encontrado' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (mpMatch && req.method === 'DELETE') {
-    if (!condSvc.deleteMetodoPago(Number(mpMatch[1]))) json(res, 404, { error: 'Método no encontrado' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
+  // --- TARIFAS DE COMPRA (resolver antes de :id) ---
+  .get('/api/producto-proveedores/resolver', ({ query }) => condSvc.resolverPrecioCompra({
+    contacto_id: query.get('contacto_id') ? Number(query.get('contacto_id')) : null,
+    producto_id: query.get('producto_id') ? Number(query.get('producto_id')) : null,
+    cantidad: query.get('cantidad') ? Number(query.get('cantidad')) : 1,
+    precio_base: query.get('precio_base') !== null ? Number(query.get('precio_base')) : null,
+  }));
 
-  // ── Listas de Precios ─────────────────────────────────────────────────────
-  if (pathname === '/api/listas-precios/resolver' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, condSvc.resolverPrecioLista({
-      lista_precio_id: qs.get('lista_precio_id') ? Number(qs.get('lista_precio_id')) : null,
-      contacto_id: qs.get('contacto_id') ? Number(qs.get('contacto_id')) : null,
-      producto_id: qs.get('producto_id') ? Number(qs.get('producto_id')) : null,
-      cantidad: qs.get('cantidad') ? Number(qs.get('cantidad')) : 1,
-      precio_base: qs.get('precio_base') !== null ? Number(qs.get('precio_base')) : null,
-    }));
-    return true;
-  }
-  if (pathname === '/api/listas-precios' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, condSvc.listListasPrecios({ solo_activos: qs.get('solo_activos') === '1' }));
-    return true;
-  }
-  if (pathname === '/api/listas-precios' && req.method === 'POST') {
-    try { json(res, 201, { id: condSvc.createListaPrecio(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (pathname === '/api/listas-precios/items' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    const plantillaId = qs.get('plantilla_id');
-    json(res, 200, plantillaId ? condSvc.listListaPrecioItemsByPlantilla(Number(plantillaId)) : []);
-    return true;
-  }
-  const lpItemsMatch = pathname.match(/^\/api\/listas-precios\/(\d+)\/items$/);
-  if (lpItemsMatch && req.method === 'POST') {
-    try { json(res, 201, { id: condSvc.addListaPrecioItem(Number(lpItemsMatch[1]), await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const lpItemDelMatch = pathname.match(/^\/api\/listas-precios\/items\/(\d+)$/);
-  if (lpItemDelMatch && req.method === 'PUT') {
-    try {
-      if (!condSvc.updateListaPrecioItem(Number(lpItemDelMatch[1]), await parseBody(req))) json(res, 404, { error: 'Regla no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (lpItemDelMatch && req.method === 'DELETE') {
-    if (!condSvc.deleteListaPrecioItem(Number(lpItemDelMatch[1]))) json(res, 404, { error: 'Regla no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const lpMatch = pathname.match(/^\/api\/listas-precios\/(\d+)$/);
-  if (lpMatch && req.method === 'GET') {
-    const d = condSvc.getListaPrecioById(Number(lpMatch[1]));
-    if (!d) json(res, 404, { error: 'Lista no encontrada' });
-    else json(res, 200, d);
-    return true;
-  }
-  if (lpMatch && req.method === 'PUT') {
-    try {
-      if (!condSvc.updateListaPrecio(Number(lpMatch[1]), await parseBody(req))) json(res, 404, { error: 'Lista no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (lpMatch && req.method === 'DELETE') {
-    if (!condSvc.deleteListaPrecio(Number(lpMatch[1]))) json(res, 404, { error: 'Lista no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
+mountCrud(router, '/api/terminos-pago', {
+  list: (query) => condSvc.listTerminosPago({ solo_activos: query.get('solo_activos') === '1' }),
+  create: (body) => condSvc.createTerminoPago(body),
+  update: (id, body) => condSvc.updateTerminoPago(id, body),
+  remove: (id) => condSvc.deleteTerminoPago(id),
+  notFoundMsg: 'Término no encontrado',
+});
 
-  // ── Tarifas de Compra por Variante / Proveedor ────────────────────────────
-  if (pathname === '/api/producto-proveedores/resolver' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, condSvc.resolverPrecioCompra({
-      contacto_id: qs.get('contacto_id') ? Number(qs.get('contacto_id')) : null,
-      producto_id: qs.get('producto_id') ? Number(qs.get('producto_id')) : null,
-      cantidad: qs.get('cantidad') ? Number(qs.get('cantidad')) : 1,
-      precio_base: qs.get('precio_base') !== null ? Number(qs.get('precio_base')) : null,
-    }));
-    return true;
-  }
-  if (pathname === '/api/producto-proveedores' && req.method === 'GET') {
-    const qs = new URL(req.url, 'http://localhost').searchParams;
-    json(res, 200, condSvc.listProductoProveedores({
-      plantilla_id: qs.get('plantilla_id') ? Number(qs.get('plantilla_id')) : null,
-      producto_id: qs.get('producto_id') ? Number(qs.get('producto_id')) : null,
-      contacto_id: qs.get('contacto_id') ? Number(qs.get('contacto_id')) : null,
-    }));
-    return true;
-  }
-  if (pathname === '/api/producto-proveedores' && req.method === 'POST') {
-    try { json(res, 201, { id: condSvc.createProductoProveedor(await parseBody(req)) }); }
-    catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  const ppDelMatch = pathname.match(/^\/api\/producto-proveedores\/(\d+)$/);
-  if (ppDelMatch && req.method === 'PUT') {
-    try {
-      if (!condSvc.updateProductoProveedor(Number(ppDelMatch[1]), await parseBody(req))) json(res, 404, { error: 'Tarifa no encontrada' });
-      else json(res, 200, { ok: true });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  if (ppDelMatch && req.method === 'DELETE') {
-    if (!condSvc.deleteProductoProveedor(Number(ppDelMatch[1]))) json(res, 404, { error: 'Tarifa no encontrada' });
-    else json(res, 200, { ok: true });
-    return true;
-  }
-  const vtaNcMatch = pathname.match(/^\/api\/ventas\/(\d+)\/nota-credito$/);
-  if (vtaNcMatch && req.method === 'POST') {
-    try {
-      const ncId = ventaSvc.generarNotaCreditoDesdeVenta(Number(vtaNcMatch[1]), await parseBody(req).catch(() => ({})), user);
-      json(res, 201, { id: ncId });
-    } catch (e) { json(res, 400, { error: e.message }); }
-    return true;
-  }
-  return false;
-}
+mountCrud(router, '/api/metodos-pago', {
+  list: (query) => condSvc.listMetodosPago({ solo_activos: query.get('solo_activos') === '1' }),
+  create: (body) => condSvc.createMetodoPago(body),
+  update: (id, body) => condSvc.updateMetodoPago(id, body),
+  remove: (id) => condSvc.deleteMetodoPago(id),
+  notFoundMsg: 'Método no encontrado',
+});
+
+mountCrud(router, '/api/listas-precios', {
+  list: (query) => condSvc.listListasPrecios({ solo_activos: query.get('solo_activos') === '1' }),
+  get: (id) => condSvc.getListaPrecioById(id),
+  create: (body) => condSvc.createListaPrecio(body),
+  update: (id, body) => condSvc.updateListaPrecio(id, body),
+  remove: (id) => condSvc.deleteListaPrecio(id),
+  notFoundMsg: 'Lista no encontrada',
+});
+
+mountCrud(router, '/api/producto-proveedores', {
+  list: (query) => condSvc.listProductoProveedores({
+    plantilla_id: query.get('plantilla_id') ? Number(query.get('plantilla_id')) : null,
+    producto_id: query.get('producto_id') ? Number(query.get('producto_id')) : null,
+    contacto_id: query.get('contacto_id') ? Number(query.get('contacto_id')) : null,
+  }),
+  create: (body) => condSvc.createProductoProveedor(body),
+  update: (id, body) => condSvc.updateProductoProveedor(id, body),
+  remove: (id) => condSvc.deleteProductoProveedor(id),
+  notFoundMsg: 'Tarifa no encontrada',
+});
+
+export const handleVentasRoutes = router.handler();

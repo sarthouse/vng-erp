@@ -624,11 +624,6 @@
   gap: 16px;
   align-items: start;
 }
-@media (max-width: 960px) {
-  .pos-layout {
-    grid-template-columns: 1fr;
-  }
-}
 .pos-search-bar {
   margin-bottom: 12px;
 }
@@ -834,12 +829,6 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
   margin-bottom: 20px;
-}
-@media (max-width: 980px) {
-  .dash-charts-grid,
-  .dash-tables-grid {
-    grid-template-columns: 1fr;
-  }
 }
 .dash-chart-wrap {
   width: 100%;

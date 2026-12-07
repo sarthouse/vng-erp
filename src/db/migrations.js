@@ -142,6 +142,7 @@ function migrateCompositeUniqueTables(db) {
 
 export function runSchemaDataMigrations(db) {
   db.exec("UPDATE diarios SET es_fiscal = 1 WHERE caracter = 'fiscal' AND es_fiscal = 0");
+  db.exec("UPDATE contactos SET condicion_iva = 'Consumidor Final' WHERE condicion_iva = 'consumidor_final'");
   refreshOutdatedViews(db);
   normalizeLegacyGroupPermissions(db);
   reconcileStockQuantsSchemaAndReserves(db);
