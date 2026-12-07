@@ -7,9 +7,9 @@ import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.j
 import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { handleApi } from '../src/routes/api.js';
-import * as authSvc from '../src/services/auth/authService.js';
-import * as cfSvc from '../src/services/config/customFieldService.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
+import * as authSvc from '../src/modules/base/services/authService.js';
+import * as cfSvc from '../src/modules/base/services/customFieldService.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_cf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

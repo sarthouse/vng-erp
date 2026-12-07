@@ -6,8 +6,8 @@ import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.j
 import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { CANALES_COMUNICACION, ESTADOS_OUTBOX_CRM } from '../src/core/stateMachine.js';
-import { createCrmChannelAdapter } from '../src/services/crm/crmChannelAdapters.js';
-import { CrmComunicacionesService } from '../src/services/crm/crmComunicacionesService.js';
+import { createCrmChannelAdapter } from '../src/modules/crm/services/crmChannelAdapters.js';
+import { CrmComunicacionesService } from '../src/modules/crm/services/crmComunicacionesService.js';
 
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });
 

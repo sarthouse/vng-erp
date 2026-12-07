@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import { ENV } from '../src/config/env.js';
 import { handleApi } from '../src/routes/api.js';
-import * as authSvc from '../src/services/auth/authService.js';
+import * as authSvc from '../src/modules/base/services/authService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_rbac_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

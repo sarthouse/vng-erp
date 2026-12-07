@@ -1,0 +1,818 @@
+import { api, toast } from '../../../lib/api.js';
+import { esc, fmtMoney, fmtNum } from '../../../lib/format.js';
+import { mountPageView, renderKpiStrip, renderDataTable, createModal } from '../../../lib/engine/index.js';
+
+function estadoBadge(estado) {
+  const s = String(estado || '').toLowerCase();
+  if (s === 'paid' || s === 'sincronizado' || s === 'ok' || s === 'active') return `<span class="badge badge-ok">${esc(estado)}</span>`;
+  if (s === 'error' || s === 'cancelled') return `<span class="badge badge-danger">${esc(estado)}</span>`;
+  if (s === 'warning' || s === 'pendiente' || s === 'paused') return `<span class="badge badge-parcial">${esc(estado)}</span>`;
+  return `<span class="badge badge-muted">${esc(estado || '-')}</span>`;
+}
+
+function parseJsonSafe(raw, fallback = {}) {
+  if (!raw) return fallback;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return fallback; }
+}
+
+function getOrderBuyerLabel(r) {
+  const raw = parseJsonSafe(r.raw_json, {});
+  const biWrap = parseJsonSafe(r.billing_info_json, {});
+  const info = biWrap?.buyer?.billing_info || biWrap?.billing_info || biWrap || {};
+  const add = Array.isArray(info.additional_info) ? info.additional_info : [];
+  const getAdd = (t) => add.find(x => x.type === t)?.value || '';
+  const buyer = raw.buyer || {};
+  return getAdd('BUSINESS_NAME')
+    || info.business_name
+    || [info.name, info.last_name].filter(Boolean).join(' ')
+    || [getAdd('FIRST_NAME'), getAdd('LAST_NAME')].filter(Boolean).join(' ')
+    || [buyer.first_name, buyer.last_name].filter(Boolean).join(' ')
+    || buyer.nickname
+    || (r.buyer_id ? `Buyer #${r.buyer_id}` : '-');
+}
+
+function logisticBadge(logisticType) {
+  const lt = String(logisticType || '').toLowerCase();
+  if (!lt) return '';
+  if (lt === 'fulfillment') return '<span class="badge badge-ok">Full</span>';
+  if (lt === 'self_service') return '<span class="badge badge-info">Flex</span>';
+  if (lt === 'xd_drop_off' || lt === 'drop_off' || lt === 'cross_docking') return '<span class="badge badge-muted">Correo/Places</span>';
+  if (lt === 'custom' || lt === 'not_specified') return '<span class="badge badge-muted">Acordar</span>';
+  return `<span class="badge badge-muted">${esc(lt)}</span>`;
+}
+
+function getOrderSummary(r) {
+  const raw = parseJsonSafe(r.raw_json, {});
+  const ship = parseJsonSafe(r.shipping_json, {});
+  const items = Array.isArray(raw.order_items) ? raw.order_items : [];
+  const firstTitle = items[0]?.item?.title || '-';
+  const totalSaleFee = items.reduce((acc, oi) => acc + (Number(oi.sale_fee || 0) * Number(oi.quantity || 1)), 0);
+  const totalAmount = Number(r.total_amount || 0);
+  const netAmount = Math.max(0, totalAmount - totalSaleFee);
+  const logisticType = ship.logistic_type || raw.shipping?.logistic_type || '';
+  const recv = ship.receiver_address || raw.shipping?.receiver_address || {};
+  const locality = [recv.city?.name, recv.state?.name].filter(Boolean).join(', ');
+  const needsLinking = String(r.venta_observaciones || '').includes('Requiere vincular producto')
+    || (r.venta_id && String(r.venta_estado || '').toLowerCase() === 'presupuesto');
+  return {
+    items,
+    firstTitle,
+    totalSaleFee,
+    netAmount,
+    logisticType,
+    locality,
+    needsLinking,
+  };
+}
+
+function getPubMeta(r) {
+  const raw = parseJsonSafe(r.raw_json, {});
+  const lt = String(raw.listing_type_id || '');
+  let listingBadge = '';
+  if (lt === 'gold_pro') listingBadge = '<span class="badge badge-info">Premium</span>';
+  else if (lt === 'gold_special') listingBadge = '<span class="badge badge-muted">Clásica</span>';
+  const logisticType = raw.shipping?.logistic_type || '';
+  const soldQty = Number(raw.sold_quantity || 0);
+  return { listingBadge, logisticType, soldQty };
+}
+
+export async function renderMeliView() {
+  const root = document.getElementById('app-view');
+  let activeTab = 'ordenes';
+  let ordenSearch = '';
+  let ordenStatusFilter = '';
+  let ordenSyncFilter = '';
+  let ordenQuickFilter = 'all';
+  let pubSearch = '';
+  let pubStatusFilter = '';
+  let pubLinkFilter = '';
+  let pubQuickFilter = 'all';
+
+  const loadAll = async () => {
+    const [config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones, productos] = await Promise.all([
+      api('/api/meli/config').catch(() => ({})),
+      api('/api/meli/ordenes').catch(() => []),
+      api('/api/meli/publicaciones').catch(() => []),
+      api('/api/meli/logs').catch(() => []),
+      api('/api/tesoreria/diarios').catch(() => []),
+      api('/api/tesoreria/cuentas').catch(() => []),
+      api('/api/metodos-pago').catch(() => []),
+      api('/api/listas-precios').catch(() => []),
+      api('/api/ubicaciones').catch(() => []),
+      api('/api/productos').catch(() => []),
+    ]);
+    return { config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones, productos };
+  };
+
+  let state = await loadAll();
+
+  const draw = () => {
+    const { config, ordenes, publicaciones, logs, diarios, cuentas, metodosPago, listasPrecios, ubicaciones, productos } = state;
+
+    const kpiHtml = renderKpiStrip([
+      { label: 'Estado', value: Number(config.activo) ? 'Activo' : 'Inactivo', tone: Number(config.activo) ? 'ok' : 'muted' },
+      { label: 'OAuth / Seller', value: config.seller_id ? `#${config.seller_id}` : 'Sin vincular', tone: config.has_oauth_tokens ? 'ok' : 'warn' },
+      { label: 'Órdenes MeLi', value: String(ordenes.length), tone: 'info' },
+      { label: 'Publicaciones', value: String(publicaciones.length), tone: 'info' },
+    ]);
+
+    const ordCounts = {
+      all: ordenes.length,
+      unlinked: ordenes.filter(r => getOrderSummary(r).needsLinking).length,
+      ready: ordenes.filter(r => String(r.shipping_status || '').toLowerCase() === 'ready_to_ship').length,
+      shipped: ordenes.filter(r => String(r.shipping_status || '').toLowerCase() === 'shipped').length,
+      delivered: ordenes.filter(r => String(r.shipping_status || '').toLowerCase() === 'delivered').length,
+      cancelled: ordenes.filter(r => String(r.status || '').toLowerCase() === 'cancelled').length,
+    };
+
+    const pubCounts = {
+      all: publicaciones.length,
+      unlinked: publicaciones.filter(r => !r.producto_id).length,
+      linked: publicaciones.filter(r => Boolean(r.producto_id)).length,
+      active: publicaciones.filter(r => String(r.status || '').toLowerCase() === 'active').length,
+      paused: publicaciones.filter(r => String(r.status || '').toLowerCase() === 'paused').length,
+    };
+
+    const ordenesTabHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Órdenes de Mercado Libre</h2>
+            <span class="muted text-sm">Ventas sincronizadas desde Mercado Libre, vinculadas a Ventas y Cobros.</span>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn btn-secondary" id="meli-btn-polling">Sincronizar Ventas Ahora</button>
+          </div>
+        </div>
+        <div class="actions mb-md" id="meli-ord-pills">
+          <button type="button" class="btn btn-sm ${ordenQuickFilter === 'all' ? 'btn-primary' : ''}" data-ord-pill="all">Todas (${ordCounts.all})</button>
+          <button type="button" class="btn btn-sm ${ordenQuickFilter === 'unlinked' ? 'btn-primary' : ''}" data-ord-pill="unlinked">Requieren vincular (${ordCounts.unlinked})</button>
+          <button type="button" class="btn btn-sm ${ordenQuickFilter === 'ready' ? 'btn-primary' : ''}" data-ord-pill="ready">Para despachar (${ordCounts.ready})</button>
+          <button type="button" class="btn btn-sm ${ordenQuickFilter === 'shipped' ? 'btn-primary' : ''}" data-ord-pill="shipped">En camino (${ordCounts.shipped})</button>
+          <button type="button" class="btn btn-sm ${ordenQuickFilter === 'delivered' ? 'btn-primary' : ''}" data-ord-pill="delivered">Entregadas (${ordCounts.delivered})</button>
+          <button type="button" class="btn btn-sm ${ordenQuickFilter === 'cancelled' ? 'btn-primary' : ''}" data-ord-pill="cancelled">Canceladas (${ordCounts.cancelled})</button>
+        </div>
+        <div class="form-grid mb-md">
+          <label>Buscar orden / comprador / ítem
+            <input type="text" id="meli-ord-search" value="${esc(ordenSearch)}" placeholder="Ej: #2000..., CAN800, FX 0001..." />
+          </label>
+          <label>Estado MeLi
+            <select id="meli-ord-status">
+              <option value="">Todos</option>
+              <option value="paid" ${ordenStatusFilter === 'paid' ? 'selected' : ''}>paid</option>
+              <option value="confirmed" ${ordenStatusFilter === 'confirmed' ? 'selected' : ''}>confirmed</option>
+              <option value="cancelled" ${ordenStatusFilter === 'cancelled' ? 'selected' : ''}>cancelled</option>
+            </select>
+          </label>
+          <label>Estado Sync
+            <select id="meli-ord-sync">
+              <option value="">Todos</option>
+              <option value="ok" ${ordenSyncFilter === 'ok' ? 'selected' : ''}>ok</option>
+              <option value="pendiente" ${ordenSyncFilter === 'pendiente' ? 'selected' : ''}>pendiente</option>
+              <option value="error" ${ordenSyncFilter === 'error' ? 'selected' : ''}>error</option>
+            </select>
+          </label>
+        </div>
+        <div id="meli-ordenes-table"></div>
+      </div>
+    `;
+
+    const pubsTabHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Publicaciones y Variaciones</h2>
+            <span class="muted text-sm">Publicaciones de Mercado Libre vinculadas por SKU o variación con tu stock y listas de precios.</span>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn btn-secondary" id="meli-btn-imp-pubs">Importar Publicaciones</button>
+            <button type="button" class="btn btn-primary" id="meli-btn-sync-stock">Sincronizar Stock</button>
+            <button type="button" class="btn" id="meli-btn-sync-precios">Sincronizar Precios</button>
+          </div>
+        </div>
+        <div class="actions mb-md" id="meli-pub-pills">
+          <button type="button" class="btn btn-sm ${pubQuickFilter === 'all' ? 'btn-primary' : ''}" data-pub-pill="all">Todas (${pubCounts.all})</button>
+          <button type="button" class="btn btn-sm ${pubQuickFilter === 'unlinked' ? 'btn-primary' : ''}" data-pub-pill="unlinked">Sin vincular (${pubCounts.unlinked})</button>
+          <button type="button" class="btn btn-sm ${pubQuickFilter === 'linked' ? 'btn-primary' : ''}" data-pub-pill="linked">Vinculadas (${pubCounts.linked})</button>
+          <button type="button" class="btn btn-sm ${pubQuickFilter === 'active' ? 'btn-primary' : ''}" data-pub-pill="active">Activas (${pubCounts.active})</button>
+          <button type="button" class="btn btn-sm ${pubQuickFilter === 'paused' ? 'btn-primary' : ''}" data-pub-pill="paused">Pausadas (${pubCounts.paused})</button>
+        </div>
+        <div class="form-grid mb-md">
+          <label>Buscar publicación / SKU / producto
+            <input type="text" id="meli-pub-search" value="${esc(pubSearch)}" placeholder="Ej: MLA424..., 32143, Bruk..." />
+          </label>
+          <label>Estado MeLi
+            <select id="meli-pub-status">
+              <option value="">Todos</option>
+              <option value="active" ${pubStatusFilter === 'active' ? 'selected' : ''}>active</option>
+              <option value="paused" ${pubStatusFilter === 'paused' ? 'selected' : ''}>paused</option>
+              <option value="closed" ${pubStatusFilter === 'closed' ? 'selected' : ''}>closed</option>
+            </select>
+          </label>
+          <label>Vínculo ERP
+            <select id="meli-pub-link">
+              <option value="">Todos</option>
+              <option value="unlinked" ${pubLinkFilter === 'unlinked' ? 'selected' : ''}>Sin vincular</option>
+              <option value="linked" ${pubLinkFilter === 'linked' ? 'selected' : ''}>Vinculados</option>
+            </select>
+          </label>
+        </div>
+        <div id="meli-pubs-table"></div>
+      </div>
+    `;
+
+    const logsTabHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Logs de Sincronización</h2>
+            <span class="muted text-sm">Últimos 200 eventos de sincronización y conexión con Mercado Libre.</span>
+          </div>
+        </div>
+        <div id="meli-logs-table"></div>
+      </div>
+    `;
+
+    const configTabHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Conexión y Sincronización</h2>
+            <span class="muted text-sm">Conectá tu cuenta de Mercado Libre y configurá cómo se sincronizan ventas, stock y precios.</span>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn" id="meli-btn-devcenter">Crear App en MeLi</button>
+            <button type="button" class="btn btn-secondary" id="meli-btn-oauth-connect">Conectar con Mercado Libre</button>
+            <button type="button" class="btn" id="meli-btn-test">Probar Conexión</button>
+          </div>
+        </div>
+        <form id="meli-config-form" class="form-grid">
+          <label>App ID (client_id)
+            <input type="text" name="app_id" value="${esc(config.app_id || '')}" placeholder="123456789012345" />
+          </label>
+          <label>Client Secret
+            <div class="actions">
+              <input type="password" name="client_secret" id="meli-client-secret" value="${esc(config.client_secret || '')}" placeholder="Secret Key" autocomplete="off" />
+              <button type="button" class="btn btn-sm" id="meli-toggle-secret">Ver</button>
+            </div>
+          </label>
+          <label>Redirect URI
+            <input type="text" name="redirect_uri" value="${esc(config.redirect_uri || `${window.location.origin}/api/meli/oauth/callback`)}" />
+          </label>
+          <label>Seller ID
+            <input type="number" name="seller_id" value="${esc(config.seller_id ? String(config.seller_id) : '')}" placeholder="Se completa al conectar" />
+          </label>
+          <label>Frecuencia de consulta en minutos
+            <input type="number" min="1" name="polling_intervalo_min" value="${esc(String(config.polling_intervalo_min || 5))}" />
+          </label>
+          <label>Depósito Stock
+            <select name="ubicacion_stock_id">
+              <option value="">-- Todos los depósitos --</option>
+              ${(ubicaciones || []).filter(u => u.tipo === 'interna' || !u.tipo).map(u => `<option value="${u.id}" ${Number(config.ubicacion_stock_id) === Number(u.id) ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Lista de Precios
+            <select name="lista_precio_id">
+              <option value="">-- Precio Base --</option>
+              ${(listasPrecios || []).map(l => `<option value="${l.id}" ${Number(config.lista_precio_id) === Number(l.id) ? 'selected' : ''}>${esc(l.nombre)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Diario de Venta
+            <select name="diario_venta_id">
+              <option value="">-- Interno por defecto --</option>
+              ${(diarios || []).filter(d => d.tipo === 'ventas').map(d => `<option value="${d.id}" ${Number(config.diario_venta_id) === Number(d.id) ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Cuenta de Cobro (MercadoPago / Banco)
+            <select name="cuenta_cobro_id">
+              <option value="">-- Automático --</option>
+              ${(cuentas || []).map(c => `<option value="${c.id}" ${Number(config.cuenta_cobro_id) === Number(c.id) ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}
+            </select>
+          </label>
+          <label>Método de Pago
+            <select name="metodo_pago_id">
+              <option value="">-- Por defecto --</option>
+              ${(metodosPago || []).map(m => `<option value="${m.id}" ${Number(config.metodo_pago_id) === Number(m.id) ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="checkbox-label"><input type="checkbox" name="activo" ${Number(config.activo) ? 'checked' : ''} /> Integración Activa</label>
+          <label class="checkbox-label"><input type="checkbox" name="polling_activo" ${Number(config.polling_activo) ? 'checked' : ''} /> Sincronización Automática</label>
+          <label class="checkbox-label"><input type="checkbox" name="auto_confirmar_ventas" ${Number(config.auto_confirmar_ventas) ? 'checked' : ''} /> Confirmar Ventas Pagas</label>
+          <label class="checkbox-label"><input type="checkbox" name="auto_crear_cobros" ${Number(config.auto_crear_cobros) ? 'checked' : ''} /> Registrar Cobro Automático</label>
+          <label class="checkbox-label"><input type="checkbox" name="sync_stock_auto" ${Number(config.sync_stock_auto) ? 'checked' : ''} /> Actualizar stock al vender</label>
+          <div class="full modal-footer">
+            <button type="submit" class="btn btn-primary">Guardar Configuración</button>
+          </div>
+        </form>
+        <div class="form-grid mt-md">
+          <label class="full">Vincular con código manual
+            <div class="actions">
+              <input type="text" id="meli-manual-code" placeholder="Pegá el parámetro code=TG-..." />
+              <button type="button" class="btn btn-secondary" id="meli-btn-exchange-code">Vincular Código</button>
+            </div>
+          </label>
+        </div>
+      </div>
+    `;
+
+    mountPageView(root, {
+      title: 'Mercado Libre (MLA)',
+      subtitle: 'Sincronización automática de ventas, envíos, publicaciones y stock con Mercado Libre.',
+      kpiHtml,
+      activeTab,
+      onTabChange: (tabId) => { activeTab = tabId; },
+      tabs: [
+        { id: 'ordenes', label: `Órdenes (${ordenes.length})`, html: ordenesTabHtml },
+        { id: 'publicaciones', label: `Publicaciones (${publicaciones.length})`, html: pubsTabHtml },
+        { id: 'logs', label: `Logs (${logs.length})`, html: logsTabHtml },
+        { id: 'config', label: 'Configuración', html: configTabHtml },
+      ],
+      onAfterMount: () => {
+        const ordHost = root.querySelector('#meli-ordenes-table');
+        const renderOrdenesTable = () => {
+          if (!ordHost) return;
+          const q = ordenSearch.trim().toLowerCase();
+          const filtered = ordenes.filter((r) => {
+            const sum = getOrderSummary(r);
+            if (ordenQuickFilter === 'unlinked' && !sum.needsLinking) return false;
+            if (ordenQuickFilter === 'ready' && String(r.shipping_status || '').toLowerCase() !== 'ready_to_ship') return false;
+            if (ordenQuickFilter === 'shipped' && String(r.shipping_status || '').toLowerCase() !== 'shipped') return false;
+            if (ordenQuickFilter === 'delivered' && String(r.shipping_status || '').toLowerCase() !== 'delivered') return false;
+            if (ordenQuickFilter === 'cancelled' && String(r.status || '').toLowerCase() !== 'cancelled') return false;
+            if (ordenStatusFilter && String(r.status || '').toLowerCase() !== ordenStatusFilter) return false;
+            if (ordenSyncFilter && String(r.sync_estado || '').toLowerCase() !== ordenSyncFilter) return false;
+            if (!q) return true;
+            const itemsTxt = sum.items.map(oi => `${oi.item?.title || ''} ${oi.item?.seller_sku || ''}`).join(' ');
+            const haystack = `${r.meli_order_id || ''} ${r.pack_id || ''} ${getOrderBuyerLabel(r)} ${sum.locality} ${r.venta_numero || ''} ${r.cobro_numero || ''} ${itemsTxt}`.toLowerCase();
+            return haystack.includes(q);
+          });
+
+          renderDataTable(ordHost, {
+            rows: filtered,
+            emptyText: ordenes.length ? 'No hay órdenes que coincidan con el filtro.' : 'No hay órdenes sincronizadas de Mercado Libre.',
+            columns: [
+              {
+                label: 'Orden / Fecha',
+                render: r => `<code>#${esc(r.meli_order_id)}</code><div class="muted text-sm">${esc(String(r.date_created || '').slice(0, 10) || '-')}${r.pack_id ? ` · Pack #${esc(r.pack_id)}` : ''}</div>`,
+              },
+              {
+                label: 'Comprador',
+                render: r => {
+                  const sum = getOrderSummary(r);
+                  return `<div>${esc(getOrderBuyerLabel(r))}</div>${sum.locality ? `<div class="muted text-sm">${esc(sum.locality)}</div>` : ''}`;
+                },
+              },
+              {
+                label: 'Ítems',
+                render: r => {
+                  const sum = getOrderSummary(r);
+                  const extra = sum.items.length > 1 ? ` <span class="badge badge-muted">+${sum.items.length - 1}</span>` : '';
+                  const warn = sum.needsLinking ? ' <div><span class="badge badge-parcial">Vincular producto</span></div>' : '';
+                  return `<div>${esc(sum.firstTitle)}${extra}</div>${warn}`;
+                },
+              },
+              {
+                label: 'Logística',
+                render: r => {
+                  const sum = getOrderSummary(r);
+                  return `${logisticBadge(sum.logisticType)} ${estadoBadge(r.shipping_status || '-')}`;
+                },
+              },
+              {
+                label: 'Total / Neto',
+                align: 'right',
+                render: r => {
+                  const sum = getOrderSummary(r);
+                  return `<div>${fmtMoney(r.total_amount || 0)}</div><div class="muted text-sm">Neto: ${fmtMoney(sum.netAmount)}</div>`;
+                },
+              },
+              {
+                label: 'Venta / Cobro',
+                render: r => {
+                  const ventaHtml = r.venta_id
+                    ? `<a href="/ventas/${r.venta_id}" data-link class="link-primary">${esc(r.venta_numero || `#${r.venta_id}`)}</a> ${estadoBadge(r.venta_estado || r.sync_estado)}`
+                    : estadoBadge(r.sync_estado);
+                  const cobroHtml = r.cobro_numero ? `<div class="muted text-sm">${esc(r.cobro_numero)}</div>` : '';
+                  return `${ventaHtml}${cobroHtml}`;
+                },
+              },
+              { label: 'Detalle', render: r => `<button type="button" class="btn btn-sm" data-ver-orden="${r.id}">Ver</button>` },
+            ],
+          });
+
+          ordHost.querySelectorAll('[data-ver-orden]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const ord = ordenes.find(o => Number(o.id) === Number(btn.dataset.verOrden));
+              if (!ord) return;
+              const sum = getOrderSummary(ord);
+              const raw = parseJsonSafe(ord.raw_json, {});
+              const biWrap = parseJsonSafe(ord.billing_info_json, {});
+              const bi = biWrap?.buyer?.billing_info || biWrap?.billing_info || biWrap || {};
+              const add = Array.isArray(bi.additional_info) ? bi.additional_info : [];
+              const getAdd = (t) => add.find(x => x.type === t)?.value || '';
+              const ship = parseJsonSafe(ord.shipping_json, {});
+              const recv = ship.receiver_address || raw.shipping?.receiver_address || {};
+              const docNum = bi.identification?.number || getAdd('DOC_NUMBER') || raw.buyer?.billing_info?.doc_number || '';
+              const docType = bi.identification?.type || getAdd('DOC_TYPE') || raw.buyer?.billing_info?.doc_type || 'DNI';
+              const items = sum.items;
+
+              const modal = createModal({
+                title: `Orden Mercado Libre #${esc(ord.meli_order_id)}`,
+                size: 'lg',
+                bodyHtml: `
+                  <div class="form-grid mb-md">
+                    <div><strong>Fecha:</strong> ${esc(String(ord.date_created || '').slice(0, 19).replace('T', ' ') || '-')}</div>
+                    <div><strong>Estado / Envío:</strong> ${estadoBadge(ord.status)} ${logisticBadge(sum.logisticType)} ${estadoBadge(ord.shipping_status || '-')}</div>
+                    <div><strong>Comprador:</strong> ${esc(getOrderBuyerLabel(ord))} ${raw.buyer?.nickname ? `(${esc(raw.buyer.nickname)})` : ''}</div>
+                    <div><strong>Documento (billing_info):</strong> ${docNum ? `${esc(docType)} ${esc(docNum)}` : '<span class="muted">No devuelto por MeLi</span>'}</div>
+                    <div><strong>Dirección envío:</strong> ${esc(recv.address_line || [recv.street_name, recv.street_number].filter(Boolean).join(' ') || '-')}</div>
+                    <div><strong>Localidad / Provincia:</strong> ${esc([recv.city?.name, recv.state?.name, recv.zip_code].filter(Boolean).join(', ') || '-')}</div>
+                    <div><strong>Venta ERP:</strong> ${ord.venta_id ? `<a href="/ventas/${ord.venta_id}" data-link class="link-primary">${esc(ord.venta_numero || `#${ord.venta_id}`)}</a>` : '-'}</div>
+                    <div><strong>Total / Comisión / Neto:</strong> ${fmtMoney(ord.total_amount || 0)} · Com. ${fmtMoney(sum.totalSaleFee)} · <strong>Neto ${fmtMoney(sum.netAmount)}</strong></div>
+                  </div>
+                  <div class="card">
+                    <div class="card-header"><strong>Ítems de la orden (${items.length})</strong></div>
+                    <div id="meli-ord-det-items"></div>
+                  </div>
+                `,
+                footerHtml: '<button type="button" class="btn btn-secondary" data-modal-close>Cerrar</button>',
+                onMount: (el) => {
+                  renderDataTable(el.querySelector('#meli-ord-det-items'), {
+                    rows: items,
+                    emptyText: 'Sin ítems registrados.',
+                    columns: [
+                      { label: 'Ítem', render: oi => esc(oi.item?.title || '-') },
+                      { label: 'SKU', render: oi => `<code>${esc(oi.item?.seller_sku || oi.item?.seller_custom_field || '-')}</code>` },
+                      { label: 'Cant.', align: 'right', render: oi => fmtNum(oi.quantity || 1) },
+                      { label: 'Precio Unit.', align: 'right', render: oi => fmtMoney(oi.unit_price || 0) },
+                      { label: 'Comisión MeLi', align: 'right', render: oi => fmtMoney(Number(oi.sale_fee || 0) * Number(oi.quantity || 1)) },
+                      { label: 'Subtotal', align: 'right', render: oi => fmtMoney(Number(oi.quantity || 1) * Number(oi.unit_price || 0)) },
+                    ],
+                  });
+                  el.querySelectorAll('[data-modal-close]').forEach(b => b.addEventListener('click', () => modal.close()));
+                  el.querySelectorAll('[data-link]').forEach(a => a.addEventListener('click', () => modal.close()));
+                },
+              });
+            });
+          });
+        };
+
+        if (ordHost) {
+          renderOrdenesTable();
+          root.querySelectorAll('[data-ord-pill]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              ordenQuickFilter = btn.dataset.ordPill;
+              root.querySelectorAll('[data-ord-pill]').forEach(b => {
+                b.classList.toggle('btn-primary', b.dataset.ordPill === ordenQuickFilter);
+              });
+              renderOrdenesTable();
+            });
+          });
+          root.querySelector('#meli-ord-search')?.addEventListener('input', (e) => {
+            ordenSearch = e.target.value;
+            renderOrdenesTable();
+          });
+          root.querySelector('#meli-ord-status')?.addEventListener('change', (e) => {
+            ordenStatusFilter = e.target.value;
+            renderOrdenesTable();
+          });
+          root.querySelector('#meli-ord-sync')?.addEventListener('change', (e) => {
+            ordenSyncFilter = e.target.value;
+            renderOrdenesTable();
+          });
+        }
+
+        const pubHost = root.querySelector('#meli-pubs-table');
+        const renderPubsTable = () => {
+          if (!pubHost) return;
+          const q = pubSearch.trim().toLowerCase();
+          const filteredPubs = publicaciones.filter((r) => {
+            if (pubQuickFilter === 'unlinked' && r.producto_id) return false;
+            if (pubQuickFilter === 'linked' && !r.producto_id) return false;
+            if (pubQuickFilter === 'active' && String(r.status || '').toLowerCase() !== 'active') return false;
+            if (pubQuickFilter === 'paused' && String(r.status || '').toLowerCase() !== 'paused') return false;
+            if (pubStatusFilter && String(r.status || '').toLowerCase() !== pubStatusFilter) return false;
+            if (pubLinkFilter === 'linked' && !r.producto_id) return false;
+            if (pubLinkFilter === 'unlinked' && r.producto_id) return false;
+            if (!q) return true;
+            const haystack = `${r.meli_item_id || ''} ${r.titulo || ''} ${r.sku || ''} ${r.local_sku || ''} ${r.local_nombre || ''} ${r.plantilla_nombre || ''}`.toLowerCase();
+            return haystack.includes(q);
+          });
+
+          renderDataTable(pubHost, {
+            rows: filteredPubs,
+            emptyText: publicaciones.length ? 'No hay publicaciones que coincidan con el filtro.' : 'No hay publicaciones importadas.',
+            columns: [
+              {
+                label: 'Publicación',
+                render: r => {
+                  const meta = getPubMeta(r);
+                  const codeHtml = r.permalink
+                    ? `<a href="${esc(r.permalink)}" target="_blank" rel="noopener noreferrer" class="link-primary"><code>${esc(r.meli_item_id)}</code></a>`
+                    : `<code>${esc(r.meli_item_id)}</code>`;
+                  return `<div><strong>${esc(r.titulo || '-')}</strong></div><div class="actions">${codeHtml} ${estadoBadge(r.status)} ${meta.listingBadge} ${logisticBadge(meta.logisticType)}</div>`;
+                },
+              },
+              {
+                label: 'SKU',
+                render: r => `<code>${esc(r.sku || '-')}</code>${r.local_sku && r.local_sku !== r.sku ? `<div class="muted text-sm">ERP: ${esc(r.local_sku)}</div>` : ''}`,
+              },
+              {
+                label: 'Precio',
+                align: 'right',
+                render: r => `<div>${fmtMoney(r.precio || 0)}</div><button type="button" class="btn btn-sm" data-cargo-pub="${r.id}">Simular cargo</button>`,
+              },
+              {
+                label: 'Stock MeLi',
+                align: 'right',
+                render: r => {
+                  const meta = getPubMeta(r);
+                  return `<div>${fmtNum(r.available_quantity || 0)} u.</div><div class="muted text-sm">${fmtNum(meta.soldQty)} vend.</div>`;
+                },
+              },
+              {
+                label: 'Producto ERP',
+                render: r => {
+                  const label = r.producto_id
+                    ? `<a href="/plantillas/${r.plantilla_id || ''}" data-link class="link-primary">${esc(r.local_nombre || r.plantilla_nombre || `#${r.producto_id}`)}</a>`
+                    : '<span class="badge badge-parcial">Sin vincular</span>';
+                  const unlinkBtn = r.producto_id
+                    ? ` <button type="button" class="btn btn-sm" data-desvincular-pub="${r.id}">Desvincular</button>`
+                    : '';
+                  return `<div class="actions">${label} <button type="button" class="btn btn-sm" data-vincular-pub="${r.id}">${r.producto_id ? 'Cambiar' : 'Vincular'}</button>${unlinkBtn}</div>`;
+                },
+              },
+            ],
+          });
+
+          pubHost.querySelectorAll('[data-cargo-pub]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const pub = publicaciones.find(p => Number(p.id) === Number(btn.dataset.cargoPub));
+              if (!pub) return;
+              const modal = createModal({
+                title: `Cargo por vender · ${esc(pub.meli_item_id)}`,
+                bodyHtml: `
+                  <p class="muted text-sm mb-2">${esc(pub.titulo || '')}</p>
+                  <div class="form-grid mb-md">
+                    <label class="full">Precio para simular (ARS)
+                      <div class="actions">
+                        <input type="number" min="1" step="any" id="meli-cargo-price" value="${esc(String(pub.precio || 0))}" />
+                        <button type="button" class="btn btn-primary" id="meli-cargo-calc">Calcular</button>
+                      </div>
+                    </label>
+                  </div>
+                  <div id="meli-cargo-result" class="card">Consultando Mercado Libre...</div>
+                `,
+                footerHtml: '<button type="button" class="btn btn-secondary" data-modal-close>Cerrar</button>',
+                onMount: (el) => {
+                  el.querySelectorAll('[data-modal-close]').forEach(b => b.addEventListener('click', () => modal.close()));
+                  const priceEl = el.querySelector('#meli-cargo-price');
+                  const resEl = el.querySelector('#meli-cargo-result');
+                  const runCalc = async () => {
+                    const p = Number(priceEl?.value || 0);
+                    if (!(p > 0)) {
+                      resEl.innerHTML = '<span class="muted">Ingresá un precio mayor a 0.</span>';
+                      return;
+                    }
+                    resEl.innerHTML = '<span class="muted">Consultando Mercado Libre...</span>';
+                    try {
+                      const data = await api(`/api/meli/publicaciones/${pub.id}/cargo?price=${encodeURIComponent(p)}`);
+                      resEl.innerHTML = `
+                        <div class="form-grid">
+                          <div><strong>Tipo publicación:</strong> ${esc(data.listing_type_name || data.listing_type_id)}</div>
+                          <div><strong>Comisión (%):</strong> ${fmtNum(data.percentage_fee || 0)}%</div>
+                          <div><strong>Costo fijo / envío:</strong> ${fmtMoney(data.fixed_fee || 0)}</div>
+                          <div><strong>Financiación:</strong> ${fmtMoney(data.financing_fee || 0)}</div>
+                          <div><strong>Cargo total MeLi:</strong> <strong>${fmtMoney(data.sale_fee_amount || 0)}</strong></div>
+                          <div><strong>Neto estimado:</strong> <strong>${fmtMoney(data.net_amount || 0)}</strong></div>
+                        </div>
+                      `;
+                    } catch (err) {
+                      resEl.innerHTML = `<span class="badge badge-danger">${esc(err.message)}</span>`;
+                    }
+                  };
+                  el.querySelector('#meli-cargo-calc')?.addEventListener('click', runCalc);
+                  runCalc();
+                },
+              });
+            });
+          });
+
+          pubHost.querySelectorAll('[data-desvincular-pub]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const pubId = Number(btn.dataset.desvincularPub);
+              try {
+                await api(`/api/meli/publicaciones/${pubId}/vincular`, { method: 'DELETE' });
+                toast('Publicación desvinculada');
+                state = await loadAll();
+                draw();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            });
+          });
+
+          pubHost.querySelectorAll('[data-vincular-pub]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const pub = publicaciones.find(p => Number(p.id) === Number(btn.dataset.vincularPub));
+              if (!pub) return;
+              const renderOptions = (filter = '') => {
+                const fq = filter.trim().toLowerCase();
+                return (productos || [])
+                  .filter(p => !fq || `${p.sku || ''} ${p.nombre || ''}`.toLowerCase().includes(fq))
+                  .slice(0, 200)
+                  .map(p => `<option value="${p.id}" ${Number(pub.producto_id) === Number(p.id) ? 'selected' : ''}>${esc((p.sku ? `${p.sku} · ` : '') + p.nombre)}</option>`)
+                  .join('');
+              };
+              const modal = createModal({
+                title: `Vincular publicación ${esc(pub.meli_item_id)}`,
+                bodyHtml: `
+                  <p class="muted text-sm mb-2">${esc(pub.titulo || '')}${pub.sku ? ` · SKU MeLi: <code>${esc(pub.sku)}</code>` : ''}</p>
+                  <div class="form-grid">
+                    <label class="full">Buscar producto ERP
+                      <input type="text" id="meli-vinc-filter" placeholder="Filtrar por nombre o SKU..." />
+                    </label>
+                    <label class="full">Producto ERP
+                      <select id="meli-vinc-select" size="8" class="full">
+                        ${renderOptions()}
+                      </select>
+                    </label>
+                  </div>
+                `,
+                footerHtml: `
+                  <button type="button" class="btn" data-modal-close>Cancelar</button>
+                  <button type="button" class="btn btn-primary" id="meli-vinc-save">Guardar vínculo</button>
+                `,
+                onMount: (el) => {
+                  el.querySelectorAll('[data-modal-close]').forEach(b => b.addEventListener('click', () => modal.close()));
+                  const filterEl = el.querySelector('#meli-vinc-filter');
+                  const selectEl = el.querySelector('#meli-vinc-select');
+                  filterEl?.addEventListener('input', () => {
+                    selectEl.innerHTML = renderOptions(filterEl.value) || '<option value="">Sin coincidencias</option>';
+                  });
+                  el.querySelector('#meli-vinc-save')?.addEventListener('click', async () => {
+                    const producto_id = Number(selectEl?.value || 0);
+                    if (!producto_id) {
+                      toast('Seleccioná un producto del ERP.', true);
+                      return;
+                    }
+                    try {
+                      await api(`/api/meli/publicaciones/${pub.id}/vincular`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ producto_id }),
+                      });
+                      toast('Publicación vinculada correctamente');
+                      modal.close();
+                      state = await loadAll();
+                      draw();
+                    } catch (err) {
+                      toast(err.message, true);
+                    }
+                  });
+                },
+              });
+            });
+          });
+        };
+
+        if (pubHost) {
+          renderPubsTable();
+          root.querySelectorAll('[data-pub-pill]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              pubQuickFilter = btn.dataset.pubPill;
+              root.querySelectorAll('[data-pub-pill]').forEach(b => {
+                b.classList.toggle('btn-primary', b.dataset.pubPill === pubQuickFilter);
+              });
+              renderPubsTable();
+            });
+          });
+          root.querySelector('#meli-pub-search')?.addEventListener('input', (e) => {
+            pubSearch = e.target.value;
+            renderPubsTable();
+          });
+          root.querySelector('#meli-pub-status')?.addEventListener('change', (e) => {
+            pubStatusFilter = e.target.value;
+            renderPubsTable();
+          });
+          root.querySelector('#meli-pub-link')?.addEventListener('change', (e) => {
+            pubLinkFilter = e.target.value;
+            renderPubsTable();
+          });
+        }
+
+        const logHost = root.querySelector('#meli-logs-table');
+        if (logHost) {
+          renderDataTable(logHost, {
+            rows: logs,
+            emptyText: 'Sin logs registrados.',
+            columns: [
+              { label: 'Fecha', render: r => esc(r.created_at || '-') },
+              { label: 'Dirección', render: r => `<span class="badge badge-muted">${esc(r.direccion)}</span>` },
+              { label: 'Entidad', render: r => esc(r.entidad || '-') },
+              { label: 'Estado', render: r => estadoBadge(r.estado) },
+              { label: 'Mensaje', render: r => esc(r.mensaje || '-') },
+            ],
+          });
+        }
+
+        const runAction = (sel, url, body, okMsg) => {
+          root.querySelector(sel)?.addEventListener('click', async () => {
+            try {
+              const res = await api(url, { method: 'POST', body: JSON.stringify(body || {}) });
+              if (res?.skipped && res.reason === 'inactive') {
+                toast('Activá "Integración Activa" y "Sincronización Automática" en Configuración para sincronizar.', true);
+                return;
+              }
+              const msg = typeof okMsg === 'function' ? okMsg(res) : okMsg;
+              toast(msg);
+              state = await loadAll();
+              draw();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          });
+        };
+
+        runAction('#meli-btn-polling', '/api/meli/sync/ordenes', { polling: true }, (res) => (
+          typeof res?.created === 'number'
+            ? `Sincronización completa: ${res.count || 0} órdenes revisadas, ${res.created} ventas nuevas`
+            : 'Ventas sincronizadas desde Mercado Libre'
+        ));
+        runAction('#meli-btn-imp-pubs', '/api/meli/sync/publicaciones', {}, 'Publicaciones importadas');
+        runAction('#meli-btn-sync-stock', '/api/meli/sync/stock', {}, 'Stock sincronizado con Mercado Libre');
+        runAction('#meli-btn-sync-precios', '/api/meli/sync/precios', {}, 'Precios sincronizados con Mercado Libre');
+
+        root.querySelector('#meli-btn-test')?.addEventListener('click', async () => {
+          try {
+            const res = await api('/api/meli/config/test', { method: 'POST', body: '{}' });
+            toast(`Conectado como ${res.nickname || res.seller_id} (${res.site_id})`);
+          } catch (err) { toast(err.message, true); }
+        });
+
+        root.querySelector('#meli-toggle-secret')?.addEventListener('click', (e) => {
+          const inp = root.querySelector('#meli-client-secret');
+          if (!inp) return;
+          const isPwd = inp.type === 'password';
+          inp.type = isPwd ? 'text' : 'password';
+          e.currentTarget.textContent = isPwd ? 'Ocultar' : 'Ver';
+        });
+
+        root.querySelector('#meli-btn-devcenter')?.addEventListener('click', () => {
+          window.open('https://developers.mercadolibre.com.ar/devcenter', '_blank', 'noopener,noreferrer');
+        });
+
+        root.querySelector('#meli-btn-oauth-connect')?.addEventListener('click', async () => {
+          try {
+            const res = await api('/api/meli/oauth/url');
+            if (res?.url) window.open(res.url, '_blank');
+          } catch (err) { toast(err.message, true); }
+        });
+
+        root.querySelector('#meli-btn-exchange-code')?.addEventListener('click', async () => {
+          const code = root.querySelector('#meli-manual-code')?.value?.trim();
+          if (!code) { toast('Ingresá el código de autorización', true); return; }
+          try {
+            await api('/api/meli/oauth/exchange', { method: 'POST', body: JSON.stringify({ code }) });
+            toast('Cuenta de Mercado Libre vinculada');
+            state = await loadAll();
+            draw();
+          } catch (err) { toast(err.message, true); }
+        });
+
+        root.querySelector('#meli-config-form')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const form = e.target;
+          try {
+            await api('/api/meli/config', {
+              method: 'PUT',
+              body: JSON.stringify({
+                app_id: fd.get('app_id'),
+                client_secret: fd.get('client_secret'),
+                redirect_uri: fd.get('redirect_uri'),
+                seller_id: fd.get('seller_id') ? Number(fd.get('seller_id')) : null,
+                polling_intervalo_min: Number(fd.get('polling_intervalo_min') || 5),
+                ubicacion_stock_id: fd.get('ubicacion_stock_id') ? Number(fd.get('ubicacion_stock_id')) : null,
+                lista_precio_id: fd.get('lista_precio_id') ? Number(fd.get('lista_precio_id')) : null,
+                diario_venta_id: fd.get('diario_venta_id') ? Number(fd.get('diario_venta_id')) : null,
+                cuenta_cobro_id: fd.get('cuenta_cobro_id') ? Number(fd.get('cuenta_cobro_id')) : null,
+                metodo_pago_id: fd.get('metodo_pago_id') ? Number(fd.get('metodo_pago_id')) : null,
+                activo: form.querySelector('[name="activo"]').checked ? 1 : 0,
+                polling_activo: form.querySelector('[name="polling_activo"]').checked ? 1 : 0,
+                auto_confirmar_ventas: form.querySelector('[name="auto_confirmar_ventas"]').checked ? 1 : 0,
+                auto_crear_cobros: form.querySelector('[name="auto_crear_cobros"]').checked ? 1 : 0,
+                sync_stock_auto: form.querySelector('[name="sync_stock_auto"]').checked ? 1 : 0,
+              }),
+            });
+            toast('Configuración de Mercado Libre guardada');
+            state = await loadAll();
+            draw();
+          } catch (err) { toast(err.message, true); }
+        });
+      },
+    });
+  };
+
+  draw();
+}

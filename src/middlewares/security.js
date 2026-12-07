@@ -1,4 +1,4 @@
-import { verifyUserPassword } from '../services/auth/authService.js';
+import { verifyUserPassword } from '../modules/base/services/authService.js';
 import { json } from '../routes/http.js';
 
 const buckets = new Map();

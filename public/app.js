@@ -3,186 +3,13 @@ import { api, refreshKPIs, setOnUnauthorized, toast } from './lib/api.js';
 import { mountAppShell, renderTopbarEmpresaSelector } from './lib/appShell.js';
 import { observeMoneyInputs } from './lib/format.js';
 import { initShortcuts } from './lib/shortcuts.js';
-import { observeTableBulkSelection } from './lib/engine/index.js';
+import { observeTableBulkSelection, openTourCenter, maybePromptWelcomeTour } from './lib/engine/index.js';
 import { loadComprobantesCatalog } from './lib/comprobantesAr.js';
-import { renderAuthView } from './views/auth/authView.js';
-import { renderDatabasesView } from './views/auth/databasesView.js';
-
-import { renderPresupuestoDetalleView } from './views/produccion/presupuestoDetalleView.js';
-import { renderPedidosView } from './views/produccion/pedidosView.js';
-import { renderPedidoFormView } from './views/produccion/pedidoFormView.js';
-import { renderPedidoDetalleView } from './views/produccion/pedidoDetalleView.js';
-import { renderRecetasView, renderRecetaNuevaView } from './views/produccion/recetasView.js';
-import { renderRecetaDetalleView } from './views/produccion/recetaDetalleView.js';
-import { renderOrdenesView, renderOrdenNuevaView } from './views/produccion/ordenesView.js';
-import { renderOrdenDetalleView } from './views/produccion/ordenDetalleView.js';
-import { renderPendientesView } from './views/produccion/pendientesView.js';
-import { renderEtapasView } from './views/produccion/etapasView.js';
-
-import { renderPlantillasView } from './views/inventario/plantillasView.js';
-import { renderPlantillaFormView } from './views/inventario/plantillaFormView.js';
-import { renderInventarioView } from './views/inventario/inventarioView.js';
-import { renderFlujoStockView } from './views/inventario/flujoStockView.js';
-import { renderOperacionesStockView, renderOperacionStockFormView, renderOperacionStockDetalleView } from './views/inventario/operacionesStockView.js';
-import {
-  renderCategoriasView,
-  renderVariantesView,
-  renderUnidadesView,
-  renderUbicacionesView,
-} from './views/inventario/catalogoConfigView.js';
-
-import { renderComprasView, renderCompraFormView } from './views/comercial/comprasView.js';
-import { renderVentasView, renderVentaFormView } from './views/comercial/ventasView.js';
-import { renderPosView } from './views/comercial/posView.js';
-import { renderNotasAjusteView, renderNotaAjusteFormView } from './views/comercial/notaAjusteView.js';
-import { renderWooView } from './views/comercial/wooView.js';
-import { renderMeliView } from './views/comercial/meliView.js';
-import { renderComercialReglasView } from './views/comercial/comercialReglasView.js';
-import { renderCondicionesComercialesView } from './views/comercial/condicionesComercialesView.js';
-import { renderOrdenesCompraView } from './views/comercial/ordenesCompraView.js';
-import { renderOrdenCompraDetalleView } from './views/comercial/ordenCompraDetalleView.js';
-import { renderContactosView, renderContactoFormView } from './views/comercial/contactosView.js';
-import { renderCrmPipelineView } from './views/comercial/crmPipelineView.js';
-import { renderCrmAnalyticsView } from './views/comercial/crmAnalyticsView.js';
-import { renderCrmComisionesView } from './views/comercial/crmComisionesView.js';
-import { renderCronogramaView } from './views/comercial/cronogramaView.js';
-
-import { renderTesoreriaView, renderPagosView, renderPagoFormView, renderCobrosView, renderCobroFormView } from './views/finanzas/tesoreriaView.js';
-import { renderFlujoCajaView } from './views/finanzas/flujoCajaView.js';
-import { renderChequesView } from './views/finanzas/chequesView.js';
-import { renderTesoreriaCuentasView } from './views/finanzas/tesoreriaCuentasView.js';
-import {
-  renderLibroDiarioView,
-  renderAsientoNuevoView,
-  renderLibroMayorView,
-  renderBalanceResultadosView,
-  renderPlanCuentasView,
-} from './views/finanzas/contabilidadView.js';
-import { renderImpuestosView } from './views/finanzas/impuestosView.js';
-import { renderLibrosFiscalesView } from './views/finanzas/librosFiscalesView.js';
-import {
-  renderPosicionIvaView,
-  renderConciliacionBancariaView,
-  renderCierresYMonedasView,
-} from './views/finanzas/contabilidadAvanzadaView.js';
-import { renderActivosFijosView } from './views/finanzas/activosFijosView.js';
 import { defaultFrontendRegistry } from './lib/moduleRegistry.js';
-import { registerRrhhFrontend } from './modules/rrhh/index.js';
+import { registerFrontendModules } from './modules/index.js';
+import { renderAuthView } from './modules/base/index.js';
 
-import { renderConfigView } from './views/config/configView.js';
-import { renderTiposComprobanteView } from './views/config/tiposComprobanteView.js';
-import { renderAfipConfigView } from './views/config/afipConfigView.js';
-import { renderUsuariosPermisosView } from './views/config/usuariosPermisosView.js';
-import { renderAppsConfigView } from './views/config/appsView.js';
-import { renderImportacionView } from './views/config/importacionView.js';
-import { renderDashboardView } from './views/dashboard/dashboardView.js';
-import { renderTareasView } from './views/tareas/tareasView.js';
-
-addRoute('/', renderDashboardView);
-addRoute('/tareas', renderTareasView);
-addRoute('/presupuestos/:id', renderPresupuestoDetalleView, 'produccion.ver');
-
-addRoute('/recetas', () => renderRecetasView(), 'produccion.ver');
-addRoute('/recetas/nueva', () => renderRecetaNuevaView(), 'produccion.editar');
-addRoute('/recetas/:id', (_c, params) => renderRecetaDetalleView(params), 'produccion.ver');
-
-addRoute('/productos', () => renderPlantillasView(), 'inventario.ver');
-addRoute('/plantillas/nueva', () => renderPlantillaFormView(), 'inventario.editar');
-addRoute('/plantillas/:id', (_c, params) => renderPlantillaFormView(params), 'inventario.ver');
-
-addRoute('/compras', () => renderComprasView(), 'comercial.ver');
-addRoute('/compras/notas-credito', () => renderNotasAjusteView({ dominio: 'compras', clase: 'nota_credito' }), 'comercial.ver');
-addRoute('/compras/notas-credito/nueva', () => renderNotaAjusteFormView({ dominio: 'compras', clase: 'nota_credito' }), 'comercial.editar');
-addRoute('/compras/notas-credito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'compras', clase: 'nota_credito' }), 'comercial.ver');
-addRoute('/compras/notas-debito', () => renderNotasAjusteView({ dominio: 'compras', clase: 'nota_debito' }), 'comercial.ver');
-addRoute('/compras/notas-debito/nueva', () => renderNotaAjusteFormView({ dominio: 'compras', clase: 'nota_debito' }), 'comercial.editar');
-addRoute('/compras/notas-debito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'compras', clase: 'nota_debito' }), 'comercial.ver');
-addRoute('/compras/nueva', () => renderCompraFormView(), 'comercial.editar');
-addRoute('/compras/:id', (_c, params) => renderCompraFormView(params), 'comercial.ver');
-
-addRoute('/ventas', () => renderVentasView(), 'comercial.ver');
-addRoute('/pos', () => renderPosView(), 'comercial.ver');
-addRoute('/ventas/notas-credito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_credito' }), 'comercial.ver');
-addRoute('/ventas/notas-credito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_credito' }), 'comercial.editar');
-addRoute('/ventas/notas-credito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_credito' }), 'comercial.ver');
-addRoute('/ventas/notas-debito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_debito' }), 'comercial.ver');
-addRoute('/ventas/notas-debito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_debito' }), 'comercial.editar');
-addRoute('/ventas/notas-debito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_debito' }), 'comercial.ver');
-addRoute('/woo', () => renderWooView(), 'comercial.ver');
-addRoute('/mercadolibre', () => renderMeliView(), 'comercial.ver');
-addRoute('/ordenes-compra', () => renderOrdenesCompraView(), 'comercial.ver');
-addRoute('/ordenes-compra/nueva', () => renderOrdenCompraDetalleView(), 'comercial.editar');
-addRoute('/ordenes-compra/:id', (_c, params) => renderOrdenCompraDetalleView(params), 'comercial.ver');
-addRoute('/ventas/reglas', () => renderComercialReglasView(), 'comercial.ver');
-addRoute('/condiciones-comerciales', () => renderCondicionesComercialesView(), 'comercial.ver');
-addRoute('/ventas/nueva', () => renderVentaFormView(), 'comercial.editar');
-addRoute('/ventas/:id', (_c, params) => renderVentaFormView(params), 'comercial.ver');
-
-addRoute('/contactos', () => renderContactosView(), 'comercial.ver');
-addRoute('/contactos/nuevo', () => renderContactoFormView(), 'comercial.editar');
-addRoute('/contactos/:id', (_c, params) => renderContactoFormView(params), 'comercial.ver');
-addRoute('/crm/pipeline', () => renderCrmPipelineView(), 'comercial.ver');
-addRoute('/crm/analiticas', () => renderCrmAnalyticsView(), 'comercial.ver');
-addRoute('/crm/comisiones', () => renderCrmComisionesView(), 'comercial.ver');
-
-addRoute('/tesoreria', () => renderTesoreriaView(), 'tesoreria.ver');
-addRoute('/tesoreria/flujo-caja', () => renderFlujoCajaView(), 'tesoreria.ver');
-addRoute('/tesoreria/cheques', () => renderChequesView(), 'tesoreria.ver');
-addRoute('/tesoreria/cuentas', () => renderTesoreriaCuentasView(), 'tesoreria.ver');
-addRoute('/tesoreria/pagos', () => renderPagosView(), 'tesoreria.ver');
-addRoute('/tesoreria/pagos/nuevo', () => renderPagoFormView(), 'tesoreria.editar');
-addRoute('/tesoreria/cobros', () => renderCobrosView(), 'tesoreria.ver');
-addRoute('/tesoreria/cobros/nuevo', () => renderCobroFormView(), 'tesoreria.editar');
-addRoute('/contabilidad', () => renderLibroDiarioView(), 'contabilidad.ver');
-addRoute('/contabilidad/asientos/nuevo', () => renderAsientoNuevoView(), 'contabilidad.editar');
-addRoute('/contabilidad/mayor', () => renderLibroMayorView(), 'contabilidad.ver');
-addRoute('/contabilidad/balance', () => renderBalanceResultadosView(), 'contabilidad.ver');
-addRoute('/contabilidad/plan-cuentas', () => renderPlanCuentasView(), 'contabilidad.ver');
-addRoute('/contabilidad/impuestos', () => renderImpuestosView(), 'contabilidad.ver');
-addRoute('/contabilidad/libros-fiscales', () => renderLibrosFiscalesView(), 'contabilidad.ver');
-addRoute('/contabilidad/posicion-iva', () => renderPosicionIvaView(), 'contabilidad.ver');
-addRoute('/contabilidad/activos-fijos', () => renderActivosFijosView(), 'contabilidad.ver');
-['mrp', 'contabilidad', 'afip', 'pos', 'crm', 'etiquetas-spool', 'woocommerce', 'mercadolibre'].forEach((id) => {
-  defaultFrontendRegistry.register({ id, kind: 'app' });
-});
-registerRrhhFrontend(defaultFrontendRegistry, addRoute);
-addRoute('/contabilidad/cierres', () => renderCierresYMonedasView(), 'contabilidad.ver');
-addRoute('/tesoreria/conciliacion', () => renderConciliacionBancariaView(), 'tesoreria.ver');
-
-addRoute('/inventario', () => renderInventarioView(), 'inventario.ver');
-addRoute('/inventario/flujo-stock', () => renderFlujoStockView(), 'inventario.ver');
-addRoute('/traslados', () => navigate('/operaciones-stock?tipo=traslado'), 'inventario.ver');
-addRoute('/operaciones-stock', () => renderOperacionesStockView(), 'inventario.ver');
-addRoute('/remitos', () => navigate('/operaciones-stock?tipo=remito_taller'), 'inventario.ver');
-addRoute('/operaciones-stock/nueva', () => renderOperacionStockFormView({ mode: 'operacion' }), 'inventario.editar');
-addRoute('/remitos/nuevo', () => renderOperacionStockFormView({ mode: 'remito' }), 'inventario.editar');
-addRoute('/operaciones-stock/:id', (_c, params) => renderOperacionStockDetalleView(params), 'inventario.ver');
-addRoute('/inventario/categorias', () => renderCategoriasView(), 'inventario.ver');
-addRoute('/inventario/variantes', () => renderVariantesView(), 'inventario.ver');
-addRoute('/inventario/unidades', () => renderUnidadesView(), 'inventario.ver');
-addRoute('/inventario/ubicaciones', () => renderUbicacionesView(), 'inventario.ver');
-addRoute('/produccion/etapas', () => renderEtapasView(), 'produccion.ver');
-addRoute('/cronograma', () => renderCronogramaView(), 'comercial.ver');
-addRoute('/pedidos', () => renderPedidosView(), 'produccion.ver');
-addRoute('/pedidos/nuevo', () => renderPedidoFormView(), 'produccion.editar');
-addRoute('/pedidos/:id', (_c, params) => renderPedidoDetalleView(params), 'produccion.ver');
-addRoute('/pedidos/:id/editar', (_c, params) => renderPedidoFormView(params), 'produccion.editar');
-addRoute('/ordenes', () => renderOrdenesView(), 'produccion.ver');
-addRoute('/ordenes/nueva', () => renderOrdenNuevaView(), 'produccion.editar');
-addRoute('/ordenes/:id', (_c, params) => renderOrdenDetalleView(params), 'produccion.ver');
-
-addRoute('/entregas', () => navigate('/operaciones-stock?tipo=entrega'), 'inventario.ver');
-addRoute('/entregas/nueva', () => navigate('/operaciones-stock/nueva'), 'inventario.editar');
-
-addRoute('/pendientes', () => renderPendientesView(), 'produccion.ver');
-addRoute('/configuracion', () => renderConfigView());
-addRoute('/config/afip', () => renderAfipConfigView(), 'sistema.config');
-addRoute('/config/comprobantes', () => renderTiposComprobanteView(), 'sistema.config');
-addRoute('/sistema/usuarios', () => renderUsuariosPermisosView(), 'sistema.config');
-addRoute('/sistema/apps', () => renderAppsConfigView(), 'sistema.config');
-addRoute('/sistema/importacion', () => renderImportacionView(), 'sistema.config');
-addRoute('/bases-datos', (c) => renderDatabasesView(c));
-addRoute('/databases', (c) => renderDatabasesView(c));
+registerFrontendModules(defaultFrontendRegistry, addRoute, { navigate });
 
 let routerInitialized = false;
 window.__currentUser = null;
@@ -254,7 +81,9 @@ function setAuthenticatedUI(user) {
             if (!visibleTabs) grp.style.display = 'none';
           });
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => {
+        maybePromptWelcomeTour();
+      });
     }
     refreshKPIs();
     renderTopbarEmpresaSelector(user, (nextUser) => {
@@ -294,6 +123,10 @@ setOnUnauthorized(() => {
     toast('Tu sesión expiró. Iniciá sesión nuevamente.', true);
   }
   setAuthenticatedUI(null);
+});
+
+document.getElementById('btn-topbar-tutorials')?.addEventListener('click', () => {
+  openTourCenter();
 });
 
 document.getElementById('btn-logout')?.addEventListener('click', async () => {

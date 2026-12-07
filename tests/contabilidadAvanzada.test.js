@@ -1,22 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { db, initDb, runWithDatabase, closeConnection } from '../src/db.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import * as compraSvc from '../src/services/comercial/compraService.js';
-import * as tesSvc from '../src/services/finanzas/tesoreriaService.js';
-import * as impSvc from '../src/services/finanzas/imputacionService.js';
-import * as contAvSvc from '../src/services/finanzas/contabilidadAvanzadaService.js';
-import { defaultAsientoService } from '../src/services/finanzas/asientoService.js';
+import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import { BaseRepository } from '../src/core/BaseRepository.js';
+import { MODELS } from '../src/db/models.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import * as compraSvc from '../src/modules/compras/services/compraService.js';
+import * as tesSvc from '../src/modules/tesoreria/services/tesoreriaService.js';
+import * as impSvc from '../src/modules/tesoreria/services/imputacionService.js';
+import * as contAvSvc from '../src/modules/contabilidad/services/contabilidadAvanzadaService.js';
+import { defaultAsientoService } from '../src/modules/contabilidad/services/asientoService.js';
 
 const TEST_DB = 'test_suite_contabilidad_avanzada';
+const productosRepo = new BaseRepository({ model: MODELS.productos });
+const cuentasRepo = new BaseRepository({ model: MODELS.cuentas });
+const asientosRepo = new BaseRepository({ model: MODELS.asientos });
+const asientoLineasRepo = new BaseRepository({ model: MODELS.asiento_lineas });
+const impuestosRepo = new BaseRepository({ model: MODELS.impuestos_config });
+const planCuentasRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 
 function cleanupDb() {
   closeConnection(TEST_DB);
   for (const ext of ['', '-shm', '-wal']) {
-    const f = `./db/${TEST_DB}.sqlite${ext}`;
+    const f = `${getDbPath(TEST_DB)}${ext}`;
     if (fs.existsSync(f)) fs.unlinkSync(f);
   }
 }
@@ -40,8 +48,8 @@ test('Imputaciones N-a-N, Multimoneda (Dif. Cambio), Posición IVA, Conciliació
       es_proveedor: true,
     });
     const pltId = prodSvc.createPlantilla({ nombre: 'Zapato Test', tipo: 'almacenable', se_vende: 1, se_compra: 1 });
-    const prod = db.prepare('SELECT id FROM productos WHERE plantilla_id = ?').get(pltId);
-    const banco = db.prepare("SELECT id FROM cuentas WHERE tipo = 'banco' LIMIT 1").get();
+    const prod = productosRepo.query().where('plantilla_id', pltId).get();
+    const banco = cuentasRepo.query().where('tipo', 'banco').get();
 
     // 1. Imputaciones N-a-N: 2 facturas + 1 cobro a cuenta imputado a ambas
     const v1Id = ventaSvc.createVenta({
@@ -109,14 +117,14 @@ test('Imputaciones N-a-N, Multimoneda (Dif. Cambio), Posición IVA, Conciliació
       factura_id: vUsdId,
       monto_imputado: 100,
     });
-    const dcAsiento = db.prepare("SELECT * FROM asientos WHERE tipo_origen = 'diferencia_cambio' AND origen_id = ?").get(impDcId);
+    const dcAsiento = asientosRepo.query().where('tipo_origen', 'diferencia_cambio').where('origen_id', impDcId).get();
     assert.ok(dcAsiento);
-    const dcLineas = db.prepare('SELECT debe, haber FROM asiento_lineas WHERE asiento_id = ?').all(dcAsiento.id);
+    const dcLineas = asientoLineasRepo.query().where('asiento_id', dcAsiento.id).all();
     assert.equal(dcLineas.reduce((s, l) => s + l.debe, 0), 5000);
     assert.equal(dcLineas.reduce((s, l) => s + l.haber, 0), 5000);
 
     // 3. Posición Mensual de IVA (F.2002)
-    const percIva = db.prepare("SELECT id, nombre FROM impuestos_config WHERE codigo = 'PERC-IVA' LIMIT 1").get();
+    const percIva = impuestosRepo.query().where('codigo', 'PERC-IVA').get();
     compraSvc.createCompra({
       contacto_id: provId,
       fecha: '2026-11-10',
@@ -158,8 +166,8 @@ test('Imputaciones N-a-N, Multimoneda (Dif. Cambio), Posición IVA, Conciliació
     assert.ok(cierreOut.id > 0);
     assert.ok(cierreOut.asiento_id > 0);
 
-    const ctaCaja = db.prepare("SELECT id, codigo, nombre FROM plan_cuentas WHERE codigo = '1.1.01'").get();
-    const ctaCap = db.prepare("SELECT id, codigo, nombre FROM plan_cuentas WHERE codigo = '3.1.01'").get();
+    const ctaCaja = planCuentasRepo.query().where('codigo', '1.1.01').get();
+    const ctaCap = planCuentasRepo.query().where('codigo', '3.1.01').get();
     assert.throws(() => {
       defaultAsientoService.createAsiento({
         fecha: '2026-11-15',
@@ -201,13 +209,14 @@ test('Imputaciones N-a-N, Multimoneda (Dif. Cambio), Posición IVA, Conciliació
     assert.equal(v2AfterNc.venta.saldo_pendiente, 299); // 420 - 121 = 299
 
     // Verificar que el cobro tenga plan_cuenta_id 1.1.03 y contacto_id en asiento_lineas
-    const cobroAsientoLinea = db.prepare(`
-      SELECT al.plan_cuenta_id, al.contacto_id, pc.codigo
-      FROM asiento_lineas al
-      JOIN asientos a ON a.id = al.asiento_id
-      LEFT JOIN plan_cuentas pc ON pc.id = al.plan_cuenta_id
-      WHERE a.tipo_origen = 'cobro' AND a.origen_id = ? AND al.haber > 0
-    `).get(cobroId);
+    const cobroAsientoLinea = asientoLineasRepo.query('al')
+      .select('al.plan_cuenta_id', 'al.contacto_id', 'al.haber', 'pc.codigo')
+      .innerJoin('asientos', 'a', 'a.id', 'al.asiento_id')
+      .leftJoin('plan_cuentas', 'pc', 'pc.id', 'al.plan_cuenta_id')
+      .where('a.tipo_origen', 'cobro')
+      .where('a.origen_id', cobroId)
+      .all()
+      .find(l => Number(l.haber) > 0);
     assert.equal(cobroAsientoLinea.codigo, '1.1.03');
     assert.equal(cobroAsientoLinea.contacto_id, cliId);
 

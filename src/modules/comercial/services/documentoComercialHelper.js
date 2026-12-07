@@ -1,0 +1,167 @@
+import { BaseRepository } from '../../../core/BaseRepository.js';
+import { TIPOS_IMPUESTO } from '../../../core/stateMachine.js';
+import { MODELS } from '../../../db/models.js';
+
+const impCfgRepo = new BaseRepository({ model: MODELS.impuestos_config });
+
+function parseImpuestosIds(raw) {
+  let arr = [];
+  if (Array.isArray(raw)) arr = raw;
+  else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch { /* ignore */ }
+  }
+  return [...new Set(arr.map(Number).filter(n => Number.isInteger(n) && n > 0))];
+}
+
+function getImpuestosCatalogMap(repo = impCfgRepo) {
+  const rows = typeof repo?.query === 'function'
+    ? repo.query().select('id', 'nombre', 'tipo', 'aplica_a', 'alicuota_defecto', 'activo').all()
+    : (typeof repo?.findAll === 'function' ? repo.findAll() : []);
+  return new Map(rows.map(r => [Number(r.id), r]));
+}
+
+export function validateLineasImpuestos(lineas = [], { dominio = 'compras', impuestoRepo = impCfgRepo } = {}) {
+  if (!Array.isArray(lineas) || !lineas.length) return null;
+  const requestedIds = new Set();
+  for (const l of lineas) {
+    for (const id of parseImpuestosIds(l?.impuestos_ids ?? l?.impuestos_json)) {
+      requestedIds.add(id);
+    }
+  }
+  if (!requestedIds.size) return null;
+  const impMap = getImpuestosCatalogMap(impuestoRepo);
+  for (const id of requestedIds) {
+    const imp = impMap.get(id);
+    if (!imp) throw new Error(`Impuesto #${id} no encontrado en configuración`);
+    if (Number(imp.activo ?? 1) === 0) throw new Error(`El impuesto "${imp.nombre}" está inactivo`);
+    const aplicaA = String(imp.aplica_a || 'ambos').toLowerCase();
+    if (dominio === 'compras' && aplicaA === 'ventas') {
+      throw new Error(`El impuesto "${imp.nombre}" solo aplica a ventas`);
+    }
+    if (dominio === 'ventas' && aplicaA === 'compras') {
+      throw new Error(`El impuesto "${imp.nombre}" solo aplica a compras`);
+    }
+  }
+  return impMap;
+}
+
+/**
+ * Helpers DRY compartidos entre Compras y Ventas para sanitización de líneas,
+ * impuestos adicionales y cálculo de totales de documentos comerciales.
+ */
+export function sanitizeDocumentoLineas(lineas, {
+  caracter = 'fiscal',
+  tipoComprobante = 'FA-B',
+  defaultUdm = 'unidades',
+  allowTiposLinea = false,
+} = {}) {
+  if (!Array.isArray(lineas)) return [];
+  const noIva = caracter === 'interno' || /-C$/i.test(String(tipoComprobante || ''));
+  const impMap = getImpuestosCatalogMap();
+  return lineas.map(l => {
+    const tipo_linea = allowTiposLinea && ['producto', 'envio', 'descuento', 'recargo'].includes(l.tipo_linea)
+      ? l.tipo_linea
+      : 'producto';
+    const cantidad = Number(l.cantidad) || 0;
+    const precio_unitario = Number(l.precio_unitario) || 0;
+    const descuento_pct = Math.max(0, Math.min(100, Number(l.descuento_pct || 0)));
+    const subtotal = l.subtotal !== undefined && l.subtotal !== ''
+      ? Number(l.subtotal)
+      : Number((cantidad * precio_unitario * (1 - descuento_pct / 100)).toFixed(2));
+    const impIds = noIva ? [] : parseImpuestosIds(l.impuestos_ids ?? l.impuestos_json);
+    let alicuota_iva = noIva ? 0 : Math.max(0, Number(l.alicuota_iva ?? 21));
+    if (!noIva && impIds.length > 0) {
+      alicuota_iva = impIds
+        .map(id => impMap.get(id))
+        .filter(imp => imp && imp.tipo === TIPOS_IMPUESTO.IVA)
+        .reduce((s, imp) => s + Number(imp.alicuota_defecto || 0), 0);
+    }
+    const iva_monto = Number((subtotal * alicuota_iva / 100).toFixed(2));
+    return {
+      producto_id: l.producto_id ? Number(l.producto_id) : null,
+      plantilla_id: l.plantilla_id ? Number(l.plantilla_id) : null,
+      plan_cuenta_id: l.plan_cuenta_id ? Number(l.plan_cuenta_id) : null,
+      tipo_linea,
+      descripcion: (l.descripcion || '').trim(),
+      cantidad,
+      udm: (l.udm || defaultUdm).trim(),
+      precio_unitario,
+      descuento_pct,
+      alicuota_iva,
+      impuestos_ids: impIds,
+      impuestos_json: JSON.stringify(impIds),
+      iva_monto,
+      subtotal: Number(subtotal.toFixed(2)),
+    };
+  }).filter(l => l.producto_id || l.descripcion || l.cantidad > 0 || l.subtotal !== 0);
+}
+
+export function sanitizeDocumentoImpuestos(impuestos, neto) {
+  if (!Array.isArray(impuestos)) return [];
+  return impuestos.map(imp => {
+    const nombre = (imp.nombre || '').trim();
+    const tipo = [TIPOS_IMPUESTO.PERCEPCION, TIPOS_IMPUESTO.RETENCION, TIPOS_IMPUESTO.OTRO].includes(imp.tipo) ? imp.tipo : TIPOS_IMPUESTO.PERCEPCION;
+    const base = imp.base !== undefined && imp.base !== '' ? Number(imp.base) : neto;
+    const alicuota = Math.max(0, Number(imp.alicuota) || 0);
+    const monto = imp.monto !== undefined && imp.monto !== ''
+      ? Number(imp.monto)
+      : Number((base * alicuota / 100).toFixed(2));
+    return {
+      impuesto_id: imp.impuesto_id ? Number(imp.impuesto_id) : null,
+      nombre,
+      tipo,
+      base: Number(base.toFixed(2)),
+      alicuota,
+      monto: Number(monto.toFixed(2)),
+    };
+  }).filter(imp => imp.nombre && imp.monto !== 0);
+}
+
+export function computeDocumentoTotales(lineas, rawImpuestos, {
+  fallbackNeto = 0,
+  fallbackAlicuotaIva = 0,
+} = {}) {
+  const neto = lineas.length > 0
+    ? Number(lineas.reduce((s, l) => s + l.subtotal, 0).toFixed(2))
+    : Number(Number(fallbackNeto || 0).toFixed(2));
+  const ivaMonto = lineas.length > 0
+    ? Number(lineas.reduce((s, l) => s + (Number(l.iva_monto) || 0), 0).toFixed(2))
+    : Number((neto * Math.max(0, Number(fallbackAlicuotaIva || 0)) / 100).toFixed(2));
+  const alicuotaIva = neto > 0 ? Number(((ivaMonto / neto) * 100).toFixed(2)) : 0;
+  const impuestos = sanitizeDocumentoImpuestos(rawImpuestos, neto);
+  const explicitImpIds = new Set(impuestos.map(i => Number(i.impuesto_id)).filter(Boolean));
+  const extraFromLineas = new Map();
+  const impMap = getImpuestosCatalogMap();
+  for (const l of lineas) {
+    const ids = Array.isArray(l.impuestos_ids) ? l.impuestos_ids : parseImpuestosIds(l.impuestos_json);
+    for (const id of ids) {
+      if (explicitImpIds.has(id)) continue;
+      const imp = impMap.get(id);
+      if (!imp || imp.tipo === TIPOS_IMPUESTO.IVA) continue;
+      const ali = Math.max(0, Number(imp.alicuota_defecto || 0));
+      const base = Number(l.subtotal || 0);
+      const monto = Number((base * ali / 100).toFixed(2));
+      if (!monto) continue;
+      const prev = extraFromLineas.get(id) || {
+        impuesto_id: id,
+        nombre: imp.nombre,
+        tipo: imp.tipo,
+        base: 0,
+        alicuota: ali,
+        monto: 0,
+      };
+      prev.base = Number((prev.base + base).toFixed(2));
+      prev.monto = Number((prev.monto + monto).toFixed(2));
+      extraFromLineas.set(id, prev);
+    }
+  }
+  const allImpuestos = [...impuestos, ...extraFromLineas.values()];
+  const otrosImpuestosMonto = Number(
+    allImpuestos.reduce((s, i) => s + (i.tipo === TIPOS_IMPUESTO.RETENCION ? -Number(i.monto) : Number(i.monto)), 0).toFixed(2),
+  );
+  const total = Number((neto + ivaMonto + otrosImpuestosMonto).toFixed(2));
+  return { neto, ivaMonto, alicuotaIva, impuestos: allImpuestos, otrosImpuestosMonto, total };
+}

@@ -2,20 +2,20 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-import { initDb, runWithDatabase, closeConnection } from '../src/db.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as compraSvc from '../src/services/comercial/compraService.js';
-import * as ocSvc from '../src/services/comercial/ordenCompraService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import * as asientoSvc from '../src/services/finanzas/asientoService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import * as recetaSvc from '../src/services/produccion/recetaService.js';
-import * as curvaSvc from '../src/services/produccion/curvaService.js';
-import * as presupuestoSvc from '../src/services/produccion/presupuestoService.js';
-import * as produccionSvc from '../src/services/produccion/produccionService.js';
-import * as tesSvc from '../src/services/finanzas/tesoreriaService.js';
-import * as configSvc from '../src/services/config/configService.js';
+import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as compraSvc from '../src/modules/compras/services/compraService.js';
+import * as ocSvc from '../src/modules/compras/services/ordenCompraService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import * as asientoSvc from '../src/modules/contabilidad/services/asientoService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import * as recetaSvc from '../src/modules/mrp/services/recetaService.js';
+import * as curvaSvc from '../src/modules/mrp/services/curvaService.js';
+import * as presupuestoSvc from '../src/modules/mrp/services/presupuestoService.js';
+import * as produccionSvc from '../src/modules/mrp/services/produccionService.js';
+import * as tesSvc from '../src/modules/tesoreria/services/tesoreriaService.js';
+import * as configSvc from '../src/modules/base/services/configService.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { MODELS } from '../src/db/models.js';
 
@@ -24,7 +24,7 @@ const TEST_DB = 'test_suite_contabilidad';
 function cleanupDb() {
   closeConnection(TEST_DB);
   for (const ext of ['', '-shm', '-wal']) {
-    const f = `./db/${TEST_DB}.sqlite${ext}`;
+    const f = `${getDbPath(TEST_DB)}${ext}`;
     if (fs.existsSync(f)) fs.unlinkSync(f);
   }
 }

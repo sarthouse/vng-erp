@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
-import * as activoSvc from '../src/services/finanzas/activoFijoService.js';
-import { getAsientoById } from '../src/services/finanzas/asientoService.js';
+import * as activoSvc from '../src/modules/contabilidad/services/activoFijoService.js';
+import { getAsientoById } from '../src/modules/contabilidad/services/asientoService.js';
 
 function withIsolatedDb(fn) {
   const dbName = `test_activos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

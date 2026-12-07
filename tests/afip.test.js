@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import { signLoginTicketRequest, parseCertificateInfo } from '../src/services/afip/afipCrypto.js';
-import * as afipSvc from '../src/services/afip/afipService.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import { signLoginTicketRequest, parseCertificateInfo } from '../src/modules/afip/services/afipCrypto.js';
+import * as afipSvc from '../src/modules/afip/services/afipService.js';
 
 const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
 const puntoVentaRepo = new BaseRepository({ model: MODELS.puntos_venta });

@@ -1,0 +1,51 @@
+import { registerTour } from '../../lib/engine/tourEngine.js';
+
+export function registerContabilidadTours() {
+  registerTour({
+    id: 'contabilidad-guia',
+    category: '4. Cobros, Pagos, Cheques y Contabilidad',
+    order: 42,
+    moduleId: 'contabilidad',
+    perm: 'contabilidad.ver',
+    title: 'Plan de Cuentas, Asientos, Balances y Activos Fijos',
+    description: 'Cómo funciona la contabilidad en partida doble, cierres de ejercicio, multimoneda y amortizaciones.',
+    steps: [
+      {
+        id: 'cntb-plan',
+        route: '/contabilidad/plan-cuentas',
+        target: '[data-tour="page-header"]',
+        title: 'Plan de Cuentas y Plantillas',
+        whatIsIt: 'Es el listado ordenado de todas las cuentas contables (Caja, Bancos, Ventas, Mercaderías, Gastos).',
+        body: 'Podés usar una plantilla base (Responsable Inscripto o Monotributo) o crear/editar cuentas específicas para tus productos y gastos.',
+        tip: 'Solo las cuentas marcadas como "imputables" reciben movimientos en los asientos.',
+      },
+      {
+        id: 'cntb-diario',
+        route: '/contabilidad',
+        target: '[data-tour="data-table"]',
+        title: 'Libro Diario y Asientos (Partida Doble)',
+        whatIsIt: 'Registra cada movimiento contable automático (de ventas/compras/cobros) o manual.',
+        body: 'Si cargás un asiento manual, la suma del Debe siempre tiene que ser exactamente igual a la suma del Haber; si no, el sistema no te deja guardarlo.',
+        tip: 'También podés consultar el Libro Mayor (/contabilidad/mayor) y el Balance / Estado de Resultados (/contabilidad/balance).',
+      },
+      {
+        id: 'cntb-activos',
+        route: '/contabilidad/activos-fijos',
+        target: '[data-tour="page-header"]',
+        title: 'Activos Fijos y Amortizaciones',
+        whatIsIt: 'Lleva el control de bienes de uso (máquinas, computadoras, vehículos) y su desgaste mensual/anual.',
+        body: 'Cargá el bien con su valor de origen, vida útil y cuentas contables, y generá las cuotas de amortización con su asiento automático.',
+        tip: 'El sistema evita que amortices dos veces el mismo período.',
+      },
+      {
+        id: 'cntb-cierres',
+        route: '/contabilidad/cierres',
+        target: '[data-tour="page-header"]',
+        title: 'Cierres de Ejercicio y Cotizaciones (Multimoneda)',
+        whatIsIt: 'Cierra períodos contables para que nadie modifique fechas pasadas y gestiona monedas extranjeras (USD).',
+        body: 'Registrá cotizaciones de dólar para facturas en moneda extranjera y ejecutá el cierre de ejercicio al finalizar el período fiscal.',
+        tip: 'Si necesitás corregir algo en un mes cerrado, primero tenés que reabrir el cierre.',
+      },
+    ],
+  });
+}

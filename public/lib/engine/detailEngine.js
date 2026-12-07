@@ -38,7 +38,7 @@ export function mountDetailView(container, {
       onMount: (panelEl) => {
         const host = panelEl?.querySelector('#ve-ctx-tasks-host') || panelEl;
         if (!host) return;
-        import('./contextTasksTab.js').then(({ renderContextTasksPanel }) => {
+        import('../../modules/base/components/contextTasksTab.js').then(({ renderContextTasksPanel }) => {
           renderContextTasksPanel(host, {
             entidadTipo: meta.entidadTipo || meta.tipo,
             entidadId: meta.entidadId || meta.id,
@@ -166,7 +166,7 @@ export function mountDetailView(container, {
       </div>
 
       ${(actions.length || stepperHtml) ? `
-        <div class="ve-detail-statusbar">
+        <div class="ve-detail-statusbar" data-tour="detail-statusbar">
           <div class="ve-detail-actions">${actions.map(renderAction).join('')}</div>
           ${stepperHtml}
         </div>

@@ -1,17 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { db, initDb, runWithDatabase, closeConnection } from '../src/db.js';
-import * as tesSvc from '../src/services/finanzas/tesoreriaService.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
+import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import { BaseRepository } from '../src/core/BaseRepository.js';
+import { MODELS } from '../src/db/models.js';
+import * as tesSvc from '../src/modules/tesoreria/services/tesoreriaService.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+
+const cuentasRepo = new BaseRepository({ model: MODELS.cuentas });
+const asientosRepo = new BaseRepository({ model: MODELS.asientos });
+const asientoLineasRepo = new BaseRepository({ model: MODELS.asiento_lineas });
 
 const TEST_DB = 'test_suite_tes_cuentas';
 
 function cleanupDb() {
   closeConnection(TEST_DB);
   for (const ext of ['', '-shm', '-wal']) {
-    const f = `./db/${TEST_DB}.sqlite${ext}`;
+    const f = `${getDbPath(TEST_DB)}${ext}`;
     if (fs.existsSync(f)) fs.unlinkSync(f);
   }
 }
@@ -29,13 +35,13 @@ test('Tesorería Cuentas: apertura, ajuste de saldo y transferencia generan asie
       saldo_inicial: 25000,
       fecha: '2026-11-14',
     });
-    const cta = db.prepare('SELECT * FROM cuentas WHERE id = ?').get(ctaId);
+    const cta = cuentasRepo.findById(ctaId);
     assert.equal(cta.saldo_inicial, 25000);
     assert.equal(tesSvc.recalcCuentaSaldo(ctaId), 25000);
 
-    const asientoAp = db.prepare("SELECT * FROM asientos WHERE tipo_origen = 'apertura_cuenta' AND origen_id = ?").get(ctaId);
+    const asientoAp = asientosRepo.query().where('tipo_origen', 'apertura_cuenta').where('origen_id', ctaId).get();
     assert.ok(asientoAp, 'Debe generar asiento de apertura_cuenta');
-    const linesAp = db.prepare('SELECT * FROM asiento_lineas WHERE asiento_id = ?').all(asientoAp.id);
+    const linesAp = asientoLineasRepo.query().where('asiento_id', asientoAp.id).all();
     assert.equal(linesAp.length, 2);
     assert.ok(linesAp.every(l => l.plan_cuenta_id !== null), 'Las líneas de apertura deben tener plan_cuenta_id');
     assert.equal(linesAp.reduce((s, l) => s + l.debe, 0), 25000);
@@ -49,7 +55,7 @@ test('Tesorería Cuentas: apertura, ajuste de saldo y transferencia generan asie
     });
     assert.equal(aj.diferencia, -500);
     assert.equal(aj.saldo_nuevo, 24500);
-    const ctaAfterAj = db.prepare('SELECT * FROM cuentas WHERE id = ?').get(ctaId);
+    const ctaAfterAj = cuentasRepo.findById(ctaId);
     assert.equal(ctaAfterAj.saldo_inicial, 25000);
     assert.equal(ctaAfterAj.saldo_actual, 24500);
 
@@ -62,7 +68,7 @@ test('Tesorería Cuentas: apertura, ajuste de saldo y transferencia generan asie
       monto: 4500,
       concepto: 'Extracción para caja chica',
     });
-    const trAsiento = db.prepare('SELECT * FROM asientos WHERE id = ?').get(trAsientoId);
+    const trAsiento = asientosRepo.findById(trAsientoId);
     assert.equal(trAsiento.tipo_origen, 'transferencia');
     assert.ok(trAsiento.diario_id !== null, 'La transferencia debe asociarse a un diario');
     assert.equal(tesSvc.recalcCuentaSaldo(ctaId), 20000);

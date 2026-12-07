@@ -4,11 +4,11 @@ import fs from 'node:fs';
 import { initDb, runWithDatabase, closeConnection, getDbPath, db } from '../src/db.js';
 import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
-import * as configSvc from '../src/services/config/configService.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import { getFacturaImputado } from '../src/services/finanzas/imputacionService.js';
+import * as configSvc from '../src/modules/base/services/configService.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import { getFacturaImputado } from '../src/modules/tesoreria/services/imputacionService.js';
 import { ESTADOS_VENTA, CLASES_DOCUMENTO, MOTIVOS_AJUSTE } from '../src/core/stateMachine.js';
 
 const productoRepo = new BaseRepository({ model: MODELS.productos });

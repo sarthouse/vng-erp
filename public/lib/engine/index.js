@@ -32,3 +32,12 @@ export {
   showPromptModal,
   showFormModal,
 } from './modalEngine.js';
+export {
+  registerTour,
+  startTour,
+  stopActiveTour,
+  openTourCenter,
+  maybePromptWelcomeTour,
+  listAvailableTours,
+  resetAllTours,
+} from './tourEngine.js';

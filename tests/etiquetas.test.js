@@ -7,9 +7,9 @@ import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { runWithEmpresa } from '../src/core/empresaContext.js';
 import { LENGUAJES_IMPRESION, TIPOS_PRODUCTO, ESTADOS_OP_STOCK, TIPOS_OPERACION_STOCK } from '../src/core/stateMachine.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import * as labelSvc from '../src/services/config/labelService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import * as labelSvc from '../src/modules/etiquetas/services/labelService.js';
 
 const empresaRepo = new BaseRepository({ model: MODELS.empresas });
 const productoRepo = new BaseRepository({ model: MODELS.productos });

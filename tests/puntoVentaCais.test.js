@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { ConfigService } from '../src/services/config/configService.js';
-import { generateVentaPdf } from '../src/services/print/ventaPdfService.js';
-import { generateRemitoPdf } from '../src/services/print/remitoPdfService.js';
+import { ConfigService } from '../src/modules/base/services/configService.js';
+import { generateVentaPdf } from '../src/modules/ventas/print/ventaPdfService.js';
+import { generateRemitoPdf } from '../src/modules/inventario/print/remitoPdfService.js';
 
 function createMemoryRepo(initialRows = []) {
   let seq = initialRows.reduce((m, r) => Math.max(m, Number(r.id || 0)), 0);

@@ -7,9 +7,9 @@ import { applySchema } from '../src/db/schema.js';
 import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { runWithEmpresa } from '../src/core/empresaContext.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as wooSvc from '../src/services/comercial/wooService.js';
-import * as meliSvc from '../src/services/comercial/meliService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as wooSvc from '../src/modules/woocommerce/services/wooService.js';
+import * as meliSvc from '../src/modules/mercadolibre/services/meliService.js';
 
 const empresaRepo = new BaseRepository({ model: MODELS.empresas });
 const ubicacionRepo = new BaseRepository({ model: MODELS.ubicaciones });

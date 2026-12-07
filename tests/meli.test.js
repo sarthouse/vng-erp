@@ -5,11 +5,11 @@ import { Readable } from 'node:stream';
 
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import { handleApi } from '../src/routes/api.js';
-import * as authSvc from '../src/services/auth/authService.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import { calcularStockDisponibleProducto } from '../src/services/comercial/wooService.js';
-import * as meliSvc from '../src/services/comercial/meliService.js';
+import * as authSvc from '../src/modules/base/services/authService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import { calcularStockDisponibleProducto } from '../src/modules/woocommerce/services/wooService.js';
+import * as meliSvc from '../src/modules/mercadolibre/services/meliService.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { MODELS } from '../src/db/models.js';
 

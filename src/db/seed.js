@@ -1,8 +1,8 @@
 import { BaseRepository } from '../core/BaseRepository.js';
 import { MODELS } from './models.js';
 import { JURISDICCIONES_AR } from '../../public/lib/jurisdicciones.js';
-import { PLAN_CUENTAS_TEMPLATES } from '../services/finanzas/planCuentasTemplates.js';
-import { COMPROBANTES_AR } from '../services/afip/fiscalRules.js';
+import { PLAN_CUENTAS_TEMPLATES } from '../modules/contabilidad/services/planCuentasTemplates.js';
+import { COMPROBANTES_AR } from '../modules/afip/services/fiscalRules.js';
 
 const DEFAULT_UNITS = [
   { nombre: 'g', grupo: 'Masa', factor: 1 },

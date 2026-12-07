@@ -1,0 +1,471 @@
+import { api, toast, refreshKPIs } from '../../../lib/api.js';
+import { TIPOS_IMPUESTO, CARACTERES_DOCUMENTO } from '../../../lib/ssotConstants.js';
+import { esc, PROVINCIAS_AR } from '../../../lib/format.js';
+import { mountFileDropzone } from '../../../lib/avatarUploader.js';
+import { mountViewSchema, renderSpreadsheetTable, showConfirmModal, showFormModal } from '../../../lib/engine/index.js';
+import { mountImpresorasTab, mountEtiquetasTab, mountSpoolTab } from './impresionConfigTabs.js';
+
+let activeConfigTab = 'empresa';
+
+export async function renderConfigView() {
+  const root = document.getElementById('app-view');
+  const [config, planCuentas, customFields] = await Promise.all([
+    api('/api/config'),
+    api('/api/tesoreria/plan-cuentas').catch(() => []),
+    api('/api/custom-fields').catch(() => []),
+  ]);
+
+  const empresa = config?.empresa || {};
+  const impuestos = config?.impuestos || [];
+  const cuentasImputables = (planCuentas || []).filter(c => Number(c.activo) !== 0 && Number(c.imputable) !== 0);
+
+  const DEFAULT_CTA_SECTIONS = [
+    {
+      title: 'Comercial',
+      fields: [
+        { key: 'cta_clientes_id', label: 'Clientes / Deudores', def: '1.1.03' },
+        { key: 'cta_proveedores_id', label: 'Proveedores', def: '2.1.01' },
+        { key: 'cta_ventas_id', label: 'Ventas por Defecto', def: '4.1.01' },
+        { key: 'cta_compras_id', label: 'Compras / Costo', def: '5.1.01' },
+      ],
+    },
+    {
+      title: 'Impuestos y ARCA',
+      fields: [
+        { key: 'cta_iva_credito_id', label: 'IVA Crédito Fiscal', def: '1.1.04' },
+        { key: 'cta_iva_debito_id', label: 'IVA Débito Fiscal', def: '2.1.02' },
+        { key: 'cta_iva_pagar_id', label: 'IVA a Pagar', def: '2.1.05' },
+        { key: 'cta_perc_sufridas_id', label: 'Percepciones/Ret. Sufridas', def: '1.1.05' },
+        { key: 'cta_ret_depositar_id', label: 'Percepciones/Ret. a Depositar', def: '2.1.03' },
+      ],
+    },
+    {
+      title: 'Inventario, Tesorería, Activos y RRHH',
+      fields: [
+        { key: 'cta_mercaderias_id', label: 'Bienes de Cambio', def: '1.1.06' },
+        { key: 'cta_cmv_id', label: 'Costo Mercadería Vendida', def: '5.1.01' },
+        { key: 'cta_mano_obra_id', label: 'Mano de Obra / Talleres', def: '5.1.02' },
+        { key: 'cta_valores_depositar_id', label: 'Valores a Depositar', def: '1.1.07' },
+        { key: 'cta_cheques_diferidos_id', label: 'Cheques Diferidos a Pagar', def: '2.1.04' },
+        { key: 'cta_dif_cambio_pos_id', label: 'Diferencia Cambio (+)', def: '4.2.01' },
+        { key: 'cta_dif_cambio_neg_id', label: 'Diferencia Cambio (-)', def: '5.2.08' },
+        { key: 'cta_bienes_uso_id', label: 'Bienes de Uso', def: '1.2.01' },
+        { key: 'cta_amort_acum_id', label: 'Amortizaciones Acum.', def: '1.2.02' },
+        { key: 'cta_amort_gasto_id', label: 'Amortizaciones del Ej.', def: '5.2.09' },
+        { key: 'cta_gastos_id', label: 'Otros Gastos / Baja Activos', def: '5.2.07' },
+        { key: 'cta_resultado_ejercicio_id', label: 'Resultado del Ejercicio', def: '3.2.01' },
+        { key: 'cta_sueldos_admin_id', label: 'Sueldos Admin', def: '5.2.06' },
+        { key: 'cta_sueldos_pagar_id', label: 'Sueldos a Pagar', def: '2.1.06' },
+        { key: 'cta_cargas_pagar_id', label: 'Cargas Sociales a Pagar', def: '2.1.07' },
+        { key: 'cta_sindicato_pagar_id', label: 'Cuota Sindical a Depositar', def: '2.1.08' },
+      ],
+    },
+  ];
+  const allCtaFields = DEFAULT_CTA_SECTIONS.flatMap(s => s.fields);
+
+  const state = {
+    razon_social: empresa.razon_social || '',
+    nombre_fantasia: empresa.nombre_fantasia || '',
+    cuit: empresa.cuit || '',
+    condicion_iva: empresa.condicion_iva || 'Responsable Inscripto',
+    direccion: empresa.direccion || '',
+    localidad: empresa.localidad || '',
+    provincia: empresa.provincia || '',
+    codigo_postal: empresa.codigo_postal || '',
+    pais: empresa.pais || 'Argentina',
+    telefono: empresa.telefono || '',
+    email: empresa.email || '',
+    iibb: empresa.iibb || '',
+    inicio_actividades: empresa.inicio_actividades || '',
+    alicuota_iva_compras_defecto: String(Number(empresa.alicuota_iva_compras_defecto ?? empresa.alicuota_iva_defecto ?? 21)),
+    alicuota_iva_ventas_defecto: String(Number(empresa.alicuota_iva_ventas_defecto ?? empresa.alicuota_iva_defecto ?? 21)),
+    dias_entrega_defecto: Number(empresa.dias_entrega_defecto ?? 7),
+    print_formato: empresa.print_formato || 'A4',
+    print_copias: empresa.print_copias || 'original',
+    print_pie_comprobante: empresa.print_pie_comprobante || '',
+    print_mostrar_logo: Number(empresa.print_mostrar_logo ?? 1) === 1,
+    print_modo_economico: Number(empresa.print_modo_economico ?? 0) === 1,
+    lct_ultimo_deposito_periodo: empresa.lct_ultimo_deposito_periodo || '',
+    lct_ultimo_deposito_fecha: empresa.lct_ultimo_deposito_fecha || '',
+    lct_ultimo_deposito_banco: empresa.lct_ultimo_deposito_banco || '',
+    logo_data: empresa.logo_data || '',
+    smtp_enabled: Number(empresa.smtp_enabled ?? 0) === 1,
+    smtp_host: empresa.smtp_host || '',
+    smtp_port: Number(empresa.smtp_port || 587),
+    smtp_secure: empresa.smtp_secure || 'starttls',
+    smtp_user: empresa.smtp_user || '',
+    smtp_pass: empresa.smtp_has_pass ? '••••••••' : '',
+    smtp_from_name: empresa.smtp_from_name || '',
+    smtp_from_email: empresa.smtp_from_email || '',
+    smtp_test_to: empresa.email || '',
+  };
+  for (const f of allCtaFields) {
+    state[f.key] = empresa[f.key] ? String(empresa[f.key]) : '';
+  }
+
+  const ivaOptionsFor = (aplica, curVal) => {
+    const opts = (impuestos || []).filter(i => i.activo !== 0 && i.tipo === TIPOS_IMPUESTO.IVA && (i.aplica_a === aplica || i.aplica_a === CARACTERES_DOCUMENTO.AMBOS));
+    const list = opts.map(i => ({ value: String(Number(i.alicuota_defecto)), label: `${i.nombre} (${Number(i.alicuota_defecto)}%)` }));
+    if (!list.some(o => Number(o.value) === Number(curVal))) {
+      list.push({ value: String(curVal), label: `IVA ${curVal}%` });
+    }
+    return list;
+  };
+
+  const ctaOptionsFor = (defCode) => {
+    const defCta = cuentasImputables.find(c => c.codigo === defCode);
+    const defLabel = defCta ? `-- Por defecto (${defCta.codigo} · ${defCta.nombre}) --` : '-- Sin asignar --';
+    return [
+      { value: '', label: defLabel },
+      ...cuentasImputables.map(c => ({ value: String(c.id), label: `${c.codigo} · ${c.nombre}` })),
+    ];
+  };
+
+  const saveAllConfig = async () => {
+    try {
+      const payload = {
+        ...state,
+        alicuota_iva_compras_defecto: Number(state.alicuota_iva_compras_defecto || 21),
+        alicuota_iva_ventas_defecto: Number(state.alicuota_iva_ventas_defecto || 21),
+        dias_entrega_defecto: Math.max(1, Number(state.dias_entrega_defecto || 7)),
+        print_mostrar_logo: state.print_mostrar_logo ? 1 : 0,
+        print_modo_economico: state.print_modo_economico ? 1 : 0,
+        smtp_enabled: state.smtp_enabled ? 1 : 0,
+        smtp_port: Math.max(1, Math.min(65535, Number(state.smtp_port || 587))),
+      };
+      for (const f of allCtaFields) {
+        payload[f.key] = state[f.key] ? Number(state[f.key]) : null;
+      }
+      await api('/api/empresa', { method: 'PUT', body: JSON.stringify(payload) });
+      await refreshKPIs();
+      toast('Configuración de empresa guardada');
+    } catch (err) { toast(err.message, true); }
+  };
+
+  const openNewEmpresaModal = async () => {
+    const res = await showFormModal({
+      title: 'Nueva Empresa / CUIT',
+      submitLabel: 'Crear Empresa',
+      fields: [
+        { name: 'razon_social', label: 'Razón Social *', required: true, placeholder: 'Nueva Razón Social SRL' },
+        { name: 'nombre_fantasia', label: 'Nombre de Fantasía', placeholder: 'Nombre comercial' },
+        { name: 'cuit', label: 'CUIT *', required: true, placeholder: '30-12345678-9' },
+        {
+          name: 'condicion_iva',
+          label: 'Condición frente al IVA',
+          type: 'select',
+          value: 'Responsable Inscripto',
+          options: ['Responsable Inscripto', 'Monotributo', 'Exento', 'Consumidor Final'].map(v => ({ value: v, label: v })),
+        },
+      ],
+    });
+    if (!res) return;
+    try {
+      const created = await api('/api/config/empresas', { method: 'POST', body: JSON.stringify(res) });
+      await api('/api/auth/switch-empresa', { method: 'POST', body: JSON.stringify({ empresa_id: created.id }) });
+      toast('Empresa creada y seleccionada');
+      window.location.reload();
+    } catch (err) { toast(err.message, true); }
+  };
+
+  const activeEmpLabel = empresa.nombre_fantasia || empresa.razon_social || 'Empresa Principal';
+  const activeEmpCuit = empresa.cuit ? ` (CUIT ${empresa.cuit})` : '';
+
+  const draw = () => {
+    mountViewSchema(root, {
+      entity: 'empresa_config',
+      title: 'Ajustes de Empresa',
+      subtitle: `${activeEmpLabel}${activeEmpCuit} · Datos fiscales, impresión PDF, cuentas contables y campos personalizados.`,
+      statusbar: {
+        actions: [
+          { label: '+ Nueva Empresa / CUIT', onClick: openNewEmpresaModal },
+          { label: 'Guardar Configuración', primary: true, onClick: saveAllConfig },
+        ],
+      },
+      kpis: [],
+      state,
+      defaultTab: activeConfigTab,
+      sheet: {
+        tabs: [
+          {
+            id: 'empresa',
+            label: 'Empresa e Impresión',
+            onMount: (panelEl) => {
+              mountViewSchema(panelEl, {
+                state,
+                sheet: {
+                  groups: [
+                    {
+                      title: 'Datos Fiscales y Comerciales',
+                      fields: [
+                        { name: 'razon_social', label: 'Razón Social', type: 'text', placeholder: 'Mi Empresa SRL' },
+                        { name: 'nombre_fantasia', label: 'Nombre de Fantasía', type: 'text', placeholder: 'Nombre comercial' },
+                        { name: 'cuit', label: 'CUIT', type: 'text', placeholder: '30-12345678-9' },
+                        {
+                          name: 'condicion_iva',
+                          label: 'Condición frente al IVA',
+                          type: 'select',
+                          options: ['Responsable Inscripto', 'Monotributo', 'Exento', 'Consumidor Final'].map(v => ({ value: v, label: v })),
+                        },
+                        { name: 'direccion', label: 'Dirección', type: 'text' },
+                        { name: 'localidad', label: 'Localidad', type: 'text' },
+                        {
+                          name: 'provincia',
+                          label: 'Provincia',
+                          type: 'select',
+                          options: [{ value: '', label: '-- Seleccionar --' }, ...PROVINCIAS_AR.map(p => ({ value: p, label: p }))],
+                        },
+                        { name: 'codigo_postal', label: 'Código Postal', type: 'text' },
+                        { name: 'pais', label: 'País', type: 'text' },
+                        { name: 'telefono', label: 'Teléfono', type: 'text' },
+                        { name: 'email', label: 'Email', type: 'email' },
+                        { name: 'iibb', label: 'Ingresos Brutos (IIBB)', type: 'text' },
+                        { name: 'inicio_actividades', label: 'Inicio de Actividades', type: 'date' },
+                        { name: 'dias_entrega_defecto', label: 'Lead Time Entrega (días)', type: 'number', min: 1 },
+                        {
+                          name: 'alicuota_iva_compras_defecto',
+                          label: 'IVA Compras por Defecto',
+                          type: 'select',
+                          options: ivaOptionsFor('compras', state.alicuota_iva_compras_defecto),
+                        },
+                        {
+                          name: 'alicuota_iva_ventas_defecto',
+                          label: 'IVA Ventas por Defecto',
+                          type: 'select',
+                          options: ivaOptionsFor('ventas', state.alicuota_iva_ventas_defecto),
+                        },
+                      ],
+                    },
+                    {
+                      title: 'Preferencias de Impresión PDF y LCT',
+                      fields: [
+                        {
+                          name: 'print_formato',
+                          label: 'Formato PDF',
+                          type: 'select',
+                          options: [
+                            { value: 'A4', label: 'A4 (210 × 297 mm)' },
+                            { value: 'A5', label: 'A5 (148 × 210 mm)' },
+                            { value: 'ticket80', label: 'Ticket Térmico 80mm' },
+                            { value: 'ticket58', label: 'Ticket Térmico 58mm' },
+                          ],
+                        },
+                        {
+                          name: 'print_copias',
+                          label: 'Copias por Defecto',
+                          type: 'select',
+                          options: [
+                            { value: 'original', label: 'Solo Original' },
+                            { value: 'duplicado', label: 'Original + Duplicado' },
+                            { value: 'triplicado', label: 'Original + Duplicado + Triplicado' },
+                          ],
+                        },
+                        { name: 'print_mostrar_logo', label: 'Mostrar logo en PDF', type: 'checkbox' },
+                        { name: 'print_modo_economico', label: 'Modo tinta económico', type: 'checkbox' },
+                        { name: 'print_pie_comprobante', label: 'Pie fijo en comprobantes', type: 'text', full: true },
+                        { name: 'lct_ultimo_deposito_periodo', label: 'Últ. Depósito LCT (Período)', type: 'text', placeholder: '2026-10' },
+                        { name: 'lct_ultimo_deposito_fecha', label: 'Últ. Depósito LCT (Fecha)', type: 'date' },
+                        { name: 'lct_ultimo_deposito_banco', label: 'Últ. Depósito LCT (Banco)', type: 'text' },
+                        {
+                          name: 'logo_data',
+                          label: 'Logo de Empresa',
+                          type: 'custom',
+                          full: true,
+                          render: (hostEl) => {
+                            hostEl.innerHTML = `<div id="cfg-logo-preview" class="mb-sm">${state.logo_data ? `<img src="${esc(state.logo_data)}" alt="Logo" class="ve-logo-preview-img" />` : ''}</div><div id="cfg-logo-drop"></div>`;
+                            mountFileDropzone(hostEl.querySelector('#cfg-logo-drop'), {
+                              label: state.logo_data ? 'Logo cargado · Click o arrastrá para reemplazar' : 'Arrastrá el logo (PNG, JPG, WebP) o hacé click',
+                              hint: 'Se inserta automáticamente en comprobantes PDF y remitos',
+                              accept: 'image/png,image/jpeg,image/webp,image/svg+xml',
+                              currentFileName: state.logo_data ? 'logo-empresa' : '',
+                              readAsDataUrl: true,
+                              onFileSelected: ({ dataUrl }) => {
+                                state.logo_data = dataUrl || '';
+                                const prev = hostEl.querySelector('#cfg-logo-preview');
+                                if (prev) prev.innerHTML = state.logo_data ? `<img src="${esc(state.logo_data)}" alt="Logo" class="ve-logo-preview-img" />` : '';
+                                toast('Logo listo (hacé click en Guardar Configuración)');
+                              },
+                              onClear: () => {
+                                state.logo_data = '';
+                                const prev = hostEl.querySelector('#cfg-logo-preview');
+                                if (prev) prev.innerHTML = '';
+                              },
+                            });
+                          },
+                        },
+                      ],
+                    },
+                    {
+                      title: 'Correo Saliente (SMTP)',
+                      fields: [
+                        { name: 'smtp_enabled', label: 'Habilitar envío de correos SMTP', type: 'checkbox' },
+                        { name: 'smtp_host', label: 'Servidor SMTP (Host)', type: 'text', placeholder: 'smtp.gmail.com' },
+                        { name: 'smtp_port', label: 'Puerto', type: 'number', min: 1, max: 65535, placeholder: '587' },
+                        {
+                          name: 'smtp_secure',
+                          label: 'Seguridad',
+                          type: 'select',
+                          options: [
+                            { value: 'starttls', label: 'STARTTLS (Puerto 587)' },
+                            { value: 'tls', label: 'SSL / TLS implícito (Puerto 465)' },
+                            { value: 'none', label: 'Sin cifrado (Relay local / 25)' },
+                          ],
+                        },
+                        { name: 'smtp_user', label: 'Usuario SMTP', type: 'text', placeholder: 'notificaciones@miempresa.com' },
+                        { name: 'smtp_pass', label: 'Contraseña / App Password', type: 'password', placeholder: '••••••••' },
+                        { name: 'smtp_from_name', label: 'Nombre remitente', type: 'text', placeholder: 'Mi Empresa SRL' },
+                        { name: 'smtp_from_email', label: 'Email remitente', type: 'email', placeholder: 'facturacion@miempresa.com' },
+                        { name: 'smtp_test_to', label: 'Email destino para prueba (opcional)', type: 'email', placeholder: 'tu-correo@ejemplo.com' },
+                        {
+                          name: 'smtp_test_action',
+                          label: 'Verificación SMTP',
+                          type: 'custom',
+                          render: (hostEl) => {
+                            hostEl.innerHTML = `<button type="button" class="btn btn-secondary" id="btn-test-smtp">Probar conexión SMTP</button>`;
+                            const btn = hostEl.querySelector('#btn-test-smtp');
+                            btn?.addEventListener('click', async () => {
+                              btn.disabled = true;
+                              btn.textContent = 'Probando...';
+                              try {
+                                const res = await api('/api/config/smtp/test', {
+                                  method: 'POST',
+                                  body: {
+                                    smtp_host: state.smtp_host,
+                                    smtp_port: Number(state.smtp_port || 587),
+                                    smtp_secure: state.smtp_secure,
+                                    smtp_user: state.smtp_user,
+                                    smtp_pass: state.smtp_pass,
+                                    smtp_from_name: state.smtp_from_name,
+                                    smtp_from_email: state.smtp_from_email,
+                                    test_to: state.smtp_test_to || '',
+                                  },
+                                });
+                                toast(res.message || 'Conexión SMTP exitosa');
+                              } catch (err) {
+                                toast(err.message || 'Error al probar SMTP', true);
+                              } finally {
+                                btn.disabled = false;
+                                btn.textContent = 'Probar conexión SMTP';
+                              }
+                            });
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              });
+            },
+          },
+          {
+            id: 'cuentas_contables',
+            label: 'Cuentas Contables',
+            onMount: (panelEl) => {
+              mountViewSchema(panelEl, {
+                state,
+                sheet: {
+                  groups: DEFAULT_CTA_SECTIONS.map(sec => ({
+                    title: sec.title,
+                    fields: sec.fields.map(f => ({
+                      name: f.key,
+                      label: f.label,
+                      type: 'select',
+                      options: ctaOptionsFor(f.def),
+                    })),
+                  })),
+                },
+              });
+            },
+          },
+          {
+            id: 'campos_personalizados',
+            label: 'Campos Personalizados',
+            badge: (customFields || []).length,
+            onMount: (panelEl) => {
+              panelEl.innerHTML = `
+                <div class="card">
+                  <div class="card-header">
+                    <div><h2>Campos Personalizados</h2></div>
+                    <button type="button" class="btn btn-sm btn-primary" id="btn-add-cf">+ Nuevo Campo</button>
+                  </div>
+                  <div id="cf-sheet-host"></div>
+                </div>
+              `;
+              panelEl.querySelector('#btn-add-cf')?.addEventListener('click', async () => {
+                const res = await showFormModal({
+                  title: 'Nuevo Campo Personalizado',
+                  submitLabel: 'Crear Campo',
+                  fields: [
+                    { name: 'entidad', label: 'Entidad *', type: 'select', value: 'productos', options: ['productos', 'plantillas', 'contactos', 'ventas', 'compras', 'pedidos', 'ordenes'].map(e => ({ value: e, label: e })) },
+                    { name: 'nombre_tecnico', label: 'Nombre Técnico *', required: true, placeholder: 'ej_campo' },
+                    { name: 'etiqueta', label: 'Etiqueta Visible *', required: true, placeholder: 'Mi Campo' },
+                    { name: 'tipo', label: 'Tipo', type: 'select', value: 'text', options: ['text', 'number', 'date', 'boolean', 'select'].map(t => ({ value: t, label: t })) },
+                  ],
+                });
+                if (!res) return;
+                try {
+                  await api('/api/custom-fields', { method: 'POST', body: JSON.stringify(res) });
+                  toast('Campo personalizado creado');
+                  await renderConfigView();
+                } catch (err) { toast(err.message, true); }
+              });
+
+              renderSpreadsheetTable(panelEl.querySelector('#cf-sheet-host'), {
+                rows: customFields || [],
+                emptyText: 'No hay campos personalizados definidos.',
+                columns: [
+                  { key: 'entidad', label: 'Entidad', type: 'readonly', width: '110px' },
+                  { key: 'nombre_tecnico', label: 'Campo', type: 'readonly', width: '130px' },
+                  { key: 'etiqueta', label: 'Etiqueta', type: 'text', editable: true },
+                  { key: 'tipo', label: 'Tipo', type: 'readonly', width: '90px' },
+                  { key: 'requerido', label: 'Requerido', type: 'checkbox', width: '85px', align: 'center', editable: true },
+                  { key: 'visible_en_grilla', label: 'Grilla', type: 'checkbox', width: '75px', align: 'center', editable: true },
+                  { key: 'activo', label: 'Activo', type: 'checkbox', width: '75px', align: 'center', editable: true },
+                ],
+                onCellChange: async ({ row, key, value }) => {
+                  try {
+                    const payload = {
+                      [key]: ['requerido', 'visible_en_grilla', 'activo'].includes(key) ? Boolean(value) : value,
+                    };
+                    await api(`/api/custom-fields/${row.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+                    toast('Campo actualizado');
+                  } catch (err) {
+                    toast(err.message, true);
+                    await renderConfigView();
+                  }
+                },
+                onDeleteRow: async ({ row }) => {
+                  if (!row.id) return;
+                  if (!(await showConfirmModal('¿Eliminar este campo personalizado?'))) return;
+                  try {
+                    await api(`/api/custom-fields/${row.id}`, { method: 'DELETE' });
+                    toast('Campo eliminado');
+                    await renderConfigView();
+                  } catch (err) { toast(err.message, true); }
+                },
+              });
+            },
+          },
+          {
+            id: 'impresoras',
+            label: 'Impresoras',
+            onMount: (panelEl) => mountImpresorasTab(panelEl),
+          },
+          {
+            id: 'etiquetas',
+            label: 'Etiquetas',
+            onMount: (panelEl) => mountEtiquetasTab(panelEl),
+          },
+          {
+            id: 'spool',
+            label: 'Monitor Spool',
+            onMount: (panelEl) => mountSpoolTab(panelEl),
+          },
+        ],
+      },
+      onTabChange: (tabId) => { activeConfigTab = tabId; },
+    });
+  };
+
+  draw();
+}

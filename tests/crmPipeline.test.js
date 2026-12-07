@@ -13,10 +13,10 @@ import {
   ESTADOS_OP_STOCK,
   CANALES_COMUNICACION,
 } from '../src/core/stateMachine.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import { registerDomainSubscribers } from '../src/services/domainEvents.js';
-import { defaultCrmPipelineService } from '../src/services/crm/crmPipelineService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import { registerDomainSubscribers } from '../src/modules/domainEvents.js';
+import { defaultCrmPipelineService } from '../src/modules/crm/services/crmPipelineService.js';
 
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });
 const productoRepo = new BaseRepository({ model: MODELS.productos });

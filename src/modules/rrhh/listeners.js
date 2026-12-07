@@ -1,5 +1,5 @@
-import { generarAsientoNomina } from '../../services/rrhh/nominaService.js';
-import { defaultAsientoService } from '../../services/finanzas/asientoService.js';
+import { generarAsientoNomina } from './services/nominaService.js';
+import { defaultAsientoService } from '../contabilidad/services/asientoService.js';
 
 export function registerRrhhListeners(domainBus) {
   domainBus.on('nomina.confirmada', ({ liquidacion, recibos, user }) => {

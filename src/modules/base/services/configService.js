@@ -1,0 +1,1109 @@
+import { BaseRepository } from '../../../core/BaseRepository.js';
+import { getActiveEmpresaId } from '../../../core/empresaContext.js';
+import { encryptSecret } from '../../../core/cryptoVault.js';
+import { MODELS } from '../../../db/models.js';
+import { ESTADOS_VENTA, CARACTERES_DOCUMENTO, TIPOS_DIARIO, TIPOS_IMPUESTO } from '../../../core/stateMachine.js';
+
+export const secuenciaRepo = new BaseRepository({ model: MODELS.secuencias });
+export const tipoComprobanteRepo = new BaseRepository({ model: MODELS.tipos_comprobante });
+export const puntoVentaCaiRepo = new BaseRepository({ model: MODELS.punto_venta_cais });
+export const etapaConfigRepo = new BaseRepository({ model: MODELS.etapas_config });
+export const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
+export const empresasRepo = new BaseRepository({ model: MODELS.empresas });
+export const usuarioEmpresaRepo = new BaseRepository({ model: MODELS.usuario_empresas });
+const diarioRepo = new BaseRepository({ model: MODELS.diarios });
+
+const categoriaRepo = new BaseRepository({ model: MODELS.categorias });
+const unidadRepo = new BaseRepository({ model: MODELS.unidades_medida });
+const varianteRepo = new BaseRepository({ model: MODELS.variantes });
+const impuestoConfigRepo = new BaseRepository({ model: MODELS.impuestos_config });
+const jurisdiccionRepo = new BaseRepository({ table: 'jurisdicciones' });
+const recetaLineaRepo = new BaseRepository({ table: 'receta_lineas', columns: ['udm_receta'] });
+const puntoVentaRepo = new BaseRepository({ model: MODELS.puntos_venta });
+
+function sanitizeEmpresaRow(row) {
+  if (!row) return null;
+  const { afip_private_key, afip_ta_wsfe, afip_ta_padron, afip_ta_wscdc, smtp_pass, ...safe } = row;
+  return {
+    ...safe,
+    afip_has_key: Boolean(afip_private_key),
+    smtp_has_pass: Boolean(smtp_pass),
+  };
+}
+
+export function getEmpresaConfig(empresaId = null) {
+  const empId = Number(empresaId || getActiveEmpresaId() || 1);
+  const row = empresasRepo.findById(empId) || (empId === 1 ? empresaRepo.findById(1) : null);
+  if (!row) {
+    return {
+      id: empId,
+      alicuota_iva_defecto: 21,
+      alicuota_iva_compras_defecto: 21,
+      alicuota_iva_ventas_defecto: 21,
+      dias_entrega_defecto: 7,
+    };
+  }
+  return sanitizeEmpresaRow(row);
+}
+
+function buildEmpresaPayload(b, cur = {}) {
+  const proxInt = (val, fallback) => Math.max(1, parseInt(val ?? fallback ?? 1, 10) || 1);
+  const ivaCompras = b.alicuota_iva_compras_defecto !== undefined ? Number(b.alicuota_iva_compras_defecto) : (cur.alicuota_iva_compras_defecto ?? cur.alicuota_iva_defecto ?? 21);
+  const ivaVentas = b.alicuota_iva_ventas_defecto !== undefined ? Number(b.alicuota_iva_ventas_defecto) : (cur.alicuota_iva_ventas_defecto ?? cur.alicuota_iva_defecto ?? 21);
+  const ivaGeneral = b.alicuota_iva_defecto !== undefined ? Number(b.alicuota_iva_defecto) : ivaVentas;
+  const ctaField = (k) => (b[k] !== undefined ? (b[k] ? Number(b[k]) : null) : (cur[k] ?? null));
+  return {
+    razon_social: b.razon_social ?? cur.razon_social ?? '',
+    nombre_fantasia: b.nombre_fantasia ?? cur.nombre_fantasia ?? '',
+    cuit: b.cuit ?? cur.cuit ?? '',
+    condicion_iva: b.condicion_iva ?? cur.condicion_iva ?? 'Responsable Inscripto',
+    direccion: b.direccion ?? cur.direccion ?? '',
+    localidad: b.localidad ?? cur.localidad ?? '',
+    provincia: b.provincia ?? cur.provincia ?? '',
+    codigo_postal: b.codigo_postal ?? cur.codigo_postal ?? '',
+    pais: b.pais !== undefined ? (String(b.pais).trim() || 'Argentina') : (cur.pais || 'Argentina'),
+    telefono: b.telefono ?? cur.telefono ?? '',
+    email: b.email ?? cur.email ?? '',
+    iibb: b.iibb ?? cur.iibb ?? '',
+    inicio_actividades: b.inicio_actividades ?? cur.inicio_actividades ?? '',
+    alicuota_iva_defecto: ivaGeneral,
+    alicuota_iva_compras_defecto: ivaCompras,
+    alicuota_iva_ventas_defecto: ivaVentas,
+    prefijo_compra: b.prefijo_compra ?? cur.prefijo_compra ?? 'FC',
+    prefijo_remito: b.prefijo_remito ?? cur.prefijo_remito ?? 'REM',
+    prefijo_pago: b.prefijo_pago ?? cur.prefijo_pago ?? 'OP',
+    prefijo_venta: b.prefijo_venta ?? cur.prefijo_venta ?? 'FA',
+    prefijo_cobro: b.prefijo_cobro ?? cur.prefijo_cobro ?? 'RC',
+    prox_num_compra: proxInt(b.prox_num_compra, cur.prox_num_compra),
+    prox_num_remito: proxInt(b.prox_num_remito, cur.prox_num_remito),
+    prox_num_pago: proxInt(b.prox_num_pago, cur.prox_num_pago),
+    prox_num_venta: proxInt(b.prox_num_venta, cur.prox_num_venta),
+    prox_num_cobro: proxInt(b.prox_num_cobro, cur.prox_num_cobro),
+    logo_data: b.logo_data !== undefined ? String(b.logo_data || '') : (cur.logo_data || ''),
+    dias_entrega_defecto: b.dias_entrega_defecto !== undefined ? Math.max(0, Number(b.dias_entrega_defecto)) : (cur.dias_entrega_defecto ?? 7),
+    print_formato: ['A4', 'A5', 'ticket80', 'ticket58'].includes(b.print_formato) ? b.print_formato : (cur.print_formato || 'A4'),
+    print_copias: ['original', 'duplicado', 'triplicado'].includes(b.print_copias) ? b.print_copias : (cur.print_copias || 'original'),
+    print_mostrar_logo: b.print_mostrar_logo !== undefined ? (b.print_mostrar_logo ? 1 : 0) : (cur.print_mostrar_logo ?? 1),
+    print_modo_economico: b.print_modo_economico !== undefined ? (b.print_modo_economico ? 1 : 0) : (cur.print_modo_economico ?? 0),
+    print_pie_comprobante: b.print_pie_comprobante !== undefined ? String(b.print_pie_comprobante) : (cur.print_pie_comprobante ?? ''),
+    lct_ultimo_deposito_fecha: b.lct_ultimo_deposito_fecha !== undefined ? String(b.lct_ultimo_deposito_fecha || '') : (cur.lct_ultimo_deposito_fecha ?? ''),
+    lct_ultimo_deposito_banco: b.lct_ultimo_deposito_banco !== undefined ? String(b.lct_ultimo_deposito_banco || '') : (cur.lct_ultimo_deposito_banco ?? ''),
+    lct_ultimo_deposito_periodo: b.lct_ultimo_deposito_periodo !== undefined ? String(b.lct_ultimo_deposito_periodo || '') : (cur.lct_ultimo_deposito_periodo ?? ''),
+    cta_clientes_id: ctaField('cta_clientes_id'),
+    cta_proveedores_id: ctaField('cta_proveedores_id'),
+    cta_ventas_id: ctaField('cta_ventas_id'),
+    cta_compras_id: ctaField('cta_compras_id'),
+    cta_mano_obra_id: ctaField('cta_mano_obra_id'),
+    cta_iva_credito_id: ctaField('cta_iva_credito_id'),
+    cta_iva_debito_id: ctaField('cta_iva_debito_id'),
+    cta_perc_sufridas_id: ctaField('cta_perc_sufridas_id'),
+    cta_ret_depositar_id: ctaField('cta_ret_depositar_id'),
+    cta_mercaderias_id: ctaField('cta_mercaderias_id'),
+    cta_cmv_id: ctaField('cta_cmv_id'),
+    cta_valores_depositar_id: ctaField('cta_valores_depositar_id'),
+    cta_cheques_diferidos_id: ctaField('cta_cheques_diferidos_id'),
+    cta_iva_pagar_id: ctaField('cta_iva_pagar_id'),
+    cta_dif_cambio_pos_id: ctaField('cta_dif_cambio_pos_id'),
+    cta_dif_cambio_neg_id: ctaField('cta_dif_cambio_neg_id'),
+    cta_resultado_ejercicio_id: ctaField('cta_resultado_ejercicio_id'),
+    cta_bienes_uso_id: ctaField('cta_bienes_uso_id'),
+    cta_amort_acum_id: ctaField('cta_amort_acum_id'),
+    cta_amort_gasto_id: ctaField('cta_amort_gasto_id'),
+    cta_gastos_id: ctaField('cta_gastos_id'),
+    cta_sueldos_admin_id: ctaField('cta_sueldos_admin_id'),
+    cta_sueldos_pagar_id: ctaField('cta_sueldos_pagar_id'),
+    cta_cargas_pagar_id: ctaField('cta_cargas_pagar_id'),
+    cta_sindicato_pagar_id: ctaField('cta_sindicato_pagar_id'),
+    smtp_enabled: b.smtp_enabled !== undefined ? (b.smtp_enabled ? 1 : 0) : (cur.smtp_enabled ?? 0),
+    smtp_host: b.smtp_host !== undefined ? String(b.smtp_host || '').trim() : (cur.smtp_host ?? ''),
+    smtp_port: b.smtp_port !== undefined ? Math.max(1, Math.min(65535, parseInt(b.smtp_port, 10) || 587)) : (cur.smtp_port ?? 587),
+    smtp_secure: ['starttls', 'tls', 'none'].includes(b.smtp_secure) ? b.smtp_secure : (cur.smtp_secure || 'starttls'),
+    smtp_user: b.smtp_user !== undefined ? String(b.smtp_user || '').trim() : (cur.smtp_user ?? ''),
+    smtp_from_name: b.smtp_from_name !== undefined ? String(b.smtp_from_name || '').trim() : (cur.smtp_from_name ?? ''),
+    smtp_from_email: b.smtp_from_email !== undefined ? String(b.smtp_from_email || '').trim() : (cur.smtp_from_email ?? ''),
+    afip_cbu_fce: b.afip_cbu_fce !== undefined ? String(b.afip_cbu_fce || '').replace(/\D/g, '').slice(0, 22) : (cur.afip_cbu_fce ?? ''),
+    afip_fce_opcion: ['SCA', 'ADC'].includes(b.afip_fce_opcion) ? b.afip_fce_opcion : (cur.afip_fce_opcion || 'SCA'),
+    ...(b.smtp_pass === null
+      ? { smtp_pass: '' }
+      : (b.smtp_pass !== undefined && String(b.smtp_pass) !== '' && !String(b.smtp_pass).includes('••••')
+        ? { smtp_pass: encryptSecret(String(b.smtp_pass)) }
+        : {})),
+  };
+}
+
+export function updateEmpresaConfig(b, empresaId = null) {
+  const empId = Number(empresaId || getActiveEmpresaId() || 1);
+  const cur = getEmpresaConfig(empId);
+  const payload = buildEmpresaPayload(b, cur);
+  if (empresasRepo.findById(empId)) {
+    empresasRepo.update(empId, payload);
+  }
+  if (empId === 1 && empresaRepo.findById(1)) {
+    empresaRepo.update(1, payload);
+  }
+  return getEmpresaConfig(empId);
+}
+
+export function listEmpresas() {
+  return empresasRepo.findAll({ orderBy: 'id ASC' }).map(sanitizeEmpresaRow);
+}
+
+export function createEmpresa(b = {}, user = null) {
+  const razonSocial = String(b.razon_social || b.nombre_fantasia || '').trim();
+  if (!razonSocial) throw new Error('La razón social o nombre de fantasía es obligatorio.');
+  const baseCur = getEmpresaConfig(1);
+  const newEmpDefaults = {
+    alicuota_iva_defecto: baseCur.alicuota_iva_defecto ?? 21,
+    alicuota_iva_compras_defecto: baseCur.alicuota_iva_compras_defecto ?? 21,
+    alicuota_iva_ventas_defecto: baseCur.alicuota_iva_ventas_defecto ?? 21,
+    dias_entrega_defecto: baseCur.dias_entrega_defecto ?? 7,
+    print_formato: baseCur.print_formato || 'A4',
+    print_copias: baseCur.print_copias || 'original',
+    print_mostrar_logo: baseCur.print_mostrar_logo ?? 1,
+    print_modo_economico: baseCur.print_modo_economico ?? 0,
+  };
+  for (const k of Object.keys(baseCur)) {
+    if (k.startsWith('cta_')) newEmpDefaults[k] = baseCur[k];
+  }
+  const payload = buildEmpresaPayload({ ...b, razon_social: razonSocial }, newEmpDefaults);
+  payload.activa = b.activa !== undefined ? (b.activa ? 1 : 0) : 1;
+
+  return empresasRepo.transaction(() => {
+    const empId = empresasRepo.create(payload);
+    if (user?.id) {
+      usuarioEmpresaRepo.create({
+        usuario_id: Number(user.id),
+        empresa_id: empId,
+        es_default: 0,
+      });
+    }
+    const pvId = puntoVentaRepo.withEmpresa(empId).create({
+      empresa_id: empId,
+      numero: 1,
+      nombre: 'Casa Central',
+      es_default: 1,
+      es_electronica: 1,
+      activo: 1,
+    });
+    const scopedDiario = diarioRepo.withEmpresa(empId);
+    const defaultDiarios = [
+      { codigo: 'VEN', nombre: 'Ventas Fiscales', tipo: TIPOS_DIARIO.VENTAS, caracter: CARACTERES_DOCUMENTO.FISCAL, es_fiscal: 1, punto_venta_id: pvId, activo: 1 },
+      { codigo: 'COM', nombre: 'Compras Fiscales', tipo: TIPOS_DIARIO.COMPRAS, caracter: CARACTERES_DOCUMENTO.FISCAL, es_fiscal: 1, activo: 1 },
+      { codigo: 'TES', nombre: 'Tesorería General', tipo: TIPOS_DIARIO.BANCO, caracter: CARACTERES_DOCUMENTO.INTERNO, es_fiscal: 0, activo: 1 },
+      { codigo: 'CAJ', nombre: 'Caja Efectivo', tipo: TIPOS_DIARIO.CAJA, caracter: CARACTERES_DOCUMENTO.INTERNO, es_fiscal: 0, activo: 1 },
+    ];
+    for (const d of defaultDiarios) {
+      scopedDiario.create({ ...d, empresa_id: empId });
+    }
+    const baseSeqs = secuenciaRepo.withEmpresa(1).findAll();
+    const seenCodes = new Set();
+    const scopedSeq = secuenciaRepo.withEmpresa(empId);
+    for (const s of baseSeqs) {
+      if (s.punto_venta_id || seenCodes.has(s.codigo)) continue;
+      seenCodes.add(s.codigo);
+      scopedSeq.create({
+        empresa_id: empId,
+        codigo: s.codigo,
+        nombre: s.nombre,
+        dominio: s.dominio,
+        prefijo: s.prefijo,
+        sufijo: s.sufijo,
+        padding: s.padding,
+        siguiente_numero: 1,
+        usa_punto_venta: s.usa_punto_venta,
+        punto_venta_id: null,
+        tipo_comprobante_code: s.tipo_comprobante_code || '',
+        activo: s.activo,
+      });
+    }
+    return empId;
+  });
+}
+
+export function updateEmpresa(id, b = {}) {
+  const empId = Number(id);
+  const existing = empresasRepo.findById(empId);
+  if (!existing) return null;
+  const payload = buildEmpresaPayload(b, existing);
+  if (b.activa !== undefined) payload.activa = b.activa ? 1 : 0;
+  empresasRepo.update(empId, payload);
+  if (empId === 1 && empresaRepo.findById(1)) {
+    empresaRepo.update(1, payload);
+  }
+  return getEmpresaConfig(empId);
+}
+
+export function getConfig() {
+  const rawCats = categoriaRepo.query('c')
+    .select("c.*, COALESCE(p.nombre, '') as padre_nombre")
+    .leftJoin('categorias', 'p', 'p.id', 'c.padre_id')
+    .all();
+  const categorias = rawCats
+    .map(c => ({
+      ...c,
+      display_name: c.padre_nombre ? `${c.padre_nombre} / ${c.nombre}` : c.nombre,
+    }))
+    .sort((a, b) => {
+      const ka = a.padre_nombre || a.nombre || '';
+      const kb = b.padre_nombre || b.nombre || '';
+      const cmp = ka.localeCompare(kb);
+      return cmp !== 0 ? cmp : String(a.nombre || '').localeCompare(String(b.nombre || ''));
+    });
+
+  return {
+    categorias,
+    unidades: unidadRepo.query().orderBy('grupo', 'ASC').orderBy('factor', 'ASC').orderBy('nombre', 'ASC').all(),
+    variantes: varianteRepo.query().orderBy('atributo', 'ASC').orderBy('valor', 'ASC').all(),
+    etapas: etapaConfigRepo.query().orderBy('orden', 'ASC').orderBy('id', 'ASC').all(),
+    impuestos: impuestoConfigRepo.query().orderBy('tipo', 'ASC').orderBy('alicuota_defecto', 'DESC').orderBy('nombre', 'ASC').all(),
+    jurisdicciones: jurisdiccionRepo.query().where('activo', 1).orderBy('codigo', 'ASC').all(),
+    empresa: getEmpresaConfig(),
+  };
+}
+
+export function convertUnitFromDb(value, fromUnit, toUnit) {
+  const v = Number(value) || 0;
+  if (!fromUnit || !toUnit || fromUnit === toUnit) return v;
+  const fromRow = unidadRepo.query().select('grupo, factor').where('nombre', fromUnit).get();
+  const toRow = unidadRepo.query().select('grupo, factor').where('nombre', toUnit).get();
+  if (!fromRow || !toRow || fromRow.grupo !== toRow.grupo || !toRow.factor) {
+    return v;
+  }
+  return (v * fromRow.factor) / toRow.factor;
+}
+
+function normalizeCategoriaPayload(data, selfId = null) {
+  const payload = typeof data === 'string' ? { nombre: data } : (data || {});
+  const nombre = String(payload.nombre || '').trim();
+  const rawPadre = payload.padre_id;
+  let padreId = rawPadre !== undefined && rawPadre !== null && rawPadre !== '' ? Number(rawPadre) : null;
+  if (Number.isNaN(padreId) || (selfId !== null && padreId === Number(selfId))) {
+    padreId = null;
+  }
+  const descripcion = String(payload.descripcion || '').trim();
+  return { nombre, padreId, descripcion };
+}
+
+export function createCategoria(data) {
+  const { nombre, padreId, descripcion } = normalizeCategoriaPayload(data);
+  return categoriaRepo.create({ nombre, padre_id: padreId, descripcion });
+}
+
+export function updateCategoria(id, data) {
+  const old = categoriaRepo.query().select('id').where('id', id).get();
+  if (!old) return false;
+  const { nombre, padreId, descripcion } = normalizeCategoriaPayload(data, id);
+  categoriaRepo.update(id, { nombre, padre_id: padreId, descripcion });
+  return true;
+}
+
+export function deleteCategoria(id) {
+  categoriaRepo.delete(id);
+}
+
+export function createUnidad({ nombre, grupo, factor }) {
+  return unidadRepo.create({
+    nombre: nombre.trim(),
+    grupo: grupo.trim(),
+    factor: Number(factor) || 1,
+  });
+}
+
+export function updateUnidad(id, { nombre, grupo, factor }) {
+  const old = unidadRepo.query().select('nombre').where('id', id).get();
+  if (!old) return false;
+  const newName = nombre.trim();
+  return unidadRepo.transaction(() => {
+    unidadRepo.update(id, {
+      nombre: newName,
+      grupo: grupo.trim(),
+      factor: Number(factor) || 1,
+    });
+    if (newName !== old.nombre) {
+      recetaLineaRepo.query().where('udm_receta', old.nombre).update({ udm_receta: newName });
+    }
+    return true;
+  });
+}
+
+export function deleteUnidad(id) {
+  unidadRepo.delete(id);
+}
+
+export function createVariante({ atributo, valor }) {
+  return varianteRepo.create({
+    atributo: atributo.trim(),
+    valor: valor.trim(),
+  });
+}
+
+export function seedTallesVariantes() {
+  const existing = new Set(
+    varianteRepo.query().select('valor').where('atributo', 'Talle').all().map(r => String(r.valor))
+  );
+  for (const s of ['35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45']) {
+    if (!existing.has(s)) varianteRepo.create({ atributo: 'Talle', valor: s });
+  }
+}
+
+export function deleteVariante(id) {
+  varianteRepo.delete(id);
+}
+
+export function deleteVarianteAtributo(atributo) {
+  varianteRepo.query().where('atributo', atributo).delete();
+}
+
+export function createEtapa({ nombre, descripcion = '', orden, dias_estimados, costo_unidad, taller_id, plan_cuenta_id, depende_de_id }) {
+  return etapaConfigRepo.create({
+    nombre: nombre.trim(),
+    descripcion: String(descripcion || '').trim(),
+    orden: Number(orden) || 1,
+    dias_estimados: Math.max(0, Number(dias_estimados) || 0),
+    costo_unidad: Math.max(0, Number(costo_unidad) || 0),
+    taller_id: taller_id ? Number(taller_id) : null,
+    plan_cuenta_id: plan_cuenta_id ? Number(plan_cuenta_id) : null,
+    depende_de_id: depende_de_id ? Number(depende_de_id) : null,
+  });
+}
+
+export function updateEtapa(id, { nombre, descripcion, orden, dias_estimados, costo_unidad, taller_id, plan_cuenta_id, depende_de_id }) {
+  const existing = etapaConfigRepo.findById(id);
+  if (!existing) return false;
+  const nextDep = depende_de_id !== undefined
+    ? (depende_de_id && Number(depende_de_id) !== Number(id) ? Number(depende_de_id) : null)
+    : existing.depende_de_id;
+  return etapaConfigRepo.update(id, {
+    nombre: nombre !== undefined ? nombre.trim() : existing.nombre,
+    descripcion: descripcion !== undefined ? String(descripcion || '').trim() : (existing.descripcion ?? ''),
+    orden: orden !== undefined ? Number(orden) : existing.orden,
+    dias_estimados: dias_estimados !== undefined ? Math.max(0, Number(dias_estimados)) : existing.dias_estimados,
+    costo_unidad: costo_unidad !== undefined ? Math.max(0, Number(costo_unidad) || 0) : (existing.costo_unidad ?? 0),
+    taller_id: taller_id !== undefined ? (taller_id ? Number(taller_id) : null) : (existing.taller_id ?? null),
+    plan_cuenta_id: plan_cuenta_id !== undefined ? (plan_cuenta_id ? Number(plan_cuenta_id) : null) : (existing.plan_cuenta_id ?? null),
+    depende_de_id: nextDep,
+  });
+}
+
+export function deleteEtapa(id) {
+  etapaConfigRepo.delete(id);
+}
+
+// --- PUNTOS DE VENTA Y SECUENCIAS FISCALES ---
+export function listPuntosVenta() {
+  return puntoVentaRepo.query().orderBy('numero', 'ASC').all();
+}
+
+function parseComprobanteNumeroParts(numero) {
+  const raw = String(numero || '').trim();
+  const m = raw.match(/^(?:[A-Za-z]+\s+)?(\d{4,5})-(\d{6,8})$/);
+  if (!m) return { pvNum: 0, cbteNro: null };
+  return { pvNum: parseInt(m[1], 10) || 0, cbteNro: parseInt(m[2], 10) || null };
+}
+
+export function resolveRemitoCaiPayload(data = {}) {
+  if (!data || data.cai) return data;
+  const { pvNum, cbteNro } = parseComprobanteNumeroParts(data.numero);
+  const resolved = defaultConfigService.resolverCaiVigente({
+    puntoVentaId: data.punto_venta_id || null,
+    puntoVentaNumero: pvNum || (data.punto_venta ? parseInt(data.punto_venta, 10) : null),
+    tipoComprobanteCode: data.tipo_comprobante_code || 'REM-R',
+    fecha: data.fecha || null,
+    numeroComprobante: cbteNro,
+  });
+  if (resolved?.cai) {
+    return { ...data, cai: resolved.cai, caiVto: data.caiVto || resolved.fecha_vencimiento || '' };
+  }
+  return data;
+}
+
+export function resolveVentaCaiPayload(payload = {}) {
+  const venta = payload?.venta;
+  if (!venta || venta.cae || venta.cai) return payload;
+  const isPresupuesto = venta.estado === ESTADOS_VENTA.BORRADOR || venta.estado === ESTADOS_VENTA.PRESUPUESTO;
+  if (isPresupuesto || venta.caracter === CARACTERES_DOCUMENTO.INTERNO) return payload;
+  const { pvNum, cbteNro } = parseComprobanteNumeroParts(venta.numero);
+  const code = String(venta.tipo_comprobante || '').trim().toUpperCase();
+  if (!code) return payload;
+  const resolved = defaultConfigService.resolverCaiVigente({
+    puntoVentaId: venta.punto_venta_id || null,
+    puntoVentaNumero: pvNum || (venta.punto_venta ? parseInt(venta.punto_venta, 10) : null),
+    tipoComprobanteCode: code,
+    fecha: venta.fecha || null,
+    numeroComprobante: cbteNro,
+  });
+  if (!resolved?.cai) return payload;
+  return {
+    ...payload,
+    venta: {
+      ...venta,
+      cai: resolved.cai,
+      cai_vencimiento: venta.cai_vencimiento || resolved.fecha_vencimiento || '',
+    },
+  };
+}
+
+export function listPuntoVentaCais(puntoVentaId = null) {
+  return defaultConfigService.listPuntoVentaCais(puntoVentaId);
+}
+
+export function savePuntoVentaCai(data = {}) {
+  return defaultConfigService.savePuntoVentaCai(data);
+}
+
+export function deletePuntoVentaCai(id) {
+  return defaultConfigService.deletePuntoVentaCai(id);
+}
+
+export function resolverCaiVigente(opts = {}) {
+  return defaultConfigService.resolverCaiVigente(opts);
+}
+
+export function createPuntoVenta(b) {
+  const numero = Math.max(1, Math.min(9999, parseInt(b.numero, 10) || 0));
+  if (!numero) throw new Error('El número de punto de venta debe estar entre 1 y 9999');
+  const nombre = (b.nombre || `Punto de Venta ${String(numero).padStart(4, '0')}`).trim();
+  const esDefault = b.es_default ? 1 : 0;
+  const esElectronica = b.es_electronica ? 1 : 0;
+  const ubicacionId = b.ubicacion_id ? Number(b.ubicacion_id) : null;
+  if (esDefault) puntoVentaRepo.query().update({ es_default: 0 });
+  return puntoVentaRepo.create({
+    numero,
+    nombre,
+    es_default: esDefault,
+    es_electronica: esElectronica,
+    cai: String(b.cai || '').trim(),
+    cai_vto: String(b.cai_vto || '').trim(),
+    ubicacion_id: ubicacionId,
+    activo: 1,
+  });
+}
+
+export function updatePuntoVenta(id, b) {
+  const ex = puntoVentaRepo.findById(id);
+  if (!ex) return false;
+  const numero = b.numero !== undefined ? Math.max(1, Math.min(9999, parseInt(b.numero, 10) || ex.numero)) : ex.numero;
+  const nombre = b.nombre !== undefined ? b.nombre.trim() : ex.nombre;
+  const esDefault = b.es_default !== undefined ? (b.es_default ? 1 : 0) : ex.es_default;
+  const esElectronica = b.es_electronica !== undefined ? (b.es_electronica ? 1 : 0) : (ex.es_electronica ? 1 : 0);
+  const cai = b.cai !== undefined ? String(b.cai || '').trim() : (ex.cai || '');
+  const caiVto = b.cai_vto !== undefined ? String(b.cai_vto || '').trim() : (ex.cai_vto || '');
+  const ubicacionId = b.ubicacion_id !== undefined ? (b.ubicacion_id ? Number(b.ubicacion_id) : null) : (ex.ubicacion_id || null);
+  const activo = b.activo !== undefined ? (b.activo ? 1 : 0) : ex.activo;
+  if (esDefault) puntoVentaRepo.query().update({ es_default: 0 });
+  puntoVentaRepo.update(id, {
+    numero,
+    nombre,
+    es_default: esDefault,
+    es_electronica: esElectronica,
+    cai,
+    cai_vto: caiVto,
+    ubicacion_id: ubicacionId,
+    activo,
+  });
+  return true;
+}
+
+export function deletePuntoVenta(id) {
+  const total = puntoVentaRepo.query().count();
+  if (total <= 1) throw new Error('Debe existir al menos un punto de venta.');
+  const ex = puntoVentaRepo.findById(id);
+  puntoVentaRepo.delete(id);
+  if (ex?.es_default) {
+    const first = puntoVentaRepo.query().select('id').orderBy('numero', 'ASC').limit(1).get();
+    if (first) puntoVentaRepo.update(first.id, { es_default: 1 });
+  }
+}
+
+export function listSecuencias({ dominio } = {}) {
+  if (dominio) {
+    return secuenciaRepo.findAll({ where: 'dominio = ?', params: [dominio] });
+  }
+  return secuenciaRepo.findAll();
+}
+
+export function createSecuencia(b) {
+  const valid = secuenciaRepo.validate({
+    codigo: b.codigo,
+    nombre: b.nombre,
+    dominio: b.dominio || 'general',
+    prefijo: b.prefijo ?? '',
+    sufijo: b.sufijo ?? '',
+    padding: b.padding ?? 8,
+    siguiente_numero: b.siguiente_numero ?? 1,
+    usa_punto_venta: b.usa_punto_venta ?? true,
+    activo: b.activo ?? true,
+  });
+  return secuenciaRepo.create(valid);
+}
+
+export function updateSecuencia(id, b) {
+  const valid = secuenciaRepo.validate(b, { partial: true });
+  return secuenciaRepo.update(id, valid);
+}
+
+export function deleteSecuencia(id) {
+  return secuenciaRepo.delete(id);
+}
+
+export function ensureSecuenciaForTipoComprobante(tc, { siguienteNumero = null } = {}) {
+  const seqCodigo = `cbte:${tc.code}`;
+  let seq = secuenciaRepo.query().where('codigo', seqCodigo).get()
+    || secuenciaRepo.query().where('tipo_comprobante_code', tc.code).get();
+  if (!seq) {
+    const id = createSecuencia({
+      codigo: seqCodigo,
+      nombre: `Comprobante ${tc.label || tc.nombre || tc.code}`,
+      dominio: Number(tc.usa_ventas ?? 1) ? 'ventas' : 'compras',
+      prefijo: tc.prefijo || String(tc.code).replace(/-/g, ''),
+      sufijo: '',
+      padding: 8,
+      siguiente_numero: Math.max(1, Number(siguienteNumero || 1)),
+      usa_punto_venta: 1,
+      tipo_comprobante_code: tc.code,
+      activo: tc.activo ?? 1,
+    });
+    seq = secuenciaRepo.findById(id);
+  }
+  return seq;
+}
+
+export function listTiposComprobante({ activo, clase, ambito } = {}) {
+  const qb = tipoComprobanteRepo.query().orderBy('orden', 'ASC').orderBy('id', 'ASC');
+  if (activo === 1 || activo === '1' || activo === true || activo === 'true') qb.where('activo', 1);
+  if (clase) qb.where('clase', clase);
+  if (ambito === 'ventas') qb.where('usa_ventas', 1);
+  if (ambito === 'compras') qb.where('usa_compras', 1);
+  const rows = qb.all();
+  const seqs = secuenciaRepo.findAll();
+  const seqByCode = new Map();
+  for (const s of seqs) {
+    if (s.tipo_comprobante_code) seqByCode.set(s.tipo_comprobante_code, s);
+    else if (String(s.codigo || '').startsWith('cbte:')) seqByCode.set(String(s.codigo).slice(5), s);
+  }
+  return rows.map(tc => {
+    const seq = seqByCode.get(tc.code) || null;
+    return {
+      ...tc,
+      group: tc.grupo,
+      seqBase: tc.clase === 'nota_credito' ? 'nc_venta' : tc.clase === 'nota_debito' ? 'nd_venta' : 'venta',
+      secuencia_id: seq?.id || null,
+      secuencia_codigo: seq?.codigo || `cbte:${tc.code}`,
+      siguiente_numero: Number(seq?.siguiente_numero || 1),
+    };
+  });
+}
+
+export function createTipoComprobante(b = {}) {
+  const code = String(b.code || '').trim().toUpperCase();
+  if (!code) throw new Error('El código de comprobante es obligatorio');
+  const nombre = String(b.nombre || '').trim();
+  if (!nombre) throw new Error('El nombre del comprobante es obligatorio');
+  const codigoAfip = String(b.codigo_afip || '').trim();
+  const label = String(b.label || (codigoAfip ? `${codigoAfip} · ${nombre}` : `${code} · ${nombre}`)).trim();
+  const valid = tipoComprobanteRepo.validate({
+    code,
+    codigo_afip: codigoAfip,
+    nombre,
+    label,
+    clase: b.clase || 'factura',
+    caracter: b.caracter || 'interno',
+    letra: b.letra || 'X',
+    grupo: b.grupo || 'Comprobantes Internos',
+    prefijo: String(b.prefijo || code.replace(/-/g, '')).trim(),
+    usa_ventas: b.usa_ventas ?? 1,
+    usa_compras: b.usa_compras ?? 1,
+    activo: b.activo ?? 1,
+    orden: Number(b.orden ?? 500),
+  });
+  return tipoComprobanteRepo.transaction(() => {
+    const id = tipoComprobanteRepo.create(valid);
+    const created = tipoComprobanteRepo.findById(id);
+    ensureSecuenciaForTipoComprobante(created, { siguienteNumero: b.siguiente_numero });
+    return id;
+  });
+}
+
+export function updateTipoComprobante(id, b = {}) {
+  const existing = tipoComprobanteRepo.findById(id);
+  if (!existing) return false;
+  const patch = { ...b };
+  const nextSeqNum = patch.siguiente_numero !== undefined ? Number(patch.siguiente_numero) : undefined;
+  delete patch.siguiente_numero;
+  delete patch.secuencia_id;
+  delete patch.secuencia_codigo;
+  delete patch.group;
+  delete patch.seqBase;
+  if (patch.grupo === undefined && b.group !== undefined) patch.grupo = b.group;
+
+  const valid = tipoComprobanteRepo.validate(patch, { partial: true });
+  return tipoComprobanteRepo.transaction(() => {
+    if (Object.keys(valid).length > 0) {
+      tipoComprobanteRepo.update(id, valid);
+    }
+    const updated = tipoComprobanteRepo.findById(id);
+    const seq = ensureSecuenciaForTipoComprobante(updated);
+    const seqPatch = {};
+    if (valid.prefijo !== undefined) seqPatch.prefijo = updated.prefijo;
+    if (valid.activo !== undefined) seqPatch.activo = updated.activo;
+    if (valid.usa_ventas !== undefined || valid.usa_compras !== undefined) {
+      seqPatch.dominio = Number(updated.usa_ventas ?? 1) ? 'ventas' : 'compras';
+    }
+    if (nextSeqNum !== undefined && Number.isFinite(nextSeqNum) && nextSeqNum >= 1) {
+      seqPatch.siguiente_numero = Math.floor(nextSeqNum);
+    }
+    if (Object.keys(seqPatch).length > 0 && seq) {
+      secuenciaRepo.update(seq.id, seqPatch);
+    }
+    return true;
+  });
+}
+
+export function getNextNumeroDocumento(tipo, puntoVentaNum, { advance = false, code = null, puntoVentaId = null, empresaId = null } = {}) {
+  const empId = Number(empresaId ?? getActiveEmpresaId() ?? 1);
+  const scopedSeqRepo = secuenciaRepo.withEmpresa(empId);
+  const scopedPvRepo = puntoVentaRepo.withEmpresa(empId);
+  const rawCode = code || (String(tipo || '').startsWith('cbte:') ? String(tipo).slice(5) : null);
+  const tc = rawCode
+    ? tipoComprobanteRepo.query().where('code', String(rawCode).trim().toUpperCase()).get()
+    : (tipo ? tipoComprobanteRepo.query().where('code', String(tipo).trim().toUpperCase()).get() : null);
+  const effectiveCode = tc ? tc.code : (rawCode ? String(rawCode).trim().toUpperCase() : null);
+  const seqCodigo = effectiveCode ? `cbte:${effectiveCode}` : tipo;
+
+  let pv = null;
+  if (puntoVentaId) pv = scopedPvRepo.findById(Number(puntoVentaId));
+  else if (puntoVentaNum) pv = scopedPvRepo.query().where('numero', parseInt(puntoVentaNum, 10)).first();
+  if (!pv) {
+    pv = scopedPvRepo.query().where('activo', 1).orderBy('es_default', 'DESC').orderBy('numero', 'ASC').first();
+  }
+
+  let seq = pv?.id
+    ? scopedSeqRepo.query().where('codigo', seqCodigo).where('punto_venta_id', pv.id).where('activo', 1).first()
+    : null;
+  if (!seq) {
+    seq = scopedSeqRepo.query().where('codigo', seqCodigo).whereNull('punto_venta_id').where('activo', 1).first()
+      || (effectiveCode && tc ? ensureSecuenciaForTipoComprobante(tc) : null);
+    if (seq && seq.usa_punto_venta && pv?.id && !seq.punto_venta_id) {
+      const clonedId = scopedSeqRepo.create({
+        empresa_id: empId,
+        codigo: seq.codigo,
+        nombre: `${seq.nombre} (PV ${String(pv.numero).padStart(4, '0')})`,
+        dominio: seq.dominio,
+        prefijo: seq.prefijo,
+        sufijo: seq.sufijo,
+        padding: seq.padding,
+        siguiente_numero: Number(pv.es_default) === 1 ? Number(seq.siguiente_numero || 1) : 1,
+        usa_punto_venta: 1,
+        punto_venta_id: pv.id,
+        tipo_comprobante_code: seq.tipo_comprobante_code || '',
+        activo: 1,
+      });
+      seq = scopedSeqRepo.findById(clonedId);
+    }
+  }
+
+  const emp = getEmpresaConfig(empId);
+  const tableMap = {
+    compra: 'compras',
+    nc_compra: 'compras',
+    nd_compra: 'compras',
+    remito: 'operaciones_stock',
+    pago: 'pagos',
+    venta: 'ventas',
+    venta_b: 'ventas',
+    venta_c: 'ventas',
+    venta_x: 'ventas',
+    nc_venta: 'ventas',
+    nc_venta_b: 'ventas',
+    nc_venta_c: 'ventas',
+    nc_venta_x: 'ventas',
+    nd_venta: 'ventas',
+    nd_venta_b: 'ventas',
+    nd_venta_c: 'ventas',
+    nd_venta_x: 'ventas',
+    cobro: 'cobros',
+    orden: 'ordenes_produccion',
+    operacion_stock: 'operaciones_stock',
+    asiento: 'asientos',
+    legajo: 'empleados',
+  };
+
+  const prefijo = seq
+    ? String(seq.prefijo || '')
+    : (String(emp[`prefijo_${tipo}`] || 'DOC').replace(/-+$/, '').trim() || 'DOC');
+  const sufijo = seq ? String(seq.sufijo || '') : '';
+  const padding = Math.max(1, Number(seq?.padding || 8));
+  const usaPv = seq ? Boolean(seq.usa_punto_venta) : true;
+  const minNext = Math.max(1, Number(seq?.siguiente_numero ?? emp[`prox_num_${tipo}`] ?? 1));
+
+  const pvNum = usaPv ? (pv?.numero || parseInt(puntoVentaNum, 10) || 1) : null;
+
+  let max = 0;
+  const targetTable = effectiveCode
+    ? ((tc && !Number(tc.usa_ventas) && Number(tc.usa_compras)) ? 'compras' : 'ventas')
+    : tableMap[tipo];
+  if (targetTable) {
+    const col = tipo === 'orden' ? 'codigo' : tipo === 'legajo' ? 'legajo' : 'numero';
+    const pvPad = usaPv ? String(pvNum).padStart(4, '0') : '';
+    const targetRepo = new BaseRepository({
+      model: MODELS[targetTable] || null,
+      table: targetTable,
+      empresaId: empId,
+    });
+    const qb = targetRepo.query().select(`${col} as num`);
+    if (usaPv) qb.where(col, 'LIKE', `%${pvPad}-%`);
+    const rows = qb.all();
+    const escRx = prefijo.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escSuf = sufijo.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rx = usaPv
+      ? new RegExp(`^${escRx}\\s*${pvPad}-(\\d+)${escSuf}$`, 'i')
+      : new RegExp(`^${escRx}(\\d+)${escSuf}$`, 'i');
+    for (const r of rows) {
+      const m = String(r.num || '').trim().match(rx);
+      if (m) {
+        const n = parseInt(m[1], 10) || 0;
+        if (n > max) max = n;
+      }
+    }
+  }
+
+  const nextNumber = Math.max(max + 1, minNext);
+  if (advance && seq) {
+    scopedSeqRepo.update(seq.id, { siguiente_numero: nextNumber + 1 });
+  }
+  const compPad = String(nextNumber).padStart(padding, '0');
+  const pvPart = usaPv ? ` ${String(pvNum).padStart(4, '0')}-` : '';
+  return {
+    numero: `${prefijo.trim()}${pvPart}${compPad}${sufijo}`,
+    punto_venta: pvNum,
+    punto_venta_id: pv?.id || null,
+    empresa_id: empId,
+    prefijo,
+    sufijo,
+    padding,
+    dominio: seq?.dominio || 'general',
+    siguiente: nextNumber,
+  };
+}
+
+export function obtenerSiguienteNumero({ empresaId = null, tipoComprobanteCode = null, tipo = 'venta', puntoVentaId = null, puntoVentaNumero = null } = {}) {
+  return getNextNumeroDocumento(tipo, puntoVentaNumero, {
+    advance: false,
+    code: tipoComprobanteCode,
+    puntoVentaId,
+    empresaId,
+  });
+}
+
+export function reservarNumero({ empresaId = null, tipoComprobanteCode = null, tipo = 'venta', puntoVentaId = null, puntoVentaNumero = null } = {}) {
+  return getNextNumeroDocumento(tipo, puntoVentaNumero, {
+    advance: true,
+    code: tipoComprobanteCode,
+    puntoVentaId,
+    empresaId,
+  });
+}
+
+export function resolveNumeroDocumento(tipo, rawNumero, puntoVentaNum = null, { advance = true, code = null } = {}) {
+  const raw = String(rawNumero || '').trim();
+  if (!raw || raw.endsWith('-')) {
+    return getNextNumeroDocumento(tipo, puntoVentaNum, { advance, code }).numero;
+  }
+  if (advance) {
+    const seqCode = code ? `cbte:${String(code).trim().toUpperCase()}` : tipo;
+    const seq = secuenciaRepo.query().where('codigo', seqCode).where('activo', 1).get()
+      || (code ? secuenciaRepo.query().where('codigo', tipo).where('activo', 1).get() : null);
+    if (seq) {
+      const m = raw.match(/(\d+)$/);
+      const n = m ? parseInt(m[1], 10) : 0;
+      if (n >= Number(seq.siguiente_numero || 1)) {
+        secuenciaRepo.update(seq.id, { siguiente_numero: n + 1 });
+      }
+    }
+  }
+  return raw;
+}
+
+export function listImpuestos({ aplica_a, tipo, solo_activos } = {}) {
+  const qb = impuestoConfigRepo.query();
+  if (solo_activos) qb.where('activo', 1);
+  if (tipo) qb.where('tipo', tipo);
+  if (aplica_a && aplica_a !== 'ambos') qb.whereIn('aplica_a', ['ambos', aplica_a]);
+  return qb.orderBy('tipo', 'ASC').orderBy('alicuota_defecto', 'DESC').orderBy('nombre', 'ASC').all();
+}
+
+export function createImpuesto(b) {
+  const nombre = (b.nombre || '').trim();
+  if (!nombre) throw new Error('El nombre del impuesto es obligatorio');
+  const tipo = [TIPOS_IMPUESTO.IVA, TIPOS_IMPUESTO.PERCEPCION, TIPOS_IMPUESTO.RETENCION, TIPOS_IMPUESTO.OTRO].includes(b.tipo) ? b.tipo : TIPOS_IMPUESTO.PERCEPCION;
+  const aplicaA = ['compras', 'ventas', 'ambos'].includes(b.aplica_a) ? b.aplica_a : 'ambos';
+  const baseCalc = ['neto', 'total', 'manual', 'fijo'].includes(b.base_calculo) ? b.base_calculo : 'neto';
+  return impuestoConfigRepo.create({
+    nombre,
+    codigo: (b.codigo || '').trim().toUpperCase(),
+    tipo,
+    aplica_a: aplicaA,
+    alicuota_defecto: Math.max(0, Number(b.alicuota_defecto) || 0),
+    base_calculo: baseCalc,
+    jurisdiccion_codigo: (b.jurisdiccion_codigo || '').trim(),
+    codigo_regimen: (b.codigo_regimen || '').trim(),
+    minimo_no_imponible: Math.max(0, Number(b.minimo_no_imponible) || 0),
+    cuenta_contable_id: b.cuenta_contable_id ? Number(b.cuenta_contable_id) : null,
+    activo: 1,
+  });
+}
+
+export function updateImpuesto(id, b) {
+  const ex = impuestoConfigRepo.findById(id);
+  if (!ex) return false;
+  impuestoConfigRepo.update(id, {
+    nombre: b.nombre !== undefined ? (b.nombre.trim() || ex.nombre) : ex.nombre,
+    codigo: b.codigo !== undefined ? b.codigo.trim().toUpperCase() : ex.codigo,
+    tipo: ['iva', 'percepcion', 'retencion', 'otro'].includes(b.tipo) ? b.tipo : ex.tipo,
+    aplica_a: ['compras', 'ventas', 'ambos'].includes(b.aplica_a) ? b.aplica_a : ex.aplica_a,
+    alicuota_defecto: b.alicuota_defecto !== undefined ? Math.max(0, Number(b.alicuota_defecto) || 0) : ex.alicuota_defecto,
+    base_calculo: ['neto', 'total', 'manual', 'fijo'].includes(b.base_calculo) ? b.base_calculo : ex.base_calculo,
+    jurisdiccion_codigo: b.jurisdiccion_codigo !== undefined ? (b.jurisdiccion_codigo || '').trim() : (ex.jurisdiccion_codigo || ''),
+    codigo_regimen: b.codigo_regimen !== undefined ? (b.codigo_regimen || '').trim() : (ex.codigo_regimen || ''),
+    minimo_no_imponible: b.minimo_no_imponible !== undefined ? Math.max(0, Number(b.minimo_no_imponible) || 0) : (ex.minimo_no_imponible || 0),
+    cuenta_contable_id: b.cuenta_contable_id !== undefined ? (b.cuenta_contable_id ? Number(b.cuenta_contable_id) : null) : ex.cuenta_contable_id,
+    activo: b.activo !== undefined ? (b.activo ? 1 : 0) : ex.activo,
+  });
+  return true;
+}
+
+export function deleteImpuesto(id) {
+  return defaultConfigService.deleteImpuesto(id);
+}
+
+export class ConfigService {
+  constructor(deps = {}) {
+    this.secuenciaRepo = deps.secuenciaRepo || secuenciaRepo;
+    this.etapaConfigRepo = deps.etapaConfigRepo || etapaConfigRepo;
+    this.empresaRepo = deps.empresaRepo || empresaRepo;
+    this.empresasRepo = deps.empresasRepo || (deps.empresaRepo ? null : empresasRepo);
+    this.categoriaRepo = deps.categoriaRepo || categoriaRepo;
+    this.unidadRepo = deps.unidadRepo || unidadRepo;
+    this.varianteRepo = deps.varianteRepo || varianteRepo;
+    this.impuestoConfigRepo = deps.impuestoConfigRepo || impuestoConfigRepo;
+    this.puntoVentaRepo = deps.puntoVentaRepo || puntoVentaRepo;
+    this.puntoVentaCaiRepo = deps.puntoVentaCaiRepo || puntoVentaCaiRepo;
+  }
+
+  getEmpresaConfig(empresaId = null) {
+    const empId = Number(empresaId || getActiveEmpresaId() || 1);
+    const row = this.empresasRepo?.findById?.(empId) || (empId === 1 ? this.empresaRepo.findById(1) : null);
+    return row ? sanitizeEmpresaRow(row) : null;
+  }
+
+  listImpuestos() {
+    return this.impuestoConfigRepo.findAll();
+  }
+
+  deleteImpuesto(id) {
+    this.impuestoConfigRepo.delete(id);
+  }
+
+  migrateLegacyPuntoVentaCais() {
+    if (typeof this.puntoVentaRepo?.findAll !== 'function' || typeof this.puntoVentaCaiRepo?.findAll !== 'function') return;
+    const pvs = this.puntoVentaRepo.findAll();
+    const existentes = this.puntoVentaCaiRepo.findAll();
+    const pvIdsConCai = new Set(existentes.map(c => Number(c.punto_venta_id)));
+    for (const pv of pvs) {
+      const legacyCai = String(pv.cai || '').trim();
+      if (!legacyCai || pvIdsConCai.has(Number(pv.id))) continue;
+      this.puntoVentaCaiRepo.create({
+        punto_venta_id: pv.id,
+        tipo_comprobante_code: 'REM-R',
+        cai: legacyCai,
+        fecha_vencimiento: String(pv.cai_vto || '').trim() || '2099-12-31',
+        numero_desde: 1,
+        numero_hasta: 99999999,
+        activo: 1,
+        observaciones: 'Migrado desde Punto de Venta',
+      });
+      pvIdsConCai.add(Number(pv.id));
+    }
+  }
+
+  listPuntoVentaCais(puntoVentaId = null) {
+    this.migrateLegacyPuntoVentaCais();
+    const rows = this.puntoVentaCaiRepo.findAll();
+    const pvs = typeof this.puntoVentaRepo?.findAll === 'function' ? this.puntoVentaRepo.findAll() : [];
+    const pvById = new Map(pvs.map(p => [Number(p.id), p]));
+    const filtered = puntoVentaId
+      ? rows.filter(r => Number(r.punto_venta_id) === Number(puntoVentaId))
+      : rows;
+    return filtered
+      .map((r) => {
+        const pv = pvById.get(Number(r.punto_venta_id));
+        return {
+          ...r,
+          punto_venta_numero: pv?.numero ?? null,
+          punto_venta_nombre: pv?.nombre ?? '',
+        };
+      })
+      .sort((a, b) => {
+        if (Number(a.punto_venta_id) !== Number(b.punto_venta_id)) {
+          return Number(a.punto_venta_id) - Number(b.punto_venta_id);
+        }
+        const cmpTipo = String(a.tipo_comprobante_code || '').localeCompare(String(b.tipo_comprobante_code || ''));
+        if (cmpTipo !== 0) return cmpTipo;
+        const cmpVto = String(b.fecha_vencimiento || '').localeCompare(String(a.fecha_vencimiento || ''));
+        if (cmpVto !== 0) return cmpVto;
+        return Number(b.id || 0) - Number(a.id || 0);
+      });
+  }
+
+  savePuntoVentaCai(data = {}) {
+    const id = data.id ? Number(data.id) : null;
+    const existing = id ? this.puntoVentaCaiRepo.findById(id) : null;
+    if (id && !existing) return null;
+
+    const puntoVentaId = data.punto_venta_id !== undefined
+      ? Number(data.punto_venta_id)
+      : Number(existing?.punto_venta_id);
+    if (!puntoVentaId) throw new Error('Debe seleccionar un punto de venta válido.');
+    const pv = this.puntoVentaRepo.findById(puntoVentaId);
+    if (!pv) throw new Error('Punto de venta no encontrado.');
+
+    const tipoCode = String(
+      data.tipo_comprobante_code !== undefined
+        ? data.tipo_comprobante_code
+        : (existing?.tipo_comprobante_code || 'REM-R'),
+    ).trim().toUpperCase();
+    if (!tipoCode) throw new Error('El tipo de comprobante es obligatorio.');
+
+    const cai = String(data.cai !== undefined ? data.cai : (existing?.cai || '')).trim();
+    if (!/^\d{14}$/.test(cai)) {
+      throw new Error('El CAI debe tener exactamente 14 dígitos numéricos.');
+    }
+
+    const fechaVto = String(
+      data.fecha_vencimiento !== undefined
+        ? data.fecha_vencimiento
+        : (existing?.fecha_vencimiento || ''),
+    ).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaVto) || Number.isNaN(Date.parse(`${fechaVto}T00:00:00Z`))) {
+      throw new Error('La fecha de vencimiento del CAI es inválida (formato YYYY-MM-DD).');
+    }
+
+    const numeroDesde = Math.max(
+      1,
+      parseInt(data.numero_desde !== undefined ? data.numero_desde : (existing?.numero_desde ?? 1), 10) || 1,
+    );
+    const numeroHasta = Math.max(
+      1,
+      parseInt(data.numero_hasta !== undefined ? data.numero_hasta : (existing?.numero_hasta ?? 99999999), 10) || 99999999,
+    );
+    if (numeroDesde > numeroHasta) {
+      throw new Error('El número "Desde" no puede ser mayor al número "Hasta".');
+    }
+
+    const activo = data.activo !== undefined
+      ? (data.activo ? 1 : 0)
+      : (existing ? Number(existing.activo) : 1);
+    const observaciones = String(
+      data.observaciones !== undefined ? data.observaciones : (existing?.observaciones || ''),
+    ).trim();
+
+    const payload = {
+      punto_venta_id: puntoVentaId,
+      tipo_comprobante_code: tipoCode,
+      cai,
+      fecha_vencimiento: fechaVto,
+      numero_desde: numeroDesde,
+      numero_hasta: numeroHasta,
+      activo,
+      observaciones,
+    };
+
+    if (id) {
+      this.puntoVentaCaiRepo.update(id, payload);
+      return id;
+    }
+    return this.puntoVentaCaiRepo.create(payload);
+  }
+
+  deletePuntoVentaCai(id) {
+    this.puntoVentaCaiRepo.delete(Number(id));
+  }
+
+  resolverCaiVigente({
+    puntoVentaId = null,
+    puntoVentaNumero = null,
+    tipoComprobanteCode = 'REM-R',
+    fecha = null,
+    numeroComprobante = null,
+  } = {}) {
+    this.migrateLegacyPuntoVentaCais();
+    const targetDate = String(fecha || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const code = String(tipoComprobanteCode || 'REM-R').trim().toUpperCase();
+
+    let pv = null;
+    if (puntoVentaId) pv = this.puntoVentaRepo.findById(Number(puntoVentaId));
+    else if (puntoVentaNumero) pv = this.puntoVentaRepo.where('numero', Number(puntoVentaNumero)).first();
+    else pv = this.puntoVentaRepo.where('es_default', 1).first();
+    if (!pv) return null;
+
+    let nroComp = null;
+    if (numeroComprobante !== null && numeroComprobante !== undefined && numeroComprobante !== '') {
+      const parsed = parseComprobanteNumeroParts(numeroComprobante);
+      nroComp = parsed.cbteNro ?? (parseInt(numeroComprobante, 10) || null);
+    }
+
+    const allCais = this.puntoVentaCaiRepo.findAll();
+    const candidates = allCais
+      .filter((c) => {
+        if (Number(c.punto_venta_id) !== Number(pv.id)) return false;
+        if (String(c.tipo_comprobante_code || '').trim().toUpperCase() !== code) return false;
+        if (Number(c.activo) !== 1) return false;
+        if (String(c.fecha_vencimiento || '') < targetDate) return false;
+        if (nroComp !== null) {
+          const desde = Number(c.numero_desde || 1);
+          const hasta = Number(c.numero_hasta || 99999999);
+          if (nroComp < desde || nroComp > hasta) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const cmpVto = String(b.fecha_vencimiento || '').localeCompare(String(a.fecha_vencimiento || ''));
+        if (cmpVto !== 0) return cmpVto;
+        return Number(b.id || 0) - Number(a.id || 0);
+      });
+
+    if (candidates.length > 0) {
+      const best = candidates[0];
+      return {
+        id: best.id,
+        cai: best.cai,
+        fecha_vencimiento: best.fecha_vencimiento,
+        numero_desde: best.numero_desde,
+        numero_hasta: best.numero_hasta,
+        punto_venta_id: pv.id,
+        punto_venta_numero: pv.numero,
+        tipo_comprobante_code: code,
+      };
+    }
+
+    if (code === 'REM-R' && String(pv.cai || '').trim()) {
+      const legacyVto = String(pv.cai_vto || '').trim();
+      if (!legacyVto || legacyVto >= targetDate) {
+        return {
+          cai: String(pv.cai).trim(),
+          fecha_vencimiento: legacyVto,
+          numero_desde: 1,
+          numero_hasta: 99999999,
+          punto_venta_id: pv.id,
+          punto_venta_numero: pv.numero,
+          tipo_comprobante_code: code,
+          legacy: true,
+        };
+      }
+    }
+
+    return null;
+  }
+}
+
+export const defaultConfigService = new ConfigService();

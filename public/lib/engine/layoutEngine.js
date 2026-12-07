@@ -181,15 +181,16 @@ export function mountPageView(container, {
 
   const renderAction = (a, idx) => {
     const cls = a.className || (a.primary ? 'btn btn-primary' : 'btn');
+    const tourAttr = a.primary ? ' data-tour="btn-primary-action"' : '';
     if (a.href) {
-      return `<a href="${esc(a.href)}" data-link class="${esc(cls)}">${esc(a.label)}</a>`;
+      return `<a href="${esc(a.href)}" data-link class="${esc(cls)}"${tourAttr}>${esc(a.label)}</a>`;
     }
-    return `<button type="button" class="${esc(cls)}" data-page-action="${idx}">${esc(a.label)}</button>`;
+    return `<button type="button" class="${esc(cls)}" data-page-action="${idx}"${tourAttr}>${esc(a.label)}</button>`;
   };
 
   container.innerHTML = `
     <div class="ve-page-shell">
-      <div class="page-header">
+      <div class="page-header" data-tour="page-header">
         <div>
           ${breadcrumb ? `<div class="ve-detail-breadcrumb"><a href="${esc(breadcrumb.href)}" data-link>← ${esc(breadcrumb.label)}</a></div>` : ''}
           <h1>${esc(title)}</h1>

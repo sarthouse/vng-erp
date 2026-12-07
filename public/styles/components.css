@@ -632,6 +632,36 @@ input[type="number"] {
   width: auto;
   margin: 0;
 }
+.form-grid > .checkbox-group,
+.form-grid > .form-actions {
+  grid-column: 1 / -1;
+}
+.checkbox-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 18px;
+  padding: 6px 0;
+  align-items: center;
+}
+.checkbox-group > label,
+.checkbox-group > .checkbox-label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text);
+  cursor: pointer;
+  margin: 0;
+}
+.checkbox-group input[type="checkbox"] {
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  flex-shrink: 0;
+}
 
 /* Harmonized global form controls */
 

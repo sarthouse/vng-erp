@@ -7,16 +7,16 @@ import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { createStateMachine } from '../src/core/stateMachine.js';
 import { createEventBus, domainBus } from '../src/core/eventBus.js';
-import * as compraSvc from '../src/services/comercial/compraService.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as ocSvc from '../src/services/comercial/ordenCompraService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import * as tesSvc from '../src/services/finanzas/tesoreriaService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import * as nominaSvc from '../src/services/rrhh/nominaService.js';
-import * as recetaSvc from '../src/services/produccion/recetaService.js';
-import * as produccionSvc from '../src/services/produccion/produccionService.js';
+import * as compraSvc from '../src/modules/compras/services/compraService.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as ocSvc from '../src/modules/compras/services/ordenCompraService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import * as tesSvc from '../src/modules/tesoreria/services/tesoreriaService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import * as nominaSvc from '../src/modules/rrhh/services/nominaService.js';
+import * as recetaSvc from '../src/modules/mrp/services/recetaService.js';
+import * as produccionSvc from '../src/modules/mrp/services/produccionService.js';
 
 const productoRepo = new BaseRepository({ model: MODELS.productos });
 const ubicacionRepo = new BaseRepository({ model: MODELS.ubicaciones });
@@ -284,7 +284,7 @@ const TEST_DB_EB = `test_suite_sm_eventbus_${Date.now()}`;
 function cleanupDbEb() {
   closeConnection(TEST_DB_EB);
   for (const ext of ['', '-shm', '-wal']) {
-    try { fs.rmSync(`./db/${TEST_DB_EB}.sqlite${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
+    try { fs.rmSync(`${getDbPath(TEST_DB_EB)}${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
   }
 }
 

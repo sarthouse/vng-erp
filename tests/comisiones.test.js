@@ -13,11 +13,11 @@ import {
   CLASES_DOCUMENTO,
   TIPOS_PRODUCTO,
 } from '../src/core/stateMachine.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as nominaSvc from '../src/services/rrhh/nominaService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as nominaSvc from '../src/modules/rrhh/services/nominaService.js';
 import { domainBus } from '../src/core/eventBus.js';
-import { registerDomainSubscribers } from '../src/services/domainEvents.js';
-import { defaultComisionService } from '../src/services/comercial/comisionService.js';
+import { registerDomainSubscribers } from '../src/modules/domainEvents.js';
+import { defaultComisionService } from '../src/modules/ventas/services/comisionService.js';
 
 const usuarioRepo = new BaseRepository({ model: MODELS.usuarios });
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });

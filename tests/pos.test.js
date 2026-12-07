@@ -7,9 +7,9 @@ import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { runWithEmpresa } from '../src/core/empresaContext.js';
 import { ESTADOS_CAJA_SESION, ESTADOS_VENTA, ESTADOS_COBRO } from '../src/core/stateMachine.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import * as posSvc from '../src/services/comercial/posService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import * as posSvc from '../src/modules/pos/services/posService.js';
 
 const empresaRepo = new BaseRepository({ model: MODELS.empresas });
 const cuentaRepo = new BaseRepository({ model: MODELS.cuentas });

@@ -2,24 +2,24 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-import { initDb, runWithDatabase, closeConnection } from '../src/db.js';
+import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import { assertValidPdf } from './helpers/assertPdf.js';
 import { MODELS } from '../src/db/models.js';
 import { buildCreateTableSql, getWritableColumns, validateAgainstModel } from '../src/core/schemaBuilder.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as recetaSvc from '../src/services/produccion/recetaService.js';
-import * as curvaSvc from '../src/services/produccion/curvaService.js';
-import * as presSvc from '../src/services/produccion/presupuestoService.js';
-import * as pedidoSvc from '../src/services/produccion/pedidoService.js';
-import * as produccionSvc from '../src/services/produccion/produccionService.js';
-import * as invSvc from '../src/services/inventario/inventarioService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import * as importSvc from '../src/services/exchange/importService.js';
-import * as configSvc from '../src/services/config/configService.js';
-import * as compraSvc from '../src/services/comercial/compraService.js';
-import * as asientoSvc from '../src/services/finanzas/asientoService.js';
-import { buildRecetaFichaPdf } from '../src/services/print/recetaPdfService.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as recetaSvc from '../src/modules/mrp/services/recetaService.js';
+import * as curvaSvc from '../src/modules/mrp/services/curvaService.js';
+import * as presSvc from '../src/modules/mrp/services/presupuestoService.js';
+import * as pedidoSvc from '../src/modules/mrp/services/pedidoService.js';
+import * as produccionSvc from '../src/modules/mrp/services/produccionService.js';
+import * as invSvc from '../src/modules/inventario/services/inventarioService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import * as importSvc from '../src/modules/exchange/services/importService.js';
+import * as configSvc from '../src/modules/base/services/configService.js';
+import * as compraSvc from '../src/modules/compras/services/compraService.js';
+import * as asientoSvc from '../src/modules/contabilidad/services/asientoService.js';
+import { buildRecetaFichaPdf } from '../src/modules/mrp/print/recetaPdfService.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 
 const TEST_DB = 'test_suite_domain';
@@ -27,7 +27,7 @@ const TEST_DB = 'test_suite_domain';
 function cleanupDb() {
   closeConnection(TEST_DB);
   for (const ext of ['', '-shm', '-wal']) {
-    try { fs.rmSync(`./db/${TEST_DB}.sqlite${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
+    try { fs.rmSync(`${getDbPath(TEST_DB)}${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
   }
 }
 

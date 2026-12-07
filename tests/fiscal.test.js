@@ -1,26 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { db, initDb, runWithDatabase, closeConnection } from '../src/db.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import * as tesSvc from '../src/services/finanzas/tesoreriaService.js';
-import * as libroIvaSvc from '../src/services/afip/libroIvaService.js';
-import { generateRetencionPdf } from '../src/services/print/retencionPdfService.js';
-import { generateVentaPdf } from '../src/services/print/ventaPdfService.js';
+import { db, initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import { BaseRepository } from '../src/core/BaseRepository.js';
+import { MODELS } from '../src/db/models.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import * as tesSvc from '../src/modules/tesoreria/services/tesoreriaService.js';
+import * as libroIvaSvc from '../src/modules/afip/services/libroIvaService.js';
+import { generateRetencionPdf } from '../src/modules/afip/print/retencionPdfService.js';
+import { generateVentaPdf } from '../src/modules/ventas/print/ventaPdfService.js';
 import {
   resolveLetraFiscal,
   validateComprobanteFiscal,
   isFacturaAMonotributo,
-} from '../src/services/afip/fiscalRules.js';
+} from '../src/modules/afip/services/fiscalRules.js';
 
 const TEST_DB_FL = 'test_suite_fiscal_localization';
+const productosRepo = new BaseRepository({ model: MODELS.productos });
+const cuentasRepo = new BaseRepository({ model: MODELS.cuentas });
+const impuestosRepo = new BaseRepository({ model: MODELS.impuestos_config });
+const asientosRepo = new BaseRepository({ model: MODELS.asientos });
+const asientoLineasRepo = new BaseRepository({ model: MODELS.asiento_lineas });
+const ventasRepo = new BaseRepository({ model: MODELS.ventas });
+const diariosRepo = new BaseRepository({ model: MODELS.diarios });
+const planCuentasRepo = new BaseRepository({ model: MODELS.plan_cuentas });
 
 function cleanupDb_FL() {
   closeConnection(TEST_DB_FL);
   for (const ext of ['', '-shm', '-wal']) {
-    try { fs.rmSync(`./db/${TEST_DB_FL}.sqlite${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
+    try { fs.rmSync(`${getDbPath(TEST_DB_FL)}${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
   }
 }
 
@@ -66,7 +76,7 @@ test('Localización Fiscal Argentina: Jurisdicciones, Padrón IIBB, Libro IVA Di
 
     // 3. Libro IVA Digital (Ventas) + TXT ARCA + Reporte por Jurisdicción
     const pltId = prodSvc.createPlantilla({ nombre: 'Bota Cuero', tipo: 'almacenable', se_vende: 1, se_compra: 1 });
-    const prod = db.prepare('SELECT id FROM productos WHERE plantilla_id = ?').get(pltId);
+    const prod = productosRepo.query().where('plantilla_id', pltId).get();
 
     const vFaId = ventaSvc.createVenta({
       contacto_id: cliPbaId,
@@ -129,9 +139,9 @@ test('Localización Fiscal Argentina: Jurisdicciones, Padrón IIBB, Libro IVA Di
       provincia: 'Buenos Aires',
       es_proveedor: true,
     });
-    const banco = db.prepare("SELECT id FROM cuentas WHERE tipo = 'banco' LIMIT 1").get();
-    const retGan = db.prepare("SELECT id FROM impuestos_config WHERE codigo = 'RET-GAN' LIMIT 1").get();
-    const retIibb = db.prepare("SELECT id FROM impuestos_config WHERE codigo = 'RET-IIBB-ARBA' LIMIT 1").get();
+    const banco = cuentasRepo.query().where('tipo', 'banco').get();
+    const retGan = impuestosRepo.query().where('codigo', 'RET-GAN').get();
+    const retIibb = impuestosRepo.query().where('codigo', 'RET-IIBB-ARBA').get();
 
     const pagoId = tesSvc.createPago({
       fecha: '2026-11-14',
@@ -150,9 +160,9 @@ test('Localización Fiscal Argentina: Jurisdicciones, Padrón IIBB, Libro IVA Di
     assert.ok(pagoData.retenciones[0].numero_certificado.startsWith('RET-'));
 
     // Verificar asiento balanceado (Debe 10000 = Haber 9650 + 200 + 150)
-    const asiento = db.prepare("SELECT * FROM asientos WHERE tipo_origen = 'pago' AND origen_id = ?").get(pagoId);
+    const asiento = asientosRepo.query().where('tipo_origen', 'pago').where('origen_id', pagoId).get();
     assert.ok(asiento);
-    const aLineas = db.prepare('SELECT debe, haber FROM asiento_lineas WHERE asiento_id = ?').all(asiento.id);
+    const aLineas = asientoLineasRepo.query().where('asiento_id', asiento.id).all();
     const totDebe = aLineas.reduce((s, l) => s + l.debe, 0);
     const totHaber = aLineas.reduce((s, l) => s + l.haber, 0);
     assert.equal(totDebe, 10000);
@@ -174,7 +184,7 @@ test('Localización Fiscal Argentina: Jurisdicciones, Padrón IIBB, Libro IVA Di
     assert.equal(sifere.cantidad, 1);
 
     // 5. QR AFIP en PDF de factura
-    const ventaRow = db.prepare('SELECT * FROM ventas WHERE id = ?').get(vFaId);
+    const ventaRow = ventasRepo.findById(vFaId);
     const ventaPdf = generateVentaPdf({ venta: { ...ventaRow, cae_vencimiento: '2026-11-20', cliente_cuit: '30-71111111-9' }, lineas: [] }, { razon_social: 'Vanguard SA', cuit: '30-70000000-1' });
     assert.ok(ventaPdf.toString('ascii', 0, 5) === '%PDF-');
   });
@@ -251,15 +261,15 @@ test('fiscalRules + ventaPdfService: leyenda RG 5003/21 en Factura A a Monotribu
 test('diarios.es_fiscal + planCuentasTemplates: bloquea factura fiscal en diario no fiscal y aplica plantilla Monotributo', async () => {
   const fs = await import('node:fs');
   const { db, initDb, runWithDatabase, closeConnection } = await import('../src/db.js');
-  const ventaSvc = await import('../src/services/comercial/ventaService.js');
-  const contactoSvc = await import('../src/services/comercial/contactoService.js');
-  const { applyPlanCuentasTemplate } = await import('../src/services/finanzas/planCuentasTemplates.js');
+  const ventaSvc = await import('../src/modules/ventas/services/ventaService.js');
+  const contactoSvc = await import('../src/modules/contactos/services/contactoService.js');
+  const { applyPlanCuentasTemplate } = await import('../src/modules/contabilidad/services/planCuentasTemplates.js');
 
   const TEST_DB_FR = 'test_suite_diario_tpl';
   const cleanup_FR = () => {
     closeConnection(TEST_DB_FR);
     for (const ext of ['', '-shm', '-wal']) {
-      try { fs.rmSync(`./db/${TEST_DB_FR}.sqlite${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
+      try { fs.rmSync(`${getDbPath(TEST_DB_FR)}${ext}`, { force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* ignore transient Windows lock */ }
     }
   };
   cleanup_FR();
@@ -268,7 +278,7 @@ test('diarios.es_fiscal + planCuentasTemplates: bloquea factura fiscal en diario
   try {
     runWithDatabase(TEST_DB_FR, () => {
       const cliId = contactoSvc.createContacto({ nombre: 'Cli Fiscal Test', es_cliente: true, condicion_iva: 'Responsable Inscripto' });
-      const diarioInt = db.prepare("SELECT id FROM diarios WHERE codigo = 'VTA-INT'").get();
+      const diarioInt = diariosRepo.query().where('codigo', 'VTA-INT').get();
       assert.ok(diarioInt);
 
       assert.throws(() => ventaSvc.createVenta({
@@ -292,7 +302,7 @@ test('diarios.es_fiscal + planCuentasTemplates: bloquea factura fiscal en diario
 
       const res = applyPlanCuentasTemplate(db, 'monotributo');
       assert.equal(res.plantilla, 'monotributo');
-      const ivaDeb = db.prepare("SELECT activo FROM plan_cuentas WHERE codigo = '2.1.02'").get();
+      const ivaDeb = planCuentasRepo.query().where('codigo', '2.1.02').get();
       assert.equal(ivaDeb.activo, 0);
     });
   } finally {

@@ -15,9 +15,9 @@ import {
   ESTADOS_VENTA,
   CARACTERES_DOCUMENTO,
 } from '../src/core/stateMachine.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import { PrintSpoolService } from '../src/services/config/printSpoolService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import { PrintSpoolService } from '../src/modules/etiquetas/services/printSpoolService.js';
 
 const empresaRepo = new BaseRepository({ model: MODELS.empresas });
 const productoRepo = new BaseRepository({ model: MODELS.productos });

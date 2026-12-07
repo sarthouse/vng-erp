@@ -12,7 +12,7 @@ import {
   ESTADOS_ENTRADA_TRABAJO,
   TIPOS_FERIADO,
 } from '../src/core/stateMachine.js';
-import * as nominaSvc from '../src/services/rrhh/nominaService.js';
+import * as nominaSvc from '../src/modules/rrhh/services/nominaService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_rrhh_av_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

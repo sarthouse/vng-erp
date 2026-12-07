@@ -219,18 +219,19 @@ export function mountAppShell(targetEl = document.body) {
           </div>
         </div>
         <div class="topbar-actions">
+          <button type="button" class="btn secondary btn-sm" id="btn-topbar-tutorials" data-tour="topbar-help" title="Abrir Centro de Tutoriales y Guías">? Tutoriales</button>
           <a class="topbar-db-badge sx-cb4589" id="topbar-db-badge" href="/bases-datos" data-link title="Cambiar base de datos">Base: -</a>
-          <div id="topbar-empresa-wrap"></div>
+          <div id="topbar-empresa-wrap" data-tour="topbar-empresa"></div>
         </div>
       </div>
     </header>
 
     <div class="app-shell" id="app-shell">
-      <aside class="sidebar" id="sidebar">
+      <aside class="sidebar" id="sidebar" data-tour="sidebar">
         <nav class="sidebar-nav" id="main-nav">
           <a class="tab sx-a58b07" href="/" data-link>Dashboard</a>
           <a class="tab sx-a58b07" href="/tareas" data-link>Tareas</a>
-          <button type="button" class="sidebar-search-btn" id="btn-cmd-palette" title="Ir a pantalla (Ctrl+K)">
+          <button type="button" class="sidebar-search-btn" id="btn-cmd-palette" data-tour="topbar-search" title="Ir a pantalla (Ctrl+K)">
             ${SEARCH_ICON_SVG}
             <span>Ir a...</span>
             <kbd>Ctrl+K</kbd>

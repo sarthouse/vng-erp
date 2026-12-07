@@ -10,10 +10,10 @@ import {
   BASES_CALCULO_COMISION,
   BASES_IMPONIBLE_COMISION,
 } from '../src/core/stateMachine.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import { defaultCrmPipelineService } from '../src/services/crm/crmPipelineService.js';
-import { defaultComisionService } from '../src/services/comercial/comisionService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import { defaultCrmPipelineService } from '../src/modules/crm/services/crmPipelineService.js';
+import { defaultComisionService } from '../src/modules/ventas/services/comisionService.js';
 
 const DB_NAME = process.env.DEMO_DB || 'demo';
 

@@ -28,9 +28,9 @@ function walkJsFiles(dir) {
   return results;
 }
 
-test('Cumplimiento arquitectónico: cero db.prepare() o db.exec() en src/services/, src/routes/ y src/db/seed.js', () => {
+test('Cumplimiento arquitectónico: cero db.prepare() o db.exec() en src/modules/, src/routes/ y src/db/seed.js', () => {
   const files = [
-    ...walkJsFiles(path.resolve('src/services')),
+    ...walkJsFiles(path.resolve('src/modules')),
     ...walkJsFiles(path.resolve('src/routes')),
     path.resolve('src/db/seed.js'),
   ];
@@ -49,8 +49,8 @@ test('Cumplimiento arquitectónico: cero db.prepare() o db.exec() en src/service
   assert.deepEqual(violations, [], `Se detectó SQL crudo prohibido:\n${violations.join('\n')}`);
 });
 
-test('Cumplimiento SRP en src/services/print/: cero acceso a BaseRepository, MODELS o repositorios', () => {
-  const printFiles = walkJsFiles(path.resolve('src/services/print'));
+test('Cumplimiento SRP en print/ (core/print y modules/*/print): cero acceso a BaseRepository, MODELS o repositorios', () => {
+  const printFiles = walkJsFiles(path.resolve('src')).filter(f => /[\\/](?:core|modules[\\/][^\\/]+)[\\/]print[\\/]/.test(f));
   const violations = [];
   for (const file of printFiles) {
     const content = fs.readFileSync(file, 'utf8');

@@ -43,7 +43,7 @@ async function main() {
     readSafe(path.join(ROOT, '.env')),
     readSafe(path.join(ROOT, 'server.js')),
     readSafe(path.join(ROOT, 'src/middlewares/security.js')),
-    readSafe(path.join(ROOT, 'src/services/auth/authService.js')),
+    readSafe(path.join(ROOT, 'src/modules/base/services/authService.js')),
     readSafe(path.join(ROOT, 'src/routes/api.js')),
     readSafe(path.join(ROOT, 'src/config/env.js')),
   ]);
@@ -105,8 +105,8 @@ async function main() {
     infos.push('[Re-Auth] Re-autenticación por contraseña activa para operaciones críticas.');
   }
 
-  const authRoutesRaw = await readSafe(path.join(ROOT, 'src/routes/authRoutes.js'));
-  const dbRoutesRaw = await readSafe(path.join(ROOT, 'src/routes/dbRoutes.js'));
+  const authRoutesRaw = await readSafe(path.join(ROOT, 'src/modules/base/routes/authRoutes.js'));
+  const dbRoutesRaw = await readSafe(path.join(ROOT, 'src/modules/base/routes/dbRoutes.js'));
   if (!authRoutesRaw.includes('checkRateLimit') || !dbRoutesRaw.includes('checkRateLimit')) {
     criticals.push('[Brute Force] Falta checkRateLimit en authRoutes.js o dbRoutes.js.');
   }

@@ -6,12 +6,12 @@ import { Readable } from 'node:stream';
 
 import { initDb, runWithDatabase, closeConnection, getDbPath, db } from '../src/db.js';
 import { handleApi } from '../src/routes/api.js';
-import * as authSvc from '../src/services/auth/authService.js';
-import * as configSvc from '../src/services/config/configService.js';
-import { SmtpService } from '../src/services/config/smtpService.js';
+import * as authSvc from '../src/modules/base/services/authService.js';
+import * as configSvc from '../src/modules/base/services/configService.js';
+import { SmtpService } from '../src/modules/base/services/smtpService.js';
 import { applySecurityHeaders } from '../src/middlewares/security.js';
 import { encryptSecret, decryptSecret, isEncryptedSecret } from '../src/core/cryptoVault.js';
-import { DemoSandboxService } from '../src/services/auth/demoSandboxService.js';
+import { DemoSandboxService } from '../src/modules/base/services/demoSandboxService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_smtp_reauth_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

@@ -1,18 +1,9 @@
-import { RRHH_MODELS } from './models.js';
-import { MODULE_KINDS } from '../../core/moduleRegistry.js';
-import { handleNominaRoutes } from '../../routes/nominaRoutes.js';
-import { registerRrhhListeners } from './listeners.js';
+export { RRHH_MODELS } from './models.js';
+export * as libroSueldosDigitalSvc from './services/libroSueldosDigitalService.js';
+export * as nominaSvc from './services/nominaService.js';
+export { generateNominaPdf } from './print/nominaPdfService.js';
+export { generateRecibosSueldoPdf } from './print/reciboSueldoPdfService.js';
 
-export { RRHH_MODELS, registerRrhhListeners };
+import { handleNominaRoutes } from './routes/nominaRoutes.js';
 
-export const rrhhManifest = {
-  id: 'rrhh',
-  name: 'RRHH y Nómina (LCT)',
-  kind: MODULE_KINDS.APP,
-  requires: ['base-contactos'],
-  models: RRHH_MODELS,
-  permissions: ['rrhh.ver', 'rrhh.editar'],
-  routePrefixes: ['/api/nomina', '/api/empleados'],
-  routes: handleNominaRoutes,
-  registerListeners: registerRrhhListeners,
-};
+export const routeHandlers = [handleNominaRoutes];

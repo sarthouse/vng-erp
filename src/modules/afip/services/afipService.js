@@ -1,0 +1,1195 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DB_DIR } from '../../../db.js';
+import { BaseRepository } from '../../../core/BaseRepository.js';
+import { getActiveEmpresaId } from '../../../core/empresaContext.js';
+import { encryptSecret, decryptSecret } from '../../../core/cryptoVault.js';
+import { MODELS } from '../../../db/models.js';
+import { CARACTERES_DOCUMENTO, CLASES_DOCUMENTO, TIPOS_DOCUMENTO_IDENTIDAD, TIPOS_IMPUESTO } from '../../../core/stateMachine.js';
+import {
+  generateKeyAndCsr,
+  signLoginTicketRequest,
+  parseCertificateInfo,
+} from './afipCrypto.js';
+import { validateComprobanteFiscal, getMonedaAfipCode } from './fiscalRules.js';
+import { ESTADOS_VENTA } from '../../../core/stateMachine.js';
+
+const empresaRepo = new BaseRepository({ model: MODELS.empresa_config });
+const empresasRepo = new BaseRepository({ model: MODELS.empresas });
+const ventaRepo = new BaseRepository({ model: MODELS.ventas });
+const ventaLineaRepo = new BaseRepository({ model: MODELS.venta_lineas });
+const puntoVentaRepo = new BaseRepository({ model: MODELS.puntos_venta });
+const contactoRepo = new BaseRepository({ model: MODELS.contactos });
+const compraRepo = new BaseRepository({ model: MODELS.compras });
+const ventaImpuestoRepo = new BaseRepository({ model: MODELS.venta_impuestos });
+const asientoRepo = new BaseRepository({ model: MODELS.asientos });
+const tipoComprobanteRepo = new BaseRepository({ model: MODELS.tipos_comprobante });
+const afipXmlLogRepo = new BaseRepository({ model: MODELS.afip_xml_logs });
+
+const ENDPOINTS = {
+  homologacion: {
+    wsaa: 'https://wsaahomo.afip.gov.ar/ws/services/LoginCms',
+    wsfe: 'https://wswhomo.afip.gov.ar/wsfev1/service.asmx',
+    padron: 'https://awshomo.afip.gov.ar/sr-padron/webservices/personaServiceA5',
+    wscdc: 'https://wswhomo.afip.gov.ar/wscdc/service.asmx',
+  },
+  produccion: {
+    wsaa: 'https://wsaa.afip.gov.ar/ws/services/LoginCms',
+    wsfe: 'https://servicios1.afip.gov.ar/wsfev1/service.asmx',
+    padron: 'https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA5',
+    wscdc: 'https://servicios1.afip.gov.ar/WSCDC/service.asmx',
+  },
+};
+
+// Mapeo de códigos internos de tipo_comprobante a códigos AFIP WSFEv1
+const AFIP_CBTE_TIPO = {
+  'FA-A': 1, 'ND-A': 2, 'NC-A': 3, 'REC-A': 4,
+  'FA-B': 6, 'ND-B': 7, 'NC-B': 8, 'REC-B': 9,
+  'FA-C': 11, 'ND-C': 12, 'NC-C': 13, 'REC-C': 15,
+  'FA-M': 51, 'ND-M': 52, 'NC-M': 53,
+  'FCE-A': 201, 'NDE-A': 202, 'NCE-A': 203,
+  'FCE-B': 206, 'NDE-B': 207, 'NCE-B': 208,
+  'FCE-C': 211, 'NDE-C': 212, 'NCE-C': 213,
+};
+
+const AFIP_DOC_TIPO = {
+  CUIT: 80,
+  CUIL: 86,
+  CDI: 87,
+  LE: 89,
+  LC: 90,
+  CI: 91,
+  Pasaporte: 94,
+  DNI: 96,
+  'Consumidor Final': 99,
+};
+
+const AFIP_COND_IVA_RECEPTOR = {
+  'Responsable Inscripto': 1,
+  'IVA Responsable Inscripto': 1,
+  Exento: 4,
+  'IVA Sujeto Exento': 4,
+  'Consumidor Final': 5,
+  Monotributo: 6,
+  Monotributista: 6,
+  'Responsable Monotributo': 6,
+  'No Categorizado': 7,
+  'Sujeto No Categorizado': 7,
+  'IVA No Alcanzado': 15,
+};
+
+const AFIP_ALIC_IVA_ID = {
+  0: 3,
+  10.5: 4,
+  21: 5,
+  27: 6,
+  5: 8,
+  2.5: 9,
+};
+
+const AFIP_FCE_TIPOS = new Set([201, 202, 203, 206, 207, 208, 211, 212, 213]);
+const afipSequenceLocks = new Map();
+
+function withAfipSequenceLock(key, fn) {
+  const prev = afipSequenceLocks.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  const cleanup = next.then(() => {}, () => {}).finally(() => {
+    if (afipSequenceLocks.get(key) === cleanup) {
+      afipSequenceLocks.delete(key);
+    }
+  });
+  afipSequenceLocks.set(key, cleanup);
+  return next;
+}
+
+function resolveAfipTributoId(nombre = '', tipo = '') {
+  const txt = `${nombre} ${tipo}`.toLowerCase();
+  if (txt.includes('iibb') || txt.includes('ingresos brutos') || txt.includes('provincial')) return 7;
+  if (txt.includes('municipal')) return 8;
+  if (txt.includes('interno')) return 4;
+  if (txt.includes('iva') && txt.includes('percep')) return 6;
+  if (txt.includes('nacional') || txt.includes('ganancia')) return 1;
+  return 99;
+}
+
+function buildTributosXml(ventaId, impTrib, impNeto) {
+  if (impTrib <= 0) return '';
+  const rows = ventaImpuestoRepo.query()
+    .select('nombre', 'tipo', 'base', 'alicuota', 'monto')
+    .where('venta_id', Number(ventaId))
+    .all()
+    .filter(r => r.tipo !== TIPOS_IMPUESTO.IVA && Number(r.monto || 0) > 0);
+
+  const nodes = rows.length > 0
+    ? rows.map(r => {
+      const id = resolveAfipTributoId(r.nombre, r.tipo);
+      const base = Number(r.base || impNeto || 0);
+      const alic = Number(r.alicuota || 0);
+      const imp = Number(r.monto || 0);
+      return [
+        '            <ar:Tributo>',
+        `              <ar:Id>${id}</ar:Id>`,
+        `              <ar:Desc>${escXml(String(r.nombre || 'Percepción / Tributo').slice(0, 100))}</ar:Desc>`,
+        `              <ar:BaseImp>${base.toFixed(2)}</ar:BaseImp>`,
+        `              <ar:Alic>${alic.toFixed(2)}</ar:Alic>`,
+        `              <ar:Importe>${imp.toFixed(2)}</ar:Importe>`,
+        '            </ar:Tributo>',
+      ].join('\n');
+    })
+    : [[
+      '            <ar:Tributo>',
+      '              <ar:Id>99</ar:Id>',
+      '              <ar:Desc>Otros Tributos / Percepciones</ar:Desc>',
+      `              <ar:BaseImp>${Number(impNeto || 0).toFixed(2)}</ar:BaseImp>`,
+      '              <ar:Alic>0.00</ar:Alic>',
+      `              <ar:Importe>${impTrib.toFixed(2)}</ar:Importe>`,
+      '            </ar:Tributo>',
+    ].join('\n')];
+
+  return `          <ar:Tributos>\n${nodes.join('\n')}\n          </ar:Tributos>`;
+}
+
+function addDaysIso(dateStr, days) {
+  const base = dateStr ? new Date(`${String(dateStr).slice(0, 10)}T12:00:00Z`) : new Date();
+  if (Number.isNaN(base.getTime())) return toAfipDate(new Date());
+  base.setUTCDate(base.getUTCDate() + days);
+  return toAfipDate(base);
+}
+
+// ── Helpers XML / SOAP ─────────────────────────────────────────────────────
+
+function escXml(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function unescXml(v) {
+  return String(v ?? '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function extractTag(xml, tagName) {
+  const re = new RegExp(`<(?:[a-zA-Z0-9_-]+:)?${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_-]+:)?${tagName}>`, 'i');
+  const m = String(xml || '').match(re);
+  return m ? m[1].trim() : '';
+}
+
+function extractAllBlocks(xml, tagName) {
+  const re = new RegExp(`<(?:[a-zA-Z0-9_-]+:)?${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_-]+:)?${tagName}>`, 'gi');
+  const out = [];
+  let m;
+  while ((m = re.exec(String(xml || ''))) !== null) {
+    out.push(m[1]);
+  }
+  return out;
+}
+
+async function soapPost(url, soapAction, envelopeXml) {
+  const headers = {
+    'Content-Type': 'text/xml; charset=utf-8',
+  };
+  if (soapAction !== undefined && soapAction !== null) {
+    headers.SOAPAction = `"${soapAction}"`;
+  }
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: envelopeXml,
+      signal: AbortSignal.timeout(25000),
+    });
+  } catch (err) {
+    throw new Error(`Error de red comunicándose con AFIP (${url}): ${err.message}`);
+  }
+  const text = await res.text();
+  const fault = extractTag(text, 'faultstring');
+  if (fault) {
+    throw new Error(`AFIP SOAP Fault: ${unescXml(fault)}`);
+  }
+  if (!res.ok) {
+    throw new Error(`AFIP HTTP ${res.status}: ${text.slice(0, 300)}`);
+  }
+  return text;
+}
+
+// ── Lectura / Escritura de configuración AFIP ──────────────────────────────
+
+function resolveAfipEmpresaId() {
+  return Number(getActiveEmpresaId() || 1);
+}
+
+function getEmpresaAfipRow() {
+  const empId = resolveAfipEmpresaId();
+  const cols = [
+    'id', 'razon_social', 'cuit', 'condicion_iva',
+    'afip_entorno', 'afip_private_key', 'afip_csr', 'afip_crt', 'afip_ta_wsfe', 'afip_ta_padron', 'afip_ta_wscdc',
+    'afip_cbu_fce', 'afip_fce_opcion',
+  ];
+  const row = empresasRepo.query().select(...cols).where('id', empId).get();
+  if (empId !== 1) {
+    if (row?.afip_private_key) row.afip_private_key = decryptSecret(row.afip_private_key);
+    return row || {};
+  }
+  const legacy = empresaRepo.query().select(...cols).where('id', 1).get();
+  if (!row) {
+    if (legacy?.afip_private_key) legacy.afip_private_key = decryptSecret(legacy.afip_private_key);
+    return legacy || {};
+  }
+  if (!legacy) {
+    if (row.afip_private_key) row.afip_private_key = decryptSecret(row.afip_private_key);
+    return row;
+  }
+  const merged = { ...row };
+  for (const k of cols) {
+    if (!merged[k] && legacy[k]) merged[k] = legacy[k];
+  }
+  if (merged.afip_private_key) merged.afip_private_key = decryptSecret(merged.afip_private_key);
+  return merged;
+}
+
+function updateEmpresaAfip(fields) {
+  const empId = resolveAfipEmpresaId();
+  if (empresasRepo.findById(empId)) empresasRepo.update(empId, fields);
+  if (empId === 1 && empresaRepo.findById(1)) empresaRepo.update(1, fields);
+}
+
+function getEntorno(row) {
+  return row?.afip_entorno === 'produccion' ? 'produccion' : 'homologacion';
+}
+
+export function getAfipStatus() {
+  const row = getEmpresaAfipRow();
+  let certInfo = null;
+  let certError = '';
+  if (row.afip_crt) {
+    try {
+      certInfo = parseCertificateInfo(row.afip_crt);
+    } catch (e) {
+      certError = e.message;
+    }
+  }
+  return {
+    entorno: getEntorno(row),
+    cuit_empresa: row.cuit || '',
+    razon_social: row.razon_social || '',
+    tiene_key: Boolean(row.afip_private_key),
+    tiene_csr: Boolean(row.afip_csr),
+    tiene_crt: Boolean(row.afip_crt),
+    cert_info: certInfo,
+    cert_error: certError,
+  };
+}
+
+export function setAfipEntorno(entorno) {
+  if (entorno !== 'homologacion' && entorno !== 'produccion') {
+    throw new Error('Entorno AFIP inválido. Debe ser "homologacion" o "produccion"');
+  }
+  updateEmpresaAfip({
+    afip_entorno: entorno,
+    afip_ta_wsfe: '',
+    afip_ta_padron: '',
+    afip_ta_wscdc: '',
+  });
+  return getAfipStatus();
+}
+
+export function generarAfipKeys({ cn = 'vanguard' } = {}) {
+  const row = getEmpresaAfipRow();
+  const entorno = row?.afip_entorno === 'produccion' ? 'produccion' : 'homologacion';
+  const empTag = `emp${resolveAfipEmpresaId()}_${entorno}`;
+  const { privateKeyPem, csrPem } = generateKeyAndCsr({
+    cuit: row.cuit,
+    razonSocial: row.razon_social,
+    cn,
+  });
+  updateEmpresaAfip({
+    afip_private_key: encryptSecret(privateKeyPem),
+    afip_csr: csrPem,
+    afip_ta_wsfe: '',
+    afip_ta_padron: '',
+    afip_ta_wscdc: '',
+  });
+  writeRestrictedAfipFile(`afip_${empTag}.key`, privateKeyPem);
+  writeRestrictedAfipFile(`afip_${empTag}.csr`, csrPem);
+  return getAfipStatus();
+}
+
+function writeRestrictedAfipFile(filename, content) {
+  try {
+    const dir = path.join(DB_DIR, 'afip_crts');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(dir, 0o700); } catch { /* Windows ACLs */ }
+    const filePath = path.join(dir, filename);
+    fs.writeFileSync(filePath, String(content || ''), { encoding: 'utf8', mode: 0o600 });
+    try { fs.chmodSync(filePath, 0o600); } catch { /* Windows ACLs */ }
+  } catch { /* no bloquear si el entorno de test no tiene DB_DIR escribible */ }
+}
+
+export function getAfipCsr() {
+  const row = getEmpresaAfipRow();
+  if (!row.afip_csr) {
+    throw new Error('Todavía no se generó el CSR. Generá la clave y CSR primero.');
+  }
+  return row.afip_csr;
+}
+
+export function guardarAfipCertificado(crtPem) {
+  const clean = String(crtPem || '').trim();
+  if (!clean || clean.length > 65536) {
+    throw new Error('El archivo de certificado es obligatorio y no puede superar los 64 KB');
+  }
+  if (!/-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----/.test(clean)) {
+    throw new Error('El archivo no es un certificado X.509 PEM válido (.crt / .pem / .cer)');
+  }
+  // Validar que Node pueda parsearlo
+  parseCertificateInfo(clean);
+  const row = getEmpresaAfipRow();
+  const entorno = row?.afip_entorno === 'produccion' ? 'produccion' : 'homologacion';
+  const empTag = `emp${resolveAfipEmpresaId()}_${entorno}`;
+  updateEmpresaAfip({
+    afip_crt: clean,
+    afip_ta_wsfe: '',
+    afip_ta_padron: '',
+    afip_ta_wscdc: '',
+  });
+  writeRestrictedAfipFile(`afip_${empTag}.crt`, clean);
+  return getAfipStatus();
+}
+
+// ── WSAA (Autenticación y Ticket de Acceso) ────────────────────────────────
+
+export async function getAuthToken(service = 'wsfe') {
+  const row = getEmpresaAfipRow();
+  const entorno = getEntorno(row);
+  const cuitDigits = String(row.cuit || '').replace(/\D/g, '');
+  if (cuitDigits.length !== 11) {
+    throw new Error('Configurá el CUIT de la empresa (11 dígitos) antes de conectar con AFIP');
+  }
+  if (!row.afip_private_key || !row.afip_crt) {
+    throw new Error('Falta configurar la clave privada y el certificado (.crt) de AFIP en Configuración');
+  }
+
+  const cacheCol = service === 'wsfe'
+    ? 'afip_ta_wsfe'
+    : service === 'wscdc'
+      ? 'afip_ta_wscdc'
+      : 'afip_ta_padron';
+  if (row[cacheCol]) {
+    try {
+      const cached = JSON.parse(row[cacheCol]);
+      const expMs = Date.parse(cached.expirationTime);
+      if (
+        cached.entorno === entorno
+        && cached.token
+        && cached.sign
+        && Number.isFinite(expMs)
+        && expMs - Date.now() > 5 * 60 * 1000
+      ) {
+        return { token: cached.token, sign: cached.sign, cuit: cuitDigits, entorno };
+      }
+    } catch {
+      // Cache corrupto: regenerar
+    }
+  }
+
+  const uniqueId = Math.floor(Date.now() / 1000);
+  const genTime = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const expTime = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+
+  const traXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<loginTicketRequest version="1.0">',
+    '  <header>',
+    `    <uniqueId>${uniqueId}</uniqueId>`,
+    `    <generationTime>${genTime}</generationTime>`,
+    `    <expirationTime>${expTime}</expirationTime>`,
+    '  </header>',
+    `  <service>${escXml(service)}</service>`,
+    '</loginTicketRequest>',
+  ].join('\n');
+
+  const cmsBase64 = signLoginTicketRequest(traXml, row.afip_crt, row.afip_private_key);
+
+  const soapEnvelope = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsaa="http://wsaa.view.sua.dvadac.desein.afip.gov">',
+    '  <soapenv:Header/>',
+    '  <soapenv:Body>',
+    '    <wsaa:loginCms>',
+    `      <wsaa:in0>${cmsBase64}</wsaa:in0>`,
+    '    </wsaa:loginCms>',
+    '  </soapenv:Body>',
+    '</soapenv:Envelope>',
+  ].join('\n');
+
+  const respXml = await soapPost(ENDPOINTS[entorno].wsaa, '', soapEnvelope);
+  const loginCmsReturn = unescXml(extractTag(respXml, 'loginCmsReturn'));
+  const token = extractTag(loginCmsReturn, 'token');
+  const sign = extractTag(loginCmsReturn, 'sign');
+  const expirationTime = extractTag(loginCmsReturn, 'expirationTime') || expTime;
+
+  if (!token || !sign) {
+    throw new Error('WSAA no devolvió token/sign válidos');
+  }
+
+  updateEmpresaAfip({
+    [cacheCol]: JSON.stringify({ entorno, token, sign, expirationTime }),
+  });
+
+  return { token, sign, cuit: cuitDigits, entorno };
+}
+
+// ── WSFEv1 (Facturación Electrónica) ───────────────────────────────────────
+
+export async function checkEstadoAfip() {
+  const status = getAfipStatus();
+  const url = ENDPOINTS[status.entorno].wsfe;
+  const envelope = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ar="http://ar.gov.afip.dif.FEV1/">',
+    '  <soap:Body>',
+    '    <ar:FEDummy/>',
+    '  </soap:Body>',
+    '</soap:Envelope>',
+  ].join('\n');
+
+  const respXml = await soapPost(url, 'http://ar.gov.afip.dif.FEV1/FEDummy', envelope);
+  return {
+    ...status,
+    wsfe: {
+      appServer: extractTag(respXml, 'AppServer'),
+      dbServer: extractTag(respXml, 'DbServer'),
+      authServer: extractTag(respXml, 'AuthServer'),
+    },
+  };
+}
+
+export async function getUltimoComprobanteAfip(ptoVta, cbteTipo) {
+  const { token, sign, cuit, entorno } = await getAuthToken('wsfe');
+  const envelope = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ar="http://ar.gov.afip.dif.FEV1/">',
+    '  <soap:Body>',
+    '    <ar:FECompUltimoAutorizado>',
+    '      <ar:Auth>',
+    `        <ar:Token>${escXml(token)}</ar:Token>`,
+    `        <ar:Sign>${escXml(sign)}</ar:Sign>`,
+    `        <ar:Cuit>${escXml(cuit)}</ar:Cuit>`,
+    '      </ar:Auth>',
+    `      <ar:PtoVta>${Number(ptoVta)}</ar:PtoVta>`,
+    `      <ar:CbteTipo>${Number(cbteTipo)}</ar:CbteTipo>`,
+    '    </ar:FECompUltimoAutorizado>',
+    '  </soap:Body>',
+    '</soap:Envelope>',
+  ].join('\n');
+
+  const respXml = await soapPost(
+    ENDPOINTS[entorno].wsfe,
+    'http://ar.gov.afip.dif.FEV1/FECompUltimoAutorizado',
+    envelope
+  );
+  const errs = parseWsfeMessages(respXml, 'Err');
+  if (errs.length) {
+    throw new Error(`AFIP Error (${errs[0].code}): ${errs[0].msg}`);
+  }
+  return parseInt(extractTag(respXml, 'CbteNro') || '0', 10) || 0;
+}
+
+function parseWsfeMessages(xml, blockTag) {
+  return extractAllBlocks(xml, blockTag).map((b) => ({
+    code: extractTag(b, 'Code'),
+    msg: unescXml(extractTag(b, 'Msg')),
+  }));
+}
+
+function toAfipDate(isoDate) {
+  const clean = String(isoDate || '').replace(/\D/g, '');
+  if (clean.length >= 8) return clean.slice(0, 8);
+  const now = new Date();
+  return now.toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+function fromAfipDate(yyyymmdd) {
+  const s = String(yyyymmdd || '').replace(/\D/g, '');
+  if (s.length === 8) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  return s;
+}
+
+export async function emitirFacturaAfip(ventaId) {
+  const venta = ventaRepo.findById(ventaId);
+  if (!venta) throw new Error('Venta no encontrada');
+  if (venta.caracter !== CARACTERES_DOCUMENTO.FISCAL) {
+    throw new Error('Solo los comprobantes con carácter Fiscal pueden solicitar CAE en AFIP');
+  }
+  if (venta.cae) {
+    throw new Error(`Este comprobante ya posee CAE (${venta.cae})`);
+  }
+
+  const ptoVtaNum = parseInt(String(venta.punto_venta || '').replace(/\D/g, ''), 10);
+  if (!ptoVtaNum) {
+    throw new Error('La venta no tiene un Punto de Venta válido asignado');
+  }
+  const pvRow = puntoVentaRepo.query().where('numero', ptoVtaNum).get();
+  if (!pvRow || !pvRow.es_electronica) {
+    throw new Error(`El Punto de Venta ${String(ptoVtaNum).padStart(4, '0')} no está marcado como Facturación Electrónica (WSFE) en Configuración`);
+  }
+
+  const cbteTipo = AFIP_CBTE_TIPO[venta.tipo_comprobante];
+  if (!cbteTipo) {
+    throw new Error(`El tipo de comprobante "${venta.tipo_comprobante}" no tiene código AFIP WSFE mapeado`);
+  }
+
+  const contacto = contactoRepo.findById(venta.contacto_id);
+  if (!contacto) throw new Error('Contacto/cliente no encontrado');
+
+  const empRow = getEmpresaAfipRow();
+  const empIva = empRow?.condicion_iva || '';
+  validateComprobanteFiscal({
+    caracter: venta.caracter || 'fiscal',
+    tipoComprobante: venta.tipo_comprobante,
+    emisorCondIva: empIva,
+    receptorCondIva: contacto.condicion_iva || 'Consumidor Final',
+    estado: ESTADOS_VENTA.CONFIRMADA,
+  });
+
+  const docNroDigits = String(contacto.cuit || '').replace(/\D/g, '');
+  let docTipo = AFIP_DOC_TIPO[contacto.tipo_documento] ?? (docNroDigits.length === 11 ? 80 : docNroDigits.length >= 7 ? 96 : 99);
+  let docNro = docTipo === 99 ? 0 : (docNroDigits || '0');
+  if (docTipo !== 99 && !docNroDigits) {
+    docTipo = 99;
+    docNro = 0;
+  }
+  if (docTipo === 99 && [1, 2, 3, 4, 51, 52, 53, 201, 202, 203].includes(cbteTipo)) {
+    throw new Error(`El comprobante ${venta.tipo_comprobante} requiere CUIT/DNI identificado en el cliente (no admite Consumidor Final anónimo).`);
+  }
+
+  const condIvaId = AFIP_COND_IVA_RECEPTOR[contacto.condicion_iva] || 5;
+  const esFce = AFIP_FCE_TIPOS.has(cbteTipo);
+  const esFacturaFce = [201, 206, 211].includes(cbteTipo);
+  const cbuFce = String(empRow?.afip_cbu_fce || '').replace(/\D/g, '');
+  if (esFacturaFce && cbuFce.length !== 22) {
+    throw new Error('Para emitir Factura de Crédito Electrónica (FCE) configurá el CBU de 22 dígitos en Ajustes de Empresa.');
+  }
+
+  const empId = resolveAfipEmpresaId();
+  const lockKey = `${empId}:${ptoVtaNum}:${cbteTipo}`;
+
+  return withAfipSequenceLock(lockKey, async () => {
+    const freshVenta = ventaRepo.findById(ventaId);
+    if (freshVenta?.cae) {
+      throw new Error(`Este comprobante ya posee CAE (${freshVenta.cae})`);
+    }
+
+    const { token, sign, cuit, entorno } = await getAuthToken('wsfe');
+    const ultimo = await getUltimoComprobanteAfip(ptoVtaNum, cbteTipo);
+    const cbteNro = ultimo + 1;
+    const cbteFch = toAfipDate(venta.fecha);
+
+    // Tipos C (11, 12, 13, 15, 211, 212, 213) no discriminan IVA
+    const esTipoC = [11, 12, 13, 15, 211, 212, 213].includes(cbteTipo);
+    const total = Number(Number(venta.total || 0).toFixed(2));
+    const impTrib = Number(Number(venta.otros_impuestos_monto || 0).toFixed(2));
+
+    let impNeto = 0;
+    let impIva = 0;
+    let impOpEx = 0;
+    const impTotConc = 0;
+    let ivaXml = '';
+
+    if (esTipoC) {
+      impNeto = Number((total - impTrib).toFixed(2));
+      impIva = 0;
+    } else {
+      const lineas = ventaLineaRepo.query().select('alicuota_iva', 'iva_monto', 'subtotal').where('venta_id', Number(ventaId)).all();
+      const porAlic = new Map();
+      for (const l of lineas) {
+        const rate = Number(l.alicuota_iva || 0);
+        const base = Number(l.subtotal || 0);
+        const iva = Number(l.iva_monto || 0);
+        const prev = porAlic.get(rate) || { base: 0, iva: 0 };
+        prev.base += base;
+        prev.iva += iva;
+        porAlic.set(rate, prev);
+      }
+      if (porAlic.size === 0) {
+        porAlic.set(Number(venta.alicuota_iva || 0), {
+          base: Number(venta.neto || 0),
+          iva: Number(venta.iva_monto || 0),
+        });
+      }
+      const alicNodes = [];
+      for (const [rate, vals] of porAlic.entries()) {
+        const baseImp = Number(vals.base.toFixed(2));
+        const importe = Number(vals.iva.toFixed(2));
+        const id = AFIP_ALIC_IVA_ID[rate] ?? (rate === 0 ? 3 : 5);
+        impNeto += baseImp;
+        impIva += importe;
+        alicNodes.push([
+          '            <ar:AlicIva>',
+          `              <ar:Id>${id}</ar:Id>`,
+          `              <ar:BaseImp>${baseImp.toFixed(2)}</ar:BaseImp>`,
+          `              <ar:Importe>${importe.toFixed(2)}</ar:Importe>`,
+          '            </ar:AlicIva>',
+        ].join('\n'));
+      }
+      impNeto = Number(impNeto.toFixed(2));
+      impIva = Number(impIva.toFixed(2));
+      if (alicNodes.length) {
+        ivaXml = `          <ar:Iva>\n${alicNodes.join('\n')}\n          </ar:Iva>`;
+      }
+    }
+
+    const sumaImportes = Number((impTotConc + impNeto + impOpEx + impTrib + impIva).toFixed(2));
+    if (Math.abs(total - sumaImportes) > 0.05) {
+      throw new Error(`Descuadre fiscal antes de enviar a ARCA: Total=${total.toFixed(2)} vs Suma=${sumaImportes.toFixed(2)}`);
+    }
+
+    const concepto = [1, 2, 3].includes(Number(venta.afip_concepto)) ? Number(venta.afip_concepto) : 1;
+    const fchVtoPago = venta.fecha_vencimiento ? toAfipDate(venta.fecha_vencimiento) : (esFacturaFce ? addDaysIso(venta.fecha, 30) : cbteFch);
+    const fechasServicioXml = [];
+    if (concepto > 1) {
+      const fchDesde = venta.afip_fch_serv_desde ? toAfipDate(venta.afip_fch_serv_desde) : cbteFch;
+      const fchHasta = venta.afip_fch_serv_hasta ? toAfipDate(venta.afip_fch_serv_hasta) : cbteFch;
+      fechasServicioXml.push(
+        `            <ar:FchServDesde>${fchDesde}</ar:FchServDesde>`,
+        `            <ar:FchServHasta>${fchHasta}</ar:FchServHasta>`,
+        `            <ar:FchVtoPago>${fchVtoPago}</ar:FchVtoPago>`,
+      );
+    } else if (esFacturaFce) {
+      fechasServicioXml.push(`            <ar:FchVtoPago>${fchVtoPago}</ar:FchVtoPago>`);
+    }
+
+    const monId = getMonedaAfipCode(venta.moneda);
+    const monCotiz = Number(venta.tipo_cambio || 1) > 0 ? Number(venta.tipo_cambio || 1) : 1;
+    const canMisMonExtXml = monId !== 'PES'
+      ? `            <ar:CanMisMonExt>${venta.afip_can_mis_mon_ext === 'S' ? 'S' : 'N'}</ar:CanMisMonExt>`
+      : '';
+
+    const tributosXml = buildTributosXml(ventaId, impTrib, impNeto);
+
+    // Comprobante asociado para NC / ND
+    let cbtesAsocXml = '';
+    if ((venta.clase_documento === CLASES_DOCUMENTO.NOTA_CREDITO || venta.clase_documento === CLASES_DOCUMENTO.NOTA_DEBITO) && venta.comprobante_origen_id) {
+      const orig = ventaRepo.query().select('tipo_comprobante', 'punto_venta', 'numero', 'fecha').where('id', Number(venta.comprobante_origen_id)).get();
+      if (orig) {
+        const origTipo = AFIP_CBTE_TIPO[orig.tipo_comprobante] || cbteTipo;
+        const origPv = parseInt(String(orig.punto_venta || ptoVtaNum).replace(/\D/g, ''), 10) || ptoVtaNum;
+        const numMatch = String(orig.numero || '').match(/(\d+)$/);
+        const origNro = numMatch ? parseInt(numMatch[1], 10) : 0;
+        if (origNro > 0) {
+          cbtesAsocXml = [
+            '          <ar:CbtesAsoc>',
+            '            <ar:CbteAsoc>',
+            `              <ar:Tipo>${origTipo}</ar:Tipo>`,
+            `              <ar:PtoVta>${origPv}</ar:PtoVta>`,
+            `              <ar:Nro>${origNro}</ar:Nro>`,
+            `              <ar:CbteFch>${toAfipDate(orig.fecha)}</ar:CbteFch>`,
+            '            </ar:CbteAsoc>',
+            '          </ar:CbtesAsoc>',
+          ].join('\n');
+        }
+      }
+    }
+
+    let opcionalesXml = '';
+    if (esFce) {
+      const opcNodes = [];
+      if (esFacturaFce) {
+        const opcionTransf = ['SCA', 'ADC'].includes(empRow?.afip_fce_opcion) ? empRow.afip_fce_opcion : 'SCA';
+        opcNodes.push(
+          '            <ar:Opcional>\n              <ar:Id>2101</ar:Id>\n' + `              <ar:Valor>${escXml(cbuFce)}</ar:Valor>\n` + '            </ar:Opcional>',
+          '            <ar:Opcional>\n              <ar:Id>27</ar:Id>\n' + `              <ar:Valor>${opcionTransf}</ar:Valor>\n` + '            </ar:Opcional>',
+        );
+      } else {
+        const esAnul = venta.revierte_stock ? 'S' : 'N';
+        opcNodes.push(
+          '            <ar:Opcional>\n              <ar:Id>22</ar:Id>\n' + `              <ar:Valor>${esAnul}</ar:Valor>\n` + '            </ar:Opcional>',
+        );
+      }
+      opcionalesXml = `          <ar:Opcionales>\n${opcNodes.join('\n')}\n          </ar:Opcionales>`;
+    }
+
+    const envelope = [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ar="http://ar.gov.afip.dif.FEV1/">',
+      '  <soap:Body>',
+      '    <ar:FECAESolicitar>',
+      '      <ar:Auth>',
+      `        <ar:Token>${escXml(token)}</ar:Token>`,
+      `        <ar:Sign>${escXml(sign)}</ar:Sign>`,
+      `        <ar:Cuit>${escXml(cuit)}</ar:Cuit>`,
+      '      </ar:Auth>',
+      '      <ar:FeCAEReq>',
+      '        <ar:FeCabReq>',
+      '          <ar:CantReg>1</ar:CantReg>',
+      `          <ar:PtoVta>${ptoVtaNum}</ar:PtoVta>`,
+      `          <ar:CbteTipo>${cbteTipo}</ar:CbteTipo>`,
+      '        </ar:FeCabReq>',
+      '        <ar:FeDetReq>',
+      '          <ar:FECAEDetRequest>',
+      `            <ar:Concepto>${concepto}</ar:Concepto>`,
+      `            <ar:DocTipo>${docTipo}</ar:DocTipo>`,
+      `            <ar:DocNro>${docNro}</ar:DocNro>`,
+      `            <ar:CbteDesde>${cbteNro}</ar:CbteDesde>`,
+      `            <ar:CbteHasta>${cbteNro}</ar:CbteHasta>`,
+      `            <ar:CbteFch>${cbteFch}</ar:CbteFch>`,
+      `            <ar:ImpTotal>${total.toFixed(2)}</ar:ImpTotal>`,
+      `            <ar:ImpTotConc>${impTotConc.toFixed(2)}</ar:ImpTotConc>`,
+      `            <ar:ImpNeto>${impNeto.toFixed(2)}</ar:ImpNeto>`,
+      `            <ar:ImpOpEx>${impOpEx.toFixed(2)}</ar:ImpOpEx>`,
+      `            <ar:ImpTrib>${impTrib.toFixed(2)}</ar:ImpTrib>`,
+      `            <ar:ImpIVA>${impIva.toFixed(2)}</ar:ImpIVA>`,
+      ...fechasServicioXml,
+      `            <ar:MonId>${monId}</ar:MonId>`,
+      `            <ar:MonCotiz>${monCotiz}</ar:MonCotiz>`,
+      canMisMonExtXml,
+      `            <ar:CondicionIVAReceptorId>${condIvaId}</ar:CondicionIVAReceptorId>`,
+      cbtesAsocXml,
+      tributosXml,
+      ivaXml,
+      opcionalesXml,
+      '          </ar:FECAEDetRequest>',
+      '        </ar:FeDetReq>',
+      '      </ar:FeCAEReq>',
+      '    </ar:FECAESolicitar>',
+      '  </soap:Body>',
+      '</soap:Envelope>',
+    ].filter(Boolean).join('\n');
+
+    const respXml = await soapPost(
+      ENDPOINTS[entorno].wsfe,
+      'http://ar.gov.afip.dif.FEV1/FECAESolicitar',
+      envelope
+    );
+
+    const errs = parseWsfeMessages(respXml, 'Err');
+    const obs = parseWsfeMessages(respXml, 'Obs');
+    const resultado = extractTag(respXml, 'Resultado');
+    const cae = extractTag(respXml, 'CAE');
+    const caeFchVto = fromAfipDate(extractTag(respXml, 'CAEFchVto'));
+
+    const pvPad = String(ptoVtaNum).padStart(4, '0');
+    const nroPad = String(cbteNro).padStart(8, '0');
+    const prefixMatch = String(venta.numero || '').match(/^([A-Z-]+)\s+/);
+    const prefix = prefixMatch ? prefixMatch[1] : String(venta.tipo_comprobante || 'FA').replace('-', '');
+    const numeroOficial = `${prefix} ${pvPad}-${nroPad}`;
+
+    archiveAfipXml({
+      entorno,
+      servicio: 'wsfe',
+      operacion: 'FECAESolicitar',
+      entidadTipo: 'venta',
+      entidadId: ventaId,
+      referencia: numeroOficial,
+      resultado: resultado || 'ERROR',
+      cae,
+      requestXml: envelope,
+      responseXml: respXml,
+    });
+
+    if (resultado !== 'A' || !cae) {
+      const detail = [...errs, ...obs].map((m) => `[${m.code}] ${m.msg}`).join('; ') || 'Solicitud rechazada por AFIP';
+      throw new Error(detail);
+    }
+
+    ventaRepo.update(ventaId, {
+      cae,
+      cae_vto: caeFchVto,
+      numero: numeroOficial,
+      afip_entorno: entorno,
+    });
+
+    if (venta.asiento_id) {
+      try {
+        asientoRepo.update(Number(venta.asiento_id), { referencia: numeroOficial });
+      } catch { /* ignore if seat missing */ }
+    }
+    try {
+      const tcRow = tipoComprobanteRepo.query().where('code', venta.tipo_comprobante).get();
+      if (tcRow && Number(tcRow.proximo_numero || 1) <= cbteNro) {
+        tipoComprobanteRepo.update(tcRow.id, { proximo_numero: cbteNro + 1 });
+      }
+    } catch { /* ignore */ }
+
+    return {
+      cae,
+      cae_vto: caeFchVto,
+      entorno,
+      cbte_nro: cbteNro,
+      punto_venta: pvPad,
+      cbte_tipo: cbteTipo,
+      numero: numeroOficial,
+      observaciones: obs,
+    };
+  });
+}
+
+// ── WS_SR Padrón (Constancia de Inscripción A5 - getPersona_v2) ────────────
+
+export async function consultarPadronAfip(cuitInput) {
+  const cuitPersona = String(cuitInput || '').replace(/\D/g, '');
+  if (cuitPersona.length !== 11) {
+    throw new Error('Ingresá un CUIT válido de 11 dígitos para consultar el Padrón AFIP');
+  }
+
+  const { token, sign, cuit, entorno } = await getAuthToken('ws_sr_constancia_inscripcion');
+  const envelope = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:a5="http://a5.soap.ws.server.puc.sr/">',
+    '  <soapenv:Header/>',
+    '  <soapenv:Body>',
+    '    <a5:getPersona_v2>',
+    `      <token>${escXml(token)}</token>`,
+    `      <sign>${escXml(sign)}</sign>`,
+    `      <cuitRepresentada>${escXml(cuit)}</cuitRepresentada>`,
+    `      <idPersona>${escXml(cuitPersona)}</idPersona>`,
+    '    </a5:getPersona_v2>',
+    '  </soapenv:Body>',
+    '</soapenv:Envelope>',
+  ].join('\n');
+
+  const respXml = await soapPost(ENDPOINTS[entorno].padron, '', envelope);
+
+  const errorConstancia = extractTag(respXml, 'errorConstancia');
+  if (errorConstancia) {
+    const errMsg = extractTag(errorConstancia, 'error') || 'Sin datos en padrón';
+    throw new Error(`Padrón AFIP: ${unescXml(errMsg)}`);
+  }
+
+  const datosGen = extractTag(respXml, 'datosGenerales');
+  if (!datosGen) {
+    throw new Error('No se encontró el contribuyente en el Padrón AFIP');
+  }
+
+  const razonSocial = unescXml(extractTag(datosGen, 'razonSocial'));
+  const apellido = unescXml(extractTag(datosGen, 'apellido'));
+  const nombre = unescXml(extractTag(datosGen, 'nombre'));
+  const nombreCompleto = razonSocial || [apellido, nombre].filter(Boolean).join(' ').trim();
+
+  const domFiscal = extractTag(datosGen, 'domicilioFiscal');
+  const direccion = unescXml(extractTag(domFiscal, 'direccion'));
+  const localidad = unescXml(extractTag(domFiscal, 'localidad'));
+  const provincia = unescXml(extractTag(domFiscal, 'descripcionProvincia'));
+  const codigoPostal = unescXml(extractTag(domFiscal, 'codPostal'));
+
+  const datosMono = extractTag(respXml, 'datosMonotributo');
+  const datosReg = extractTag(respXml, 'datosRegimenGeneral');
+  const impuestos = extractAllBlocks(datosReg, 'impuesto').map((b) => ({
+    id: parseInt(extractTag(b, 'idImpuesto') || '0', 10),
+    desc: unescXml(extractTag(b, 'descripcionImpuesto')),
+  }));
+
+  let condicionIva = 'Consumidor Final';
+  if (datosMono) {
+    condicionIva = 'Monotributo';
+  } else if (impuestos.some((i) => i.id === 30)) {
+    condicionIva = 'Responsable Inscripto';
+  } else if (impuestos.some((i) => i.id === 32)) {
+    condicionIva = 'Exento';
+  }
+
+  const cuitFmt = `${cuitPersona.slice(0, 2)}-${cuitPersona.slice(2, 10)}-${cuitPersona.slice(10)}`;
+
+  return {
+    cuit: cuitFmt,
+    cuit_raw: cuitPersona,
+    tipo_documento: TIPOS_DOCUMENTO_IDENTIDAD.CUIT,
+    nombre: nombreCompleto,
+    razon_social: nombreCompleto,
+    condicion_iva: condicionIva,
+    direccion,
+    localidad,
+    provincia,
+    codigo_postal: codigoPostal,
+    tipo_persona: extractTag(datosGen, 'tipoPersona'),
+    estado_clave: extractTag(datosGen, 'estadoClave'),
+  };
+}
+
+// ── WSCDC (Constatación de Comprobantes Recibidos) ─────────────────────────
+
+function parseNumeroComprobante(numeroStr, ptoVtaFallback) {
+  const s = String(numeroStr || '').trim();
+  const m = s.match(/(\d{1,5})\s*-\s*(\d{1,8})$/);
+  if (m) {
+    return {
+      ptoVta: parseInt(m[1], 10),
+      cbteNro: parseInt(m[2], 10),
+    };
+  }
+  const digitsOnly = s.match(/(\d{1,8})$/);
+  const pv = parseInt(String(ptoVtaFallback || '').replace(/\D/g, ''), 10);
+  if (digitsOnly && pv > 0) {
+    return { ptoVta: pv, cbteNro: parseInt(digitsOnly[1], 10) };
+  }
+  throw new Error('El número de comprobante debe incluir punto de venta y número (ej: 0001-00012345)');
+}
+
+/**
+ * Constata un comprobante recibido ante AFIP (WSCDC - ComprobanteConstatar).
+ * @param {{ cuitEmisor: string, tipoComprobante: string, numero: string, puntoVenta?: number|string, fecha: string, total: number, cae: string, cbteModo?: string }} params
+ */
+export async function constatarComprobanteAfip(params) {
+  const cuitEmisor = String(params.cuitEmisor || '').replace(/\D/g, '');
+  if (cuitEmisor.length !== 11) {
+    throw new Error('El proveedor debe tener un CUIT válido de 11 dígitos para constatar en AFIP');
+  }
+
+  const cbteTipo = AFIP_CBTE_TIPO[params.tipoComprobante];
+  if (!cbteTipo) {
+    throw new Error(`El tipo de comprobante "${params.tipoComprobante}" no tiene código AFIP mapeado`);
+  }
+
+  const codAutorizacion = String(params.cae || '').replace(/\s+/g, '');
+  if (!/^\d{10,16}$/.test(codAutorizacion)) {
+    throw new Error('Ingresá un CAE / CAI / CAEA numérico válido (14 dígitos para CAE)');
+  }
+
+  const { ptoVta, cbteNro } = parseNumeroComprobante(params.numero, params.puntoVenta);
+  if (!ptoVta || !cbteNro) {
+    throw new Error('Punto de venta o número de comprobante inválido para constatar en AFIP');
+  }
+
+  const total = Number(Number(params.total || 0).toFixed(2));
+  if (!(total > 0)) {
+    throw new Error('El importe total del comprobante debe ser mayor a 0');
+  }
+
+  const cbteModo = ['CAE', 'CAEA', 'CAI'].includes(String(params.cbteModo || '').toUpperCase())
+    ? String(params.cbteModo).toUpperCase()
+    : 'CAE';
+
+  const { token, sign, cuit, entorno } = await getAuthToken('wscdc');
+
+  const envelope = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cdc="http://servicios1.afip.gob.ar/wscdc/">',
+    '  <soap:Body>',
+    '    <cdc:ComprobanteConstatar>',
+    '      <cdc:Auth>',
+    `        <cdc:Token>${escXml(token)}</cdc:Token>`,
+    `        <cdc:Sign>${escXml(sign)}</cdc:Sign>`,
+    `        <cdc:Cuit>${escXml(cuit)}</cdc:Cuit>`,
+    '      </cdc:Auth>',
+    '      <cdc:CmpReq>',
+    `        <cdc:CbteModo>${cbteModo}</cdc:CbteModo>`,
+    `        <cdc:CuitEmisor>${escXml(cuitEmisor)}</cdc:CuitEmisor>`,
+    `        <cdc:PtoVta>${ptoVta}</cdc:PtoVta>`,
+    `        <cdc:CbteTipo>${cbteTipo}</cdc:CbteTipo>`,
+    `        <cdc:CbteNro>${cbteNro}</cdc:CbteNro>`,
+    `        <cdc:CbteFch>${toAfipDate(params.fecha)}</cdc:CbteFch>`,
+    `        <cdc:ImpTotal>${total.toFixed(2)}</cdc:ImpTotal>`,
+    `        <cdc:CodAutorizacion>${escXml(codAutorizacion)}</cdc:CodAutorizacion>`,
+    '        <cdc:DocTipoReceptor>80</cdc:DocTipoReceptor>',
+    `        <cdc:DocNroReceptor>${escXml(cuit)}</cdc:DocNroReceptor>`,
+    '      </cdc:CmpReq>',
+    '    </cdc:ComprobanteConstatar>',
+    '  </soap:Body>',
+    '</soap:Envelope>',
+  ].join('\n');
+
+  const respXml = await soapPost(
+    ENDPOINTS[entorno].wscdc,
+    'http://servicios1.afip.gob.ar/wscdc/ComprobanteConstatar',
+    envelope
+  );
+
+  const resultado = extractTag(respXml, 'Resultado');
+  const errs = parseWsfeMessages(respXml, 'Err');
+  const obs = parseWsfeMessages(respXml, 'Obs');
+
+  archiveAfipXml({
+    entorno,
+    servicio: 'wscdc',
+    operacion: 'ComprobanteConstatar',
+    entidadTipo: params.entidadTipo || '',
+    entidadId: params.entidadId || null,
+    referencia: `${params.tipoComprobante}_${String(ptoVta).padStart(4, '0')}-${String(cbteNro).padStart(8, '0')}`,
+    resultado: resultado || 'ERROR',
+    cae: codAutorizacion,
+    requestXml: envelope,
+    responseXml: respXml,
+  });
+
+  if (resultado !== 'A') {
+    const detail = [...errs, ...obs].map((m) => `[${m.code}] ${m.msg}`).join('; ') || 'Comprobante NO constatado en AFIP';
+    throw new Error(detail);
+  }
+
+  return {
+    constatado: true,
+    resultado,
+    entorno,
+    observaciones: obs,
+    obs_texto: obs.map((o) => `[${o.code}] ${o.msg}`).join('; '),
+  };
+}
+
+export async function constatarCompraAfip(compraId) {
+  const compra = compraRepo.findById(compraId);
+  if (!compra) throw new Error('Compra no encontrada');
+  if (compra.caracter !== CARACTERES_DOCUMENTO.FISCAL) {
+    throw new Error('Solo las compras fiscales pueden constatarse en AFIP (WSCDC)');
+  }
+  const prov = contactoRepo.query().select('cuit', 'nombre').where('id', Number(compra.contacto_id)).get();
+  if (!prov) throw new Error('Proveedor no encontrado');
+
+  try {
+    const res = await constatarComprobanteAfip({
+      cuitEmisor: prov.cuit,
+      tipoComprobante: compra.tipo_comprobante,
+      numero: compra.numero,
+      puntoVenta: compra.punto_venta,
+      fecha: compra.fecha,
+      total: compra.total,
+      cae: compra.cae,
+      entidadTipo: 'compra',
+      entidadId: compraId,
+    });
+    const fechaNow = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    compraRepo.update(compraId, {
+      afip_entorno: res.entorno || getAfipEntorno(),
+      afip_constatado: 1,
+      afip_constatado_fecha: fechaNow,
+      afip_constatado_obs: res.obs_texto || '',
+    });
+    return { ...res, fecha: fechaNow };
+  } catch (err) {
+    compraRepo.update(compraId, {
+      afip_entorno: getAfipEntorno(),
+      afip_constatado: 0,
+      afip_constatado_obs: String(err.message || '').slice(0, 500),
+    });
+    throw err;
+  }
+}
+
+// ── Archivado de XML originales AFIP (Disco + SQLite) ──────────────────────
+
+function sanitizeFilePart(v) {
+  return String(v || '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60) || 'doc';
+}
+
+export function archiveAfipXml({
+  entorno = 'homologacion',
+  servicio = 'wsfe',
+  operacion = '',
+  entidadTipo = '',
+  entidadId = null,
+  referencia = '',
+  resultado = '',
+  cae = '',
+  requestXml = '',
+  responseXml = '',
+}) {
+  const now = new Date();
+  const yyyyMm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const envFolder = entorno === 'produccion' ? 'produccion' : 'homologacion';
+  const relDir = path.join('afip_xml', envFolder, yyyyMm);
+  const absDir = path.join(DB_DIR, relDir);
+
+  fs.mkdirSync(absDir, { recursive: true });
+
+  const baseName = `${stamp}_${sanitizeFilePart(servicio)}_${sanitizeFilePart(operacion)}_${sanitizeFilePart(referencia)}`;
+  const reqRel = path.join(relDir, `${baseName}_req.xml`).replace(/\\/g, '/');
+  const resRel = path.join(relDir, `${baseName}_res.xml`).replace(/\\/g, '/');
+
+  if (requestXml) fs.writeFileSync(path.join(DB_DIR, reqRel), requestXml, 'utf8');
+  if (responseXml) fs.writeFileSync(path.join(DB_DIR, resRel), responseXml, 'utf8');
+
+  const id = afipXmlLogRepo.create({
+    entorno: envFolder,
+    servicio,
+    operacion,
+    entidad_tipo: entidadTipo || '',
+    entidad_id: entidadId ? Number(entidadId) : null,
+    referencia: referencia || '',
+    resultado: resultado || '',
+    cae: cae || '',
+    archivo_req: requestXml ? reqRel : '',
+    archivo_res: responseXml ? resRel : '',
+    request_xml: requestXml || '',
+    response_xml: responseXml || '',
+  });
+
+  return { id, archivo_req: reqRel, archivo_res: resRel };
+}
+
+export function listAfipXmlLogs({ entidad_tipo, entidad_id, entorno } = {}) {
+  const qb = afipXmlLogRepo.query()
+    .select(
+      'id', 'entorno', 'servicio', 'operacion', 'entidad_tipo', 'entidad_id', 'referencia',
+      'resultado', 'cae', 'observaciones_json', 'error_msg', 'archivo_req', 'archivo_res', 'created_at'
+    )
+    .orderBy('id', 'DESC')
+    .limit(100);
+  if (entidad_tipo) qb.where('entidad_tipo', entidad_tipo);
+  if (entidad_id) qb.where('entidad_id', Number(entidad_id));
+  if (entorno) qb.where('entorno', entorno);
+  return qb.all();
+}
+
+export function getAfipXmlLogById(id) {
+  return defaultAfipService.getAfipXmlLogById(id);
+}
+
+export class AfipService {
+  constructor(deps = {}) {
+    this.empresaRepo = deps.empresaRepo || empresaRepo;
+    this.ventaRepo = deps.ventaRepo || ventaRepo;
+    this.ventaLineaRepo = deps.ventaLineaRepo || ventaLineaRepo;
+    this.puntoVentaRepo = deps.puntoVentaRepo || puntoVentaRepo;
+    this.contactoRepo = deps.contactoRepo || contactoRepo;
+    this.compraRepo = deps.compraRepo || compraRepo;
+    this.afipXmlLogRepo = deps.afipXmlLogRepo || afipXmlLogRepo;
+  }
+
+  listAfipXmlLogs({ entidad_tipo, entidad_id, entorno } = {}) {
+    const qb = this.afipXmlLogRepo.query()
+      .select(
+        'id', 'entorno', 'servicio', 'operacion', 'entidad_tipo', 'entidad_id', 'referencia',
+        'resultado', 'cae', 'observaciones_json', 'error_msg', 'archivo_req', 'archivo_res', 'created_at'
+      )
+      .orderBy('id', 'DESC')
+      .limit(100);
+    if (entidad_tipo) qb.where('entidad_tipo', entidad_tipo);
+    if (entidad_id) qb.where('entidad_id', Number(entidad_id));
+    if (entorno) qb.where('entorno', entorno);
+    return qb.all();
+  }
+
+  getAfipXmlLogById(id) {
+    return this.afipXmlLogRepo.findById(Number(id));
+  }
+
+  getAfipStatus() {
+    return getAfipStatus();
+  }
+
+  setAfipEntorno(entorno) {
+    return setAfipEntorno(entorno);
+  }
+
+  emitirFacturaAfip(ventaId) {
+    return emitirFacturaAfip(ventaId);
+  }
+
+  constatarCompraAfip(compraId) {
+    return constatarCompraAfip(compraId);
+  }
+}
+
+export const defaultAfipService = new AfipService();

@@ -54,3 +54,21 @@ export function cookieFlags(maxAge) {
 export function setSessionCookie(res, token) {
   res.setHeader('Set-Cookie', `calc_sid=${encodeURIComponent(token)}; ${cookieFlags(2592000)}`);
 }
+
+export async function handlePdfPrint(req, res, generatorFn, getFilename, getEmpresaFn = null) {
+  try {
+    const body = await parseBody(req);
+    const emp = body.empresa || (getEmpresaFn ? getEmpresaFn() : null) || {};
+    const pdfBuf = generatorFn(body, emp);
+    const safeName = String(getFilename(body) || 'documento').replace(/[^a-zA-Z0-9_.-]+/g, '_');
+    res.writeHead(200, {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${safeName}"`,
+      'Content-Length': pdfBuf.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(pdfBuf);
+  } catch (e) {
+    json(res, 400, { error: e.message });
+  }
+}

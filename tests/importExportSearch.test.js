@@ -8,8 +8,8 @@ import { BaseRepository } from '../src/core/BaseRepository.js';
 import { QueryBuilder } from '../src/core/QueryBuilder.js';
 import { sanitizeRichHtml } from '../src/core/sanitize.js';
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
-import * as importSvc from '../src/services/exchange/importService.js';
-import * as jsonExSvc from '../src/services/exchange/jsonExchangeService.js';
+import * as importSvc from '../src/modules/exchange/services/importService.js';
+import * as jsonExSvc from '../src/modules/exchange/services/jsonExchangeService.js';
 import { getJurisdiccionByProvincia } from '../public/lib/jurisdicciones.js';
 
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });

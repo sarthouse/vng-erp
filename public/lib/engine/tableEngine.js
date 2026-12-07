@@ -576,7 +576,7 @@ export function renderDataTable(container, {
         </div>
       ` : ''}
       ${selectable ? renderBulkBarHtml(bulkActions) : ''}
-      <div class="table-wrap">
+      <div class="table-wrap" data-tour="data-table">
         <table class="data-table">
           <thead>
             <tr>

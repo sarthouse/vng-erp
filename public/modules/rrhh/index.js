@@ -1,6 +1,8 @@
-import { renderNominaView } from '../../views/rrhh/nominaView.js';
-import { renderEmpleadoDetalleView } from '../../views/rrhh/empleadoDetalleView.js';
-import { renderLiquidacionDetalleView } from '../../views/rrhh/liquidacionDetalleView.js';
+import { createModuleGuard } from '../../lib/moduleRegistry.js';
+import { renderNominaView } from './views/nominaView.js';
+import { renderEmpleadoDetalleView } from './views/empleadoDetalleView.js';
+import { renderLiquidacionDetalleView } from './views/liquidacionDetalleView.js';
+import { registerRrhhTours } from './tour.js';
 
 export function registerRrhhFrontend(registry, addRoute) {
   registry.register({
@@ -19,17 +21,9 @@ export function registerRrhhFrontend(registry, addRoute) {
       { path: '/rrhh/conceptos' },
     ],
   });
+  registerRrhhTours();
 
-  const guard = (fn) => (...args) => {
-    if (!registry.isEnabled('rrhh')) {
-      const appView = document.getElementById('app-view');
-      if (appView) {
-        appView.innerHTML = '<div class="card"><h2>Módulo deshabilitado</h2><p class="muted">La app <strong>RRHH / Nómina</strong> no está habilitada para esta instancia.</p></div>';
-      }
-      return;
-    }
-    return fn(...args);
-  };
+  const guard = createModuleGuard(registry, 'rrhh', 'RRHH / Nómina');
 
   addRoute('/contabilidad/nomina', guard(() => renderNominaView({ section: 'liquidaciones' })), 'rrhh.ver');
   addRoute('/rrhh/liquidaciones', guard(() => renderNominaView({ section: 'liquidaciones' })), 'rrhh.ver');

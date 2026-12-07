@@ -11,8 +11,8 @@ import {
   MOTIVOS_PERDIDA_CRM,
   CANALES_COMUNICACION,
 } from '../src/core/stateMachine.js';
-import { defaultCrmPipelineService } from '../src/services/crm/crmPipelineService.js';
-import { defaultCrmAnalyticsService } from '../src/services/crm/crmAnalyticsService.js';
+import { defaultCrmPipelineService } from '../src/modules/crm/services/crmPipelineService.js';
+import { defaultCrmAnalyticsService } from '../src/modules/crm/services/crmAnalyticsService.js';
 
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });
 const ventaRepo = new BaseRepository({ model: MODELS.ventas });

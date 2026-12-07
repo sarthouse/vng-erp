@@ -34,26 +34,22 @@ const infos = [];
 async function main() {
   const t0 = Date.now();
   const [
-    srcServiceFiles,
-    srcRouteFiles,
-    srcPrintFiles,
     srcAllFiles,
     publicJsFiles,
-    publicViewFiles,
     publicEngineFiles,
     cssFiles,
     docFiles,
   ] = await Promise.all([
-    walkFiles(path.join(ROOT, 'src/services')),
-    walkFiles(path.join(ROOT, 'src/routes')),
-    walkFiles(path.join(ROOT, 'src/services/print')),
     walkFiles(path.join(ROOT, 'src')),
     walkFiles(path.join(ROOT, 'public')),
-    walkFiles(path.join(ROOT, 'public/views')),
     walkFiles(path.join(ROOT, 'public/lib/engine')),
     walkFiles(path.join(ROOT, 'public/styles'), ['.css']),
     walkFiles(path.join(ROOT, 'docs'), ['.md']),
   ]);
+  const publicViewFiles = publicJsFiles.filter(f => /^public\/modules\/[^/]+\/views\//.test(rel(f)));
+  const srcServiceFiles = srcAllFiles.filter(f => /^src\/modules\/[^/]+\/services\//.test(rel(f)));
+  const srcRouteFiles = srcAllFiles.filter(f => /^src\/(routes\/|modules\/[^/]+\/routes\/)/.test(rel(f)));
+  const srcPrintFiles = srcAllFiles.filter(f => /^src\/(core|modules\/[^/]+)\/print\//.test(rel(f)));
 
   const fileContents = new Map();
   const allToRead = new Set([
@@ -112,7 +108,7 @@ async function main() {
   let proceduralCount = 0;
   for (const file of srcServiceFiles) {
     const r = rel(file);
-    if (!r.endsWith('Service.js') || r.startsWith('src/services/print/')) continue;
+    if (!r.endsWith('Service.js')) continue;
     const content = fileContents.get(file) || '';
     if (/export\s+class\s+\w+/.test(content)) {
       oopCount++;
@@ -176,7 +172,7 @@ async function main() {
       const m = content.match(rx);
       if (m) hits += m.length;
     }
-    if (r.startsWith('src/services/') && /createStateMachine\s*\(\s*\{[^}]*\n\s*[A-Za-z'"]+\s*:/.test(content)) {
+    if (r.startsWith('src/modules/') && /createStateMachine\s*\(\s*\{[^}]*\n\s*[A-Za-z'"]+\s*:/.test(content)) {
       hits += 1;
     }
     if (hits > 0) {
@@ -254,7 +250,7 @@ async function main() {
   // 8. Frontend, Motores UI y Higiene (views + engines)
   for (const file of [...publicViewFiles, ...publicEngineFiles]) {
     const r = rel(file);
-    const isView = r.startsWith('public/views/');
+    const isView = /^public\/modules\/[^/]+\/views\//.test(r);
     const raw = fileContents.get(file) || '';
     const lines = raw.split('\n');
     const usesDataTable = /renderDataTable\s*\(/.test(raw);
@@ -463,16 +459,16 @@ async function main() {
     const r = rel(file);
     const raw = fileContents.get(file) || '';
     if (
-      r.startsWith('src/services/inventario/')
-      || r === 'src/services/comercial/contactoService.js'
-      || r === 'src/services/comercial/ventaService.js'
-      || r === 'src/services/comercial/compraService.js'
+      r.startsWith('src/modules/inventario/services/')
+      || r === 'src/modules/contactos/services/contactoService.js'
+      || r === 'src/modules/ventas/services/ventaService.js'
+      || r === 'src/modules/compras/services/compraService.js'
     ) {
       if (/from\s+['"][^'"]*(wooService|meliService)\.js['"]/.test(raw)) {
         errors.push(`[Regla 10 - Desacoplamiento] Servicio core ${r} no debe importar integraciones externas (wooService/meliService)`);
       }
     }
-    if (r === 'src/services/comercial/wooService.js' || r === 'src/services/comercial/meliService.js') {
+    if (r === 'src/modules/woocommerce/services/wooService.js' || r === 'src/modules/mercadolibre/services/meliService.js') {
       if (/\b(contactoRepo|ventaRepo|compraRepo|plantillaRepo)\.(create|update)\s*\(/.test(raw)) {
         warnings.push(`[Regla 10 - Cero Bypass] ${r} escribe directo en repo core (usar createContacto/createVenta/createPlantilla)`);
       }
@@ -519,30 +515,38 @@ async function main() {
     errors.push(`[Regla 13 - Módulos DAG] ${e.message}`);
   }
 
-  // Regla 14: Cero ciclos bidireccionales entre dominios de src/services/
+  // Regla 14: Cero ciclos bidireccionales entre servicios de módulos en src/modules/
   const serviceEdges = new Set();
-  for (const file of fileContents.keys()) {
+  for (const file of srcServiceFiles) {
     const r = rel(file);
-    if (!r.startsWith('src/services/')) continue;
     const parts = r.split('/');
     if (parts.length < 4) continue;
-    const d1 = parts[2];
-    if (d1 === 'print') continue;
+    const m1 = parts[2];
     const raw = fileContents.get(file) || '';
     for (const m of raw.matchAll(/import\s+[\s\S]*?\s+from\s+['"]([^'"]+)['"]/g)) {
       if (!m[1].startsWith('.')) continue;
       const targetRel = rel(path.resolve(path.dirname(file), m[1]));
       const tParts = targetRel.split('/');
-      if (tParts[0] === 'src' && tParts[1] === 'services' && tParts.length >= 4 && tParts[2] !== d1 && tParts[2] !== 'print') {
-        serviceEdges.add(`${d1}->${tParts[2]}`);
+      if (tParts[0] === 'src' && tParts[1] === 'modules' && tParts[3] === 'services' && tParts[2] !== m1) {
+        serviceEdges.add(`${m1}->${tParts[2]}`);
       }
     }
   }
   for (const edge of serviceEdges) {
     const [a, b] = edge.split('->');
     if (a < b && serviceEdges.has(`${b}->${a}`)) {
-      errors.push(`[Regla 14 - Cero Ciclos] Dependencia circular entre dominios de servicios: ${a} <-> ${b}`);
+      errors.push(`[Regla 14 - Cero Ciclos] Dependencia circular entre módulos: ${a} <-> ${b}`);
     }
+  }
+
+  // Regla 16: Cero wiring manual de rutas/PDFs de dominio en src/routes/api.js y vistas en public/app.js
+  const apiRaw = fileContents.get(path.join(ROOT, 'src/routes/api.js')) || '';
+  if (/Routes\.js['"]|PdfService\.js['"]/.test(apiRaw)) {
+    errors.push('[Regla 16 - Registro Único] src/routes/api.js no debe importar *Routes.js ni *PdfService.js manualmente');
+  }
+  const appRaw = fileContents.get(path.join(ROOT, 'public/app.js')) || '';
+  if (/View\.js['"]/.test(appRaw)) {
+    errors.push('[Regla 16 - Registro Único] public/app.js no debe importar *View.js manualmente (usar public/modules/index.js)');
   }
 
   // Regla 15: src/db/models.js debe mantenerse como agregador de src/modules/*/models.js

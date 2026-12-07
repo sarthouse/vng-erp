@@ -4,18 +4,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { initDb, runWithDatabase, closeConnection } from '../src/db.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as tesSvc from '../src/services/finanzas/tesoreriaService.js';
-import * as chequeSvc from '../src/services/finanzas/chequeService.js';
-import * as asientoSvc from '../src/services/finanzas/asientoService.js';
+import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as tesSvc from '../src/modules/tesoreria/services/tesoreriaService.js';
+import * as chequeSvc from '../src/modules/tesoreria/services/chequeService.js';
+import * as asientoSvc from '../src/modules/contabilidad/services/asientoService.js';
 
 const TEST_DB = 'test_suite_cheques';
 
 function cleanupDb() {
   closeConnection(TEST_DB);
   for (const ext of ['', '-shm', '-wal']) {
-    const f = `./db/${TEST_DB}.sqlite${ext}`;
+    const f = `${getDbPath(TEST_DB)}${ext}`;
     if (fs.existsSync(f)) fs.unlinkSync(f);
   }
 }

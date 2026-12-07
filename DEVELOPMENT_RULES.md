@@ -70,7 +70,8 @@
 
 ## 6. Verificación Obligatoria
 - Ejecutar `node --check <archivo>` sobre todo JS modificado.
-- Todo servicio migrado a clase POO debe sumar su test unitario sin SQLite (inyectando repositorios/servicios mockeados) en `tests/solid.test.js`.
+- Todo servicio migrado a clase POO debe sumar su test unitario sin SQLite (inyectando repositorios/servicios mockeados) en `tests/solid.test.js` validando reglas de negocio o contratos reales (no passthroughs triviales).
+- **Tests sin SQL crudo ni flakiness**: Prohibido usar `db.prepare(...)` o `db.exec(...)` en `tests/*.test.js` para consultas o escrituras de negocio (usar `BaseRepository` y `QueryBuilder`); solo se admite SQL directo para verificar cifrado crudo en BD, `PRAGMA table_info` o tests en memoria del propio `QueryBuilder`. Reutilizar `assertValidPdf` (`tests/helpers/assertPdf.js`) para PDFs y evitar `setTimeout` fijos o fechas UTC sin `t.mock.timers`.
 - Ejecutar `node --test` y verificar que toda la suite pase sin errores antes de cerrar una tarea.
 - *(Opcional si TypeScript está disponible en el entorno)*: ejecutar `tsc --noEmit` contra `tsconfig.json` para validar contratos JSDoc (`checkJs`).
 
@@ -156,5 +157,18 @@
 
 ## 13. Arquitectura Modular y Propiedad de Dominios (`src/modules/`)
 - **Regla 13 — Grafo Acíclico de Módulos (`ModuleRegistry`)**: Todo módulo/app en `src/modules/manifests.js` debe declarar su `requires` como DAG acíclico validado por `ModuleRegistry.validateGraph()`.
-- **Regla 14 — Cero Ciclos Bidireccionales entre Servicios**: Prohibidas las dependencias circulares entre subcarpetas de dominio en `src/services/<dominio>/` (`A ↔ B`); las integraciones cruzadas se resuelven mediante providers en `defaultModuleRegistry` o eventos síncronos en `domainBus`.
+- **Regla 14 — Cero Ciclos Bidireccionales entre Módulos**: Prohibidas las dependencias circulares entre `src/modules/<mod>/services/` (`A ↔ B`); las integraciones cruzadas se resuelven mediante capas compartidas, providers en `defaultModuleRegistry` o eventos síncronos en `domainBus`.
 - **Regla 15 — Propiedad de Modelos (`src/modules/<dominio>/models.js`)**: Las tablas SQLite se definen en el módulo dueño (`src/modules/<dominio>/models.js`); `src/db/models.js` actúa únicamente como agregador retrocompatible (`<= 120` líneas).
+- **Regla 16 — Registro Único (`No Manual Central Wiring`)**: `src/routes/api.js` no debe importar `*Routes.js` ni `*PdfService.js` manualmente (despachar vía `routeRegistry.js`) y `public/app.js` no debe importar `*View.js` de dominio (registrar vía `public/modules/index.js`).
+
+## 14. Optimización Declarativa, Documentación Viva y Tutoriales Continuos
+- **Patrones declarativos y pipelines sobre `if/else` extensos**:
+  - Preferir **tablas declarativas / mapas de políticas** (`ACL_RULES`, `StateMachine`, `viewEngine`, `routeRegistry`) y **pipelines de responsabilidad única** en lugar de cadenas largas de `if/else` o `switch` repetitivos.
+  - Extraer componentes y helpers de dominio desde `public/lib/` o `public/lib/engine/` hacia su módulo dueño (`public/modules/<mod>/`), manteniendo en `public/lib/` únicamente infraestructura agnóstica y fuentes SSOT compartidas (`ssotConstants.js`, `jurisdicciones.js`, `comprobantesAr.js`).
+- **Actualización constante de documentación**:
+  - Todo cambio de arquitectura, flujo de negocio, regla fiscal/contable o variable de entorno (`.env.example`) debe actualizar en el mismo cambio `DEVELOPMENT_RULES.md` y la documentación/planes afectados (`docs/`, `utils/`).
+- **Actualización permanente de tutoriales (`public/modules/<mod>/tour.js`)**:
+  - Toda funcionalidad nueva, cambio de flujo operativo o modificación de pantalla relevante debe crear o actualizar el tutorial correspondiente dentro de su módulo, redactado para usuarios sin experiencia previa (*¿Para qué sirve?*, *Paso a paso* y *A tener en cuenta*), preservando las anclas estables `data-tour="..."`.
+- **Léxico accesible en la interfaz (Cero jerga técnica)**:
+  - Todo título, subtítulo, etiqueta de campo, botón y descripción visible debe usar español cotidiano de negocio (ej. *"Frecuencia de consulta en minutos"* en vez de *"Intervalo Polling (min)"*, *"Campo de DNI/CUIT en la tienda"* en vez de *"Meta Key DNI/CUIT"*, *"Modo de prueba"* en vez de *"Modo Mock / Testing"*). Evitar anglicismos técnicos (`polling`, `mock`, `payload`, `cero exposición`, `Go-Live ISO`) y aclaraciones innecesarias entre paréntesis en etiquetas.
+  - Los grupos de casillas (`.checkbox-group`) dentro de `.form-grid` deben ocupar el ancho completo (`grid-column: 1 / -1`) con separación uniforme en grilla responsive.

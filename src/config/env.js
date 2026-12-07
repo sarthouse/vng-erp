@@ -57,6 +57,8 @@ export const ENV = {
   SECRET_TOKEN: resolvedSecret,
   DB_MASTER_KEY: process.env.DB_MASTER_KEY || '',
   DEFAULT_DB: (process.env.DEFAULT_DB || 'database').replace(/[^a-zA-Z0-9_-]/g, '') || 'database',
+  DB_DIR: process.env.DB_DIR ? path.resolve(ROOT_DIR, process.env.DB_DIR) : '',
+  IS_TEST: Boolean(process.env.NODE_TEST_CONTEXT) || process.env.NODE_ENV === 'test',
   COOKIE_SECURE: String(process.env.COOKIE_SECURE || '').toLowerCase() === 'true',
   DEMO_MODE: String(process.env.DEMO_MODE || '').toLowerCase() === 'true',
   DEMO_TTL_HOURS: Math.max(1, Number(process.env.DEMO_TTL_HOURS) || 2),

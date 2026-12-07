@@ -68,3 +68,24 @@ export class FrontendModuleRegistry {
 }
 
 export const defaultFrontendRegistry = new FrontendModuleRegistry();
+
+export function createModuleGuard(registry, modId, label) {
+  return (fn) => (...args) => {
+    if (!registry.isEnabled(modId)) {
+      const appView = document.getElementById('app-view');
+      if (appView) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const h2 = document.createElement('h2');
+        h2.textContent = 'Módulo deshabilitado';
+        const p = document.createElement('p');
+        p.className = 'muted';
+        p.append('La app ', Object.assign(document.createElement('strong'), { textContent: label }), ' no está habilitada para esta instancia.');
+        card.append(h2, p);
+        appView.replaceChildren(card);
+      }
+      return;
+    }
+    return fn(...args);
+  };
+}

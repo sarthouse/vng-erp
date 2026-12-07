@@ -5,10 +5,10 @@ import fs from 'node:fs';
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import * as condSvc from '../src/services/comercial/condicionesComercialesService.js';
-import * as wooSvc from '../src/services/comercial/wooService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import * as condSvc from '../src/modules/comercial/services/condicionesComercialesService.js';
+import * as wooSvc from '../src/modules/woocommerce/services/wooService.js';
 
 const contactoRepo = new BaseRepository({ model: MODELS.contactos });
 const productoRepo = new BaseRepository({ model: MODELS.productos });
@@ -527,7 +527,7 @@ test('WooCommerce Fase 1: corte histórico, modo mock ACID, desglose IVA fiscal 
 
 test('WooCommerce Fase 2: stock_futuro en v_productos, woo_backorders, abastecimiento producción y retry de errores', async () => {
   const { domainBus } = await import('../src/core/eventBus.js');
-  const { dispararAbastecimientoVenta } = await import('../src/services/comercial/ventaEfectosHelper.js');
+  const { dispararAbastecimientoVenta } = await import('../src/modules/ventas/services/ventaEfectosHelper.js');
 
   await withIsolatedDb(async () => {
     const dep = ubicacionRepo.query().where('codigo', 'DEP-CENTRAL').get()

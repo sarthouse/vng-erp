@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
-import * as nominaSvc from '../src/services/rrhh/nominaService.js';
-import * as lsdSvc from '../src/services/rrhh/libroSueldosDigitalService.js';
-import { getAsientoById } from '../src/services/finanzas/asientoService.js';
-import { generateRecibosSueldoPdf, numeroALetrasPesos } from '../src/services/print/reciboSueldoPdfService.js';
+import * as nominaSvc from '../src/modules/rrhh/services/nominaService.js';
+import * as lsdSvc from '../src/modules/rrhh/services/libroSueldosDigitalService.js';
+import { getAsientoById } from '../src/modules/contabilidad/services/asientoService.js';
+import { generateRecibosSueldoPdf, numeroALetrasPesos } from '../src/modules/rrhh/print/reciboSueldoPdfService.js';
 
 function withIsolatedDb(fn) {
   const dbName = `test_nomina_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

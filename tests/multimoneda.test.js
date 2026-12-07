@@ -6,11 +6,11 @@ import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.j
 import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
 import { ESTADOS_VENTA, ESTADOS_COBRO } from '../src/core/stateMachine.js';
-import { getMonedaAfipCode, normalizeMoneda } from '../src/services/afip/fiscalRules.js';
-import * as contAvSvc from '../src/services/finanzas/contabilidadAvanzadaService.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import * as cobrosSvc from '../src/services/finanzas/cobrosService.js';
+import { getMonedaAfipCode, normalizeMoneda } from '../src/modules/afip/services/fiscalRules.js';
+import * as contAvSvc from '../src/modules/contabilidad/services/contabilidadAvanzadaService.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import * as cobrosSvc from '../src/modules/tesoreria/services/cobrosService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_multi_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

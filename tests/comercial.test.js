@@ -1,22 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { db, initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
+import { initDb, runWithDatabase, closeConnection, getDbPath } from '../src/db.js';
 import { MODELS } from '../src/db/models.js';
 import { BaseRepository } from '../src/core/BaseRepository.js';
-import * as contactoSvc from '../src/services/comercial/contactoService.js';
-import { createContacto } from '../src/services/comercial/contactoService.js';
-import * as prodSvc from '../src/services/inventario/productoService.js';
-import { createPlantilla, getPlantillaById, updatePlantilla, listProductos } from '../src/services/inventario/productoService.js';
-import { getFlujoStockMatriz } from '../src/services/inventario/inventarioService.js';
-import * as ventaSvc from '../src/services/comercial/ventaService.js';
-import { createVenta, getVentaById } from '../src/services/comercial/ventaService.js';
-import * as compraSvc from '../src/services/comercial/compraService.js';
-import { createCompra, getCompraById } from '../src/services/comercial/compraService.js';
-import * as opStockSvc from '../src/services/inventario/operacionStockService.js';
-import { getAsientoById } from '../src/services/finanzas/asientoService.js';
-import { getFacturaImputado } from '../src/services/finanzas/imputacionService.js';
-import { envioRepo, cuponRepo, recargoRepo, validarCupon } from '../src/services/comercial/comercialReglasService.js';
+import * as contactoSvc from '../src/modules/contactos/services/contactoService.js';
+import { createContacto } from '../src/modules/contactos/services/contactoService.js';
+import * as prodSvc from '../src/modules/inventario/services/productoService.js';
+import { createPlantilla, getPlantillaById, updatePlantilla, listProductos } from '../src/modules/inventario/services/productoService.js';
+import { getFlujoStockMatriz } from '../src/modules/inventario/services/inventarioService.js';
+import * as ventaSvc from '../src/modules/ventas/services/ventaService.js';
+import { createVenta, getVentaById } from '../src/modules/ventas/services/ventaService.js';
+import * as compraSvc from '../src/modules/compras/services/compraService.js';
+import { createCompra, getCompraById } from '../src/modules/compras/services/compraService.js';
+import * as opStockSvc from '../src/modules/inventario/services/operacionStockService.js';
+import { getAsientoById } from '../src/modules/contabilidad/services/asientoService.js';
+import { getFacturaImputado } from '../src/modules/tesoreria/services/imputacionService.js';
+import { envioRepo, cuponRepo, recargoRepo, validarCupon } from '../src/modules/ventas/services/comercialReglasService.js';
+
+const productosRepo = new BaseRepository({ model: MODELS.productos });
+const operacionesStockRepo = new BaseRepository({ model: MODELS.operaciones_stock });
+const opStockLineasRepo = new BaseRepository({ model: MODELS.operacion_stock_lineas });
+const planCuentasRepo = new BaseRepository({ model: MODELS.plan_cuentas });
+const asientoLineasRepo = new BaseRepository({ model: MODELS.asiento_lineas });
+const cuentasRepo = new BaseRepository({ model: MODELS.cuentas });
+const cobrosRepo = new BaseRepository({ model: MODELS.cobros });
+const impuestosRepo = new BaseRepository({ model: MODELS.impuestos_config });
 import {
   createTerminoPago,
   createMetodoPago,
@@ -26,9 +35,9 @@ import {
   getContactoCondiciones,
   resolverPrecioLista,
   resolverPrecioCompra,
-} from '../src/services/comercial/condicionesComercialesService.js';
-import { createCobro } from '../src/services/finanzas/tesoreriaService.js';
-import { generateRemitoPdf } from '../src/services/print/remitoPdfService.js';
+} from '../src/modules/comercial/services/condicionesComercialesService.js';
+import { createCobro } from '../src/modules/tesoreria/services/tesoreriaService.js';
+import { generateRemitoPdf } from '../src/modules/inventario/print/remitoPdfService.js';
 
 
 // === CMV y Notas de Crédito ===
@@ -193,7 +202,7 @@ const TEST_DB_REGLAS = 'test_suite_comercial_reglas';
 function cleanupDb_REGLAS() {
   closeConnection(TEST_DB_REGLAS);
   for (const ext of ['', '-shm', '-wal']) {
-    const f = `./db/${TEST_DB_REGLAS}.sqlite${ext}`;
+    const f = `${getDbPath(TEST_DB_REGLAS)}${ext}`;
     if (fs.existsSync(f)) fs.unlinkSync(f);
   }
 }
@@ -206,7 +215,7 @@ test('Envíos, Cupones y Recargos: facturan en venta_lineas sin mover stock ni s
   runWithDatabase(TEST_DB_REGLAS, () => {
     const cliId = contactoSvc.createContacto({ nombre: 'Cliente Woo Test', es_cliente: true, condicion_iva: 'Consumidor Final' });
     const pltId = prodSvc.createPlantilla({ nombre: 'Zapatilla Urbana', tipo: 'almacenable', se_vende: 1, se_compra: 0 });
-    const prod = db.prepare('SELECT id FROM productos WHERE plantilla_id = ?').get(pltId);
+    const prod = productosRepo.query().where('plantilla_id', pltId).get();
 
     envioRepo.create({ nombre: 'Correo Argentino', tipo_tarifa: 'fijo', precio: 500, alicuota_iva: 21, activo: 1 });
     cuponRepo.create({ codigo: 'PROMO10', tipo: 'porcentaje', valor: 10, alicuota_iva: 21, usos_maximos: 5, activo: 1 });
@@ -238,13 +247,13 @@ test('Envíos, Cupones y Recargos: facturan en venta_lineas sin mover stock ni s
     assert.equal(vta.lineas.length, 4);
 
     // El cupón debe incrementar usos_actuales
-    const cup = db.prepare("SELECT usos_actuales FROM cupones WHERE codigo = 'PROMO10'").get();
+    const cup = cuponRepo.query().where('codigo', 'PROMO10').get();
     assert.equal(cup.usos_actuales, 1);
 
     // La operación de stock / remito solo debe contener el producto físico (1 línea)
-    const op = db.prepare("SELECT id FROM operaciones_stock WHERE referencia_tipo = 'venta' AND referencia_id = ?").get(vtaId);
+    const op = operacionesStockRepo.query().where('referencia_tipo', 'venta').where('referencia_id', vtaId).get();
     assert.ok(op);
-    const opLineas = db.prepare('SELECT * FROM operacion_stock_lineas WHERE operacion_id = ?').all(op.id);
+    const opLineas = opStockLineasRepo.query().where('operacion_id', op.id).all();
     assert.equal(opLineas.length, 1);
     assert.equal(opLineas[0].producto_id, prod.id);
   });
@@ -267,8 +276,8 @@ test('Términos de pago (compra/venta), Métodos de pago, Tarifas por variante y
       const tpCompraId = createTerminoPago({ nombre: `Test Compra 60d ${uid}`, dias: 60 });
       const mpId = createMetodoPago({ nombre: `Transferencia VIP ${uid}`, tipo: 'banco', requiere_referencia: true });
 
-      const ctaVentaCustom = db.prepare("SELECT id FROM plan_cuentas WHERE tipo = 'ingreso' AND imputable = 1 ORDER BY id DESC LIMIT 1").get();
-      const ctaCompraCustom = db.prepare("SELECT id FROM plan_cuentas WHERE tipo = 'egreso' AND imputable = 1 ORDER BY id DESC LIMIT 1").get();
+      const ctaVentaCustom = planCuentasRepo.query().where('tipo', 'ingreso').where('imputable', 1).orderBy('id', 'DESC').get();
+      const ctaCompraCustom = planCuentasRepo.query().where('tipo', 'egreso').where('imputable', 1).orderBy('id', 'DESC').get();
 
       const ptId = createPlantilla({
         nombre: `Zapato Clásico Test ${uid}`,
@@ -281,7 +290,7 @@ test('Términos de pago (compra/venta), Métodos de pago, Tarifas por variante y
         cuenta_venta_id: ctaVentaCustom?.id || null,
         cuenta_compra_id: ctaCompraCustom?.id || null,
       });
-      const prod = db.prepare('SELECT id FROM productos WHERE plantilla_id = ? LIMIT 1').get(ptId);
+      const prod = productosRepo.query().where('plantilla_id', ptId).get();
       assert.ok(prod?.id);
 
       const lpId = createListaPrecio({
@@ -376,11 +385,13 @@ test('Términos de pago (compra/venta), Métodos de pago, Tarifas por variante y
       assert.equal(ventaData.lineas[0].precio_unitario, 750);
       assert.equal(ventaData.venta.total, 7500);
       if (ctaVentaCustom?.id) {
-        const vtaAsientoHaber = db.prepare(`
-          SELECT al.plan_cuenta_id FROM asiento_lineas al
-          JOIN asientos a ON a.id = al.asiento_id
-          WHERE a.tipo_origen = 'venta' AND a.origen_id = ? AND al.haber > 0
-        `).get(ventaId);
+        const vtaAsientoHaber = asientoLineasRepo.query('al')
+          .select('al.plan_cuenta_id', 'al.haber')
+          .innerJoin('asientos', 'a', 'a.id', 'al.asiento_id')
+          .where('a.tipo_origen', 'venta')
+          .where('a.origen_id', ventaId)
+          .all()
+          .find(l => Number(l.haber) > 0);
         assert.equal(vtaAsientoHaber.plan_cuenta_id, ctaVentaCustom.id);
       }
 
@@ -406,7 +417,7 @@ test('Términos de pago (compra/venta), Métodos de pago, Tarifas por variante y
       }
 
       // Cobro con metodo_pago_id
-      const ctaBanco = db.prepare("SELECT id FROM cuentas WHERE tipo = 'banco' LIMIT 1").get();
+      const ctaBanco = cuentasRepo.query().where('tipo', 'banco').get();
       const cobroId = createCobro({
         fecha: '2026-11-05',
         contacto_id: cliId,
@@ -416,14 +427,14 @@ test('Términos de pago (compra/venta), Métodos de pago, Tarifas por variante y
         metodo: 'Transferencia',
         monto: 7500,
       });
-      const cobroRow = db.prepare('SELECT metodo_pago_id, metodo FROM cobros WHERE id = ?').get(cobroId);
+      const cobroRow = cobrosRepo.findById(cobroId);
       assert.equal(cobroRow.metodo_pago_id, mpId);
       assert.equal(cobroRow.metodo, 'Transferencia');
 
       // Impuestos 1-N de venta y compra en plantillas y propagación a productos
-      const impIva105 = db.prepare("SELECT id FROM impuestos_config WHERE tipo = 'iva' AND alicuota_defecto = 10.5 LIMIT 1").get();
-      const impIva27 = db.prepare("SELECT id FROM impuestos_config WHERE tipo = 'iva' AND alicuota_defecto = 27 LIMIT 1").get();
-      const impPerc = db.prepare("SELECT id FROM impuestos_config WHERE tipo = 'percepcion' LIMIT 1").get();
+      const impIva105 = impuestosRepo.query().where('tipo', 'iva').where('alicuota_defecto', 10.5).get();
+      const impIva27 = impuestosRepo.query().where('tipo', 'iva').where('alicuota_defecto', 27).get();
+      const impPerc = impuestosRepo.query().where('tipo', 'percepcion').get();
 
       if (impIva105 && impIva27) {
         const ventaTaxIds = impPerc ? [impIva105.id, impPerc.id] : [impIva105.id];
