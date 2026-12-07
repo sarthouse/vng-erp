@@ -247,7 +247,10 @@ export async function handleApi(req, res, pathname) {
   if (await handleTesoreriaRoutes(req, res, pathname, user)) return;
   if (await handleContactosRoutes(req, res, pathname)) return;
   if (await handleFiscalRoutes(req, res, pathname, user)) return;
-  if (await handleNominaRoutes(req, res, pathname, user)) return;
+  if (pathname.startsWith('/api/nomina')) {
+    if (!moduleRegistry.isEnabled('rrhh')) return json(res, 404, { error: 'Módulo RRHH / Nómina no habilitado' });
+    if (await handleNominaRoutes(req, res, pathname, user)) return;
+  }
   if (await handleTareaRoutes(req, res, pathname, user)) return;
   if (await handleWooRoutes(req, res, pathname, user)) return;
   if (await handleMeliRoutes(req, res, pathname, user)) return;

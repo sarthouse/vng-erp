@@ -66,9 +66,8 @@ import {
   renderCierresYMonedasView,
 } from './views/finanzas/contabilidadAvanzadaView.js';
 import { renderActivosFijosView } from './views/finanzas/activosFijosView.js';
-import { renderNominaView } from './views/rrhh/nominaView.js';
-import { renderEmpleadoDetalleView } from './views/rrhh/empleadoDetalleView.js';
-import { renderLiquidacionDetalleView } from './views/rrhh/liquidacionDetalleView.js';
+import { defaultFrontendRegistry } from './lib/moduleRegistry.js';
+import { registerRrhhFrontend } from './modules/rrhh/index.js';
 
 import { renderConfigView } from './views/config/configView.js';
 import { renderTiposComprobanteView } from './views/config/tiposComprobanteView.js';
@@ -142,14 +141,7 @@ addRoute('/contabilidad/impuestos', () => renderImpuestosView(), 'contabilidad.v
 addRoute('/contabilidad/libros-fiscales', () => renderLibrosFiscalesView(), 'contabilidad.ver');
 addRoute('/contabilidad/posicion-iva', () => renderPosicionIvaView(), 'contabilidad.ver');
 addRoute('/contabilidad/activos-fijos', () => renderActivosFijosView(), 'contabilidad.ver');
-addRoute('/contabilidad/nomina', () => renderNominaView({ section: 'liquidaciones' }), 'rrhh.ver');
-addRoute('/rrhh/liquidaciones', () => renderNominaView({ section: 'liquidaciones' }), 'rrhh.ver');
-addRoute('/rrhh/liquidaciones/nueva', () => renderLiquidacionDetalleView({ isNew: true }), 'rrhh.editar');
-addRoute('/rrhh/liquidaciones/:id', (_c, params) => renderLiquidacionDetalleView(params), 'rrhh.ver');
-addRoute('/rrhh/empleados', () => renderNominaView({ section: 'empleados' }), 'rrhh.ver');
-addRoute('/rrhh/empleados/:id', (_c, params) => renderEmpleadoDetalleView(params), 'rrhh.ver');
-addRoute('/rrhh/licencias', () => renderNominaView({ section: 'licencias' }), 'rrhh.ver');
-addRoute('/rrhh/conceptos', () => renderNominaView({ section: 'conceptos' }), 'rrhh.ver');
+registerRrhhFrontend(defaultFrontendRegistry, addRoute);
 addRoute('/contabilidad/cierres', () => renderCierresYMonedasView(), 'contabilidad.ver');
 addRoute('/tesoreria/conciliacion', () => renderConciliacionBancariaView(), 'tesoreria.ver');
 
@@ -241,6 +233,15 @@ function setAuthenticatedUI(user) {
     if (sidebar) {
       sidebar.style.display = '';
       applyNavPermissions(sidebar);
+      api('/api/modules').then(res => {
+        if (Array.isArray(res?.modules)) {
+          const enabledApps = res.modules.filter(m => m.kind === 'app' && m.enabled).map(m => m.id);
+          defaultFrontendRegistry.setEnabledApps(enabledApps);
+          sidebar.querySelectorAll('[data-module-id]').forEach(el => {
+            el.style.display = defaultFrontendRegistry.isEnabled(el.dataset.moduleId) ? '' : 'none';
+          });
+        }
+      }).catch(() => {});
     }
     refreshKPIs();
     renderTopbarEmpresaSelector(user, (nextUser) => {

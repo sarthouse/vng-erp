@@ -17,7 +17,9 @@ import {
   anularEfectosCompra,
   syncUltimoCostoProductos,
 } from './comercial/compraEfectosHelper.js';
-import { generarAsientoNomina } from './rrhh/nominaService.js';
+import { defaultModuleRegistry } from '../core/moduleRegistry.js';
+import { registerCoreManifests } from '../modules/manifests.js';
+import { registerRrhhListeners } from '../modules/rrhh/listeners.js';
 import { getCurrentDbName, runWithDatabase } from '../db.js';
 import { getActiveEmpresaId, runWithEmpresa } from '../core/empresaContext.js';
 import { syncStockProductosPostCommit } from './comercial/wooService.js';
@@ -208,17 +210,11 @@ export function registerDomainSubscribers() {
     } catch { /* si ya fue revertido, continuar */ }
   }, { id: 'entrega_venta.anulada:reversion_cmv', priority: 10 });
 
-  // ── Nómina (Liquidación de Sueldos) ─────────────────────────────────────────
-  domainBus.on('nomina.confirmada', ({ liquidacion, recibos, user }) => {
-    generarAsientoNomina({ liquidacion, recibos }, user);
-  }, { id: 'nomina.confirmada:asiento', priority: 10 });
-
-  domainBus.on('nomina.anulada', ({ liquidacion }) => {
-    if (!liquidacion?.asiento_id) return;
-    try {
-      defaultAsientoService.revertirAsiento(liquidacion.asiento_id, { motivo: 'Anulación de liquidación de sueldos' });
-    } catch { /* si ya fue revertido, continuar */ }
-  }, { id: 'nomina.anulada:reversion', priority: 10 });
+  // ── Nómina (App RRHH desacoplada vía ModuleRegistry) ────────────────────────
+  registerCoreManifests(defaultModuleRegistry);
+  if (defaultModuleRegistry.isEnabled('rrhh')) {
+    registerRrhhListeners(domainBus);
+  }
 
   // ── CRM: Aviso automático de reposición a lista de espera ───────────────────
   domainBus.on('operacion_stock.confirmada', ({ operacion, lineas, user }) => {

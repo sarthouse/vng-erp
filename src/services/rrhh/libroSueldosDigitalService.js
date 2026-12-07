@@ -225,8 +225,8 @@ export function getPapelTrabajoF931(liquidacionId) {
 export class LibroSueldosDigitalService {
   constructor(deps = {}) {
     this.empresaRepo = deps.empresaRepo || empresaRepo;
-    this.getLiquidacionById = deps.getLiquidacionById || getLiquidacionById;
-    this.listConceptos = deps.listConceptos || listConceptos;
+    this.getLiquidacionById = deps.getLiquidacionById || ((...args) => getLiquidacionById(...args));
+    this.listConceptos = deps.listConceptos || ((...args) => listConceptos(...args));
   }
 
   exportarConceptosLsdTxt() {

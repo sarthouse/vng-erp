@@ -91,6 +91,7 @@ export const NAV_GROUPS = [
   },
   {
     key: 'rrhh',
+    moduleId: 'rrhh',
     title: 'RRHH / Nómina',
     items: [
       { href: '/rrhh/liquidaciones', label: 'Liquidaciones', perm: 'rrhh.ver' },
@@ -170,7 +171,7 @@ export function mountAppShell(targetEl = document.body) {
     return `<a class="tab" href="${it.href}" data-link${it.perm ? ` data-perm="${it.perm}"` : ''}>${it.label}</a>`;
   };
   const navHtml = NAV_GROUPS.map(g => `
-    <details class="nav-group" data-group="${g.key}">
+    <details class="nav-group" data-group="${g.key}"${g.moduleId ? ` data-module-id="${g.moduleId}"` : ''}>
       <summary class="nav-group-title">${g.title}</summary>
       <div class="nav-group-items">
         ${g.items.map(renderNavItem).join('')}
