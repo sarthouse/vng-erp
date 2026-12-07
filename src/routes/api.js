@@ -4,6 +4,7 @@ import { runWithEmpresa } from '../core/empresaContext.js';
 import * as authSvc from '../services/auth/authService.js';
 import { json, parseBody } from './http.js';
 import { registerCoreManifests } from '../modules/manifests.js';
+import { getEnabledModuleIdsForCurrentDb, toggleModuleForCurrentDb } from '../modules/moduleConfigService.js';
 
 const moduleRegistry = registerCoreManifests();
 import { getConfig, resolveRemitoCaiPayload, resolveVentaCaiPayload } from '../services/config/configService.js';
@@ -187,7 +188,25 @@ export async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/modules' && req.method === 'GET') {
-    return json(res, 200, { modules: moduleRegistry.listManifests() });
+    return json(res, 200, { modules: moduleRegistry.listManifests(getEnabledModuleIdsForCurrentDb(moduleRegistry)) });
+  }
+  const modToggleMatch = pathname.match(/^\/api\/modules\/([a-z0-9-]+)\/toggle$/);
+  if (modToggleMatch && req.method === 'PUT') {
+    if (deny('sistema.config')) return;
+    try {
+      const b = await parseBody(req);
+      const resToggle = toggleModuleForCurrentDb(modToggleMatch[1], Boolean(b.enabled), { cascade: Boolean(b.cascade) }, user, moduleRegistry);
+      return json(res, 200, resToggle);
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+
+  const enabledSet = getEnabledModuleIdsForCurrentDb(moduleRegistry);
+  for (const mod of moduleRegistry.manifests.values()) {
+    if (mod.kind === 'app' && !enabledSet.has(mod.id) && mod.routePrefixes.some(p => pathname.startsWith(p))) {
+      return json(res, 404, { error: `Módulo "${mod.name}" deshabilitado` });
+    }
   }
 
   const handlePdfPrint = async (generatorFn, getFilename) => {
@@ -247,10 +266,7 @@ export async function handleApi(req, res, pathname) {
   if (await handleTesoreriaRoutes(req, res, pathname, user)) return;
   if (await handleContactosRoutes(req, res, pathname)) return;
   if (await handleFiscalRoutes(req, res, pathname, user)) return;
-  if (pathname.startsWith('/api/nomina')) {
-    if (!moduleRegistry.isEnabled('rrhh')) return json(res, 404, { error: 'Módulo RRHH / Nómina no habilitado' });
-    if (await handleNominaRoutes(req, res, pathname, user)) return;
-  }
+  if (await handleNominaRoutes(req, res, pathname, user)) return;
   if (await handleTareaRoutes(req, res, pathname, user)) return;
   if (await handleWooRoutes(req, res, pathname, user)) return;
   if (await handleMeliRoutes(req, res, pathname, user)) return;

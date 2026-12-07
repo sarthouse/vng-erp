@@ -73,6 +73,7 @@ import { renderConfigView } from './views/config/configView.js';
 import { renderTiposComprobanteView } from './views/config/tiposComprobanteView.js';
 import { renderAfipConfigView } from './views/config/afipConfigView.js';
 import { renderUsuariosPermisosView } from './views/config/usuariosPermisosView.js';
+import { renderAppsConfigView } from './views/config/appsView.js';
 import { renderImportacionView } from './views/config/importacionView.js';
 import { renderDashboardView } from './views/dashboard/dashboardView.js';
 import { renderTareasView } from './views/tareas/tareasView.js';
@@ -141,6 +142,9 @@ addRoute('/contabilidad/impuestos', () => renderImpuestosView(), 'contabilidad.v
 addRoute('/contabilidad/libros-fiscales', () => renderLibrosFiscalesView(), 'contabilidad.ver');
 addRoute('/contabilidad/posicion-iva', () => renderPosicionIvaView(), 'contabilidad.ver');
 addRoute('/contabilidad/activos-fijos', () => renderActivosFijosView(), 'contabilidad.ver');
+['mrp', 'contabilidad', 'afip', 'pos', 'crm', 'etiquetas-spool', 'woocommerce', 'mercadolibre'].forEach((id) => {
+  defaultFrontendRegistry.register({ id, kind: 'app' });
+});
 registerRrhhFrontend(defaultFrontendRegistry, addRoute);
 addRoute('/contabilidad/cierres', () => renderCierresYMonedasView(), 'contabilidad.ver');
 addRoute('/tesoreria/conciliacion', () => renderConciliacionBancariaView(), 'tesoreria.ver');
@@ -175,6 +179,7 @@ addRoute('/configuracion', () => renderConfigView());
 addRoute('/config/afip', () => renderAfipConfigView(), 'sistema.config');
 addRoute('/config/comprobantes', () => renderTiposComprobanteView(), 'sistema.config');
 addRoute('/sistema/usuarios', () => renderUsuariosPermisosView(), 'sistema.config');
+addRoute('/sistema/apps', () => renderAppsConfigView(), 'sistema.config');
 addRoute('/sistema/importacion', () => renderImportacionView(), 'sistema.config');
 addRoute('/bases-datos', (c) => renderDatabasesView(c));
 addRoute('/databases', (c) => renderDatabasesView(c));

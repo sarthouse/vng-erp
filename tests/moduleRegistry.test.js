@@ -45,3 +45,23 @@ test('FrontendModuleRegistry habilita y deshabilita rutas de apps dinámicamente
   const paths = ui.getEnabledRoutes().map(r => r.path);
   assert.deepEqual(paths, ['/login', '/rrhh']);
 });
+
+test('ModuleRegistry computeToggledApps valida dependencias al activar/desactivar y soporta cascade', () => {
+  const reg = registerCoreManifests(new ModuleRegistry());
+  const baseOnly = reg.getEnabledIds('rrhh');
+  // Activar afip activa transitivamente contabilidad
+  const act = reg.computeToggledApps(baseOnly, 'afip', true);
+  assert.equal(act.enabledSet.has('afip'), true);
+  assert.equal(act.enabledSet.has('contabilidad'), true);
+
+  // Desactivar contabilidad sin cascade falla porque afip la requiere
+  assert.throws(() => reg.computeToggledApps(act.enabledSet, 'contabilidad', false), /requerida por/i);
+
+  // Desactivar contabilidad con cascade apaga contabilidad y afip
+  const casc = reg.computeToggledApps(act.enabledSet, 'contabilidad', false, { cascade: true });
+  assert.equal(casc.enabledSet.has('contabilidad'), false);
+  assert.equal(casc.enabledSet.has('afip'), false);
+
+  // No permite desactivar módulos base
+  assert.throws(() => reg.computeToggledApps(act.enabledSet, 'base-auth', false), /núcleo base/i);
+});

@@ -28,8 +28,11 @@ export class ModuleRegistry {
     const normalized = {
       id,
       name: manifest.name || id,
+      description: manifest.description || '',
+      category: manifest.category || 'General',
       kind,
       requires: Array.isArray(manifest.requires) ? [...manifest.requires] : [],
+      tables: Array.isArray(manifest.tables) ? [...manifest.tables] : Object.keys(manifest.models || {}),
       models: manifest.models || {},
       permissions: Array.isArray(manifest.permissions) ? [...manifest.permissions] : [],
       routes: typeof manifest.routes === 'function' ? manifest.routes : null,
@@ -158,13 +161,73 @@ export class ModuleRegistry {
     }
   }
 
+  getRequiredByMap() {
+    const rev = new Map();
+    for (const m of this.manifests.values()) rev.set(m.id, []);
+    for (const m of this.manifests.values()) {
+      for (const dep of m.requires) {
+        if (rev.has(dep)) rev.get(dep).push(m.id);
+      }
+    }
+    return rev;
+  }
+
+  computeToggledApps(currentEnabledSet, targetId, enable, { cascade = false } = {}) {
+    const mod = this.manifests.get(String(targetId));
+    if (!mod) throw new Error(`Módulo "${targetId}" no encontrado.`);
+    if (mod.kind !== MODULE_KINDS.APP && !enable) {
+      throw new Error(`El módulo "${mod.name}" es parte del núcleo base y no se puede desactivar.`);
+    }
+
+    const next = new Set(currentEnabledSet);
+    const changed = [];
+
+    if (enable) {
+      const addWithDeps = (id) => {
+        if (next.has(id)) return;
+        const m = this.manifests.get(id);
+        if (!m) return;
+        for (const dep of m.requires) addWithDeps(dep);
+        next.add(id);
+        changed.push(id);
+      };
+      addWithDeps(mod.id);
+      return { enabledSet: next, changed };
+    }
+
+    const rev = this.getRequiredByMap();
+    const activeDependents = (rev.get(mod.id) || []).filter(depId => next.has(depId));
+    if (activeDependents.length > 0 && !cascade) {
+      const names = activeDependents.map(id => this.manifests.get(id)?.name || id).join(', ');
+      throw new Error(`No se puede desactivar "${mod.name}" porque es requerida por: ${names}.`);
+    }
+
+    const removeWithDependents = (id) => {
+      if (!next.has(id)) return;
+      const m = this.manifests.get(id);
+      if (m && m.kind !== MODULE_KINDS.APP) return;
+      for (const depId of (rev.get(id) || [])) {
+        removeWithDependents(depId);
+      }
+      next.delete(id);
+      changed.push(id);
+    };
+    removeWithDependents(mod.id);
+    return { enabledSet: next, changed };
+  }
+
   listManifests(enabledSet = null) {
     const enabled = enabledSet || this.getEnabledIds();
+    const rev = this.getRequiredByMap();
     return this.topoSort().map(m => ({
       id: m.id,
       name: m.name,
+      description: m.description,
+      category: m.category,
       kind: m.kind,
       requires: m.requires,
+      requiredBy: rev.get(m.id) || [],
+      tables: m.tables,
       enabled: enabled.has(m.id),
       routePrefixes: m.routePrefixes,
       permissions: m.permissions,

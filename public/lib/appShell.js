@@ -133,6 +133,7 @@ export const NAV_GROUPS = [
       { href: '/config/afip', label: 'Facturación Electrónica (ARCA)', perm: 'sistema.config', moduleId: 'afip' },
       { href: '/config/comprobantes', label: 'Comprobantes y Secuencias', perm: 'sistema.config' },
       { href: '/sistema/usuarios', label: 'Usuarios y Permisos', perm: 'sistema.config' },
+      { href: '/sistema/apps', label: 'Aplicaciones y Módulos', perm: 'sistema.config' },
       { href: '/sistema/importacion', label: 'Importación y Exportación', perm: 'sistema.config' },
       { href: '/bases-datos', label: 'Bases de Datos' },
     ],
