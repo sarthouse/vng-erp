@@ -115,4 +115,29 @@ export const PROYECTOS_MODELS = {
       { name: 'idx_tiempos_usuario_fecha', columns: ['usuario_id', 'fecha'] },
     ],
   },
+
+  proyecto_eventos: {
+    table: 'proyecto_eventos',
+    defaultOrder: 'fecha_inicio ASC, id ASC',
+    audit: true,
+    fields: {
+      proyecto_id: { type: 'INTEGER', references: 'proyectos(id)', onDelete: 'CASCADE' },
+      titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
+      descripcion: { type: 'TEXT', default: '' },
+      tipo: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'reunion',
+        enum: ['reunion', 'entrega', 'recordatorio'],
+      },
+      fecha_inicio: { type: 'TEXT', notNull: true, required: true },
+      fecha_fin: { type: 'TEXT', default: '' },
+      todo_el_dia: { type: 'INTEGER', notNull: true, default: 1 },
+      responsable_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
+    },
+    indexes: [
+      { name: 'idx_eventos_proyecto_fecha', columns: ['proyecto_id', 'fecha_inicio'] },
+      { name: 'idx_eventos_resp_fecha', columns: ['responsable_id', 'fecha_inicio'] },
+    ],
+  },
 };

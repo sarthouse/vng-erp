@@ -10,6 +10,7 @@ import * as authSvc from '../src/modules/base/services/authService.js';
 import { ProyectoService, PROYECTO_SM } from '../src/modules/proyectos/services/proyectoService.js';
 import { TareaService } from '../src/modules/proyectos/services/tareaService.js';
 import { TiempoService } from '../src/modules/proyectos/services/tiempoService.js';
+import { ProyectoEventoService } from '../src/modules/proyectos/services/eventoService.js';
 
 async function withIsolatedDb(fn) {
   const dbName = `test_proyectos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -26,7 +27,12 @@ async function withIsolatedDb(fn) {
 
 const mk = () => {
   const tareas = new TareaService();
-  return { proyectos: new ProyectoService(), tareas, tiempos: new TiempoService({ tareaService: tareas }) };
+  return {
+    proyectos: new ProyectoService(),
+    tareas,
+    tiempos: new TiempoService({ tareaService: tareas }),
+    eventos: new ProyectoEventoService(),
+  };
 };
 
 test('Proyectos: CRUD, código automático, unicidad y máquina de estados PROYECTO_SM', async () => {
@@ -129,5 +135,39 @@ test('Proyectos: aislamiento multiempresa de proyectos, hitos y partes de horas'
       assert.equal(proyectos.getProyecto(idEmp1), null);
       assert.throws(() => proyectos.createHito(idEmp1, { nombre: 'Intruso' }), /no existe/);
     });
+  });
+});
+
+test('Proyectos Fase 2: eventos de calendario, validaciones y calendario unificado (eventos + hitos + tareas)', async () => {
+  await withIsolatedDb(() => {
+    const empresaRepo = new BaseRepository({ model: MODELS.empresas });
+    const emp2 = empresaRepo.create({ nombre: 'Emp 2', razon_social: 'Emp 2', cuit: '30711111119', condicion_iva: 'responsable_inscripto', activa: 1 });
+    const { proyectos, tareas, eventos } = mk();
+
+    const pid = proyectos.createProyecto({ nombre: 'Calendario Test' });
+    proyectos.createHito(pid, { nombre: 'Hito 1', fecha_objetivo: '2026-05-15' });
+    const tActiva = tareas.createTarea({ titulo: 'Entrega parcial', proyecto_id: pid, fecha_vencimiento: '2026-05-10' });
+    const tCancel = tareas.createTarea({ titulo: 'Cancelada', proyecto_id: pid, fecha_vencimiento: '2026-05-11', estado: 'Cancelada' });
+    assert.ok(tActiva && tCancel);
+
+    assert.throws(() => eventos.createEvento({ titulo: '', fecha_inicio: '2026-05-01' }), /título del evento es obligatorio/);
+    assert.throws(() => eventos.createEvento({ titulo: 'Sin fecha' }), /fecha de inicio es obligatoria/);
+    assert.throws(() => eventos.createEvento({ titulo: 'Invertida', fecha_inicio: '2026-05-10', fecha_fin: '2026-05-05' }), /no puede ser anterior/);
+    assert.throws(() => eventos.createEvento({ titulo: 'Proyecto inexistente', proyecto_id: 9999, fecha_inicio: '2026-05-05' }), /proyecto indicado no existe/);
+
+    const evId = eventos.createEvento({ proyecto_id: pid, titulo: 'Kickoff', tipo: 'reunion', fecha_inicio: '2026-05-02' });
+    eventos.updateEvento(evId, { tipo: 'entrega', fecha_fin: '2026-05-03' });
+    assert.equal(eventos.listEventos({ proyecto_id: pid })[0].tipo, 'entrega');
+
+    const cal = eventos.getCalendarioUnificado({ proyecto_id: pid, desde: '2026-05-01', hasta: '2026-05-31' });
+    assert.equal(cal.length, 3, 'incluye 1 evento, 1 hito y 1 tarea activa (excluye cancelada)');
+    assert.deepEqual(cal.map(c => c.origen), ['evento', 'tarea', 'hito']);
+
+    runWithEmpresa(emp2, () => {
+      assert.equal(eventos.listEventos().length, 0);
+      assert.equal(eventos.getCalendarioUnificado().length, 0);
+    });
+
+    assert.equal(eventos.deleteEvento(evId), true);
   });
 });

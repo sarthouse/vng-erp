@@ -85,6 +85,7 @@ export const NAV_GROUPS = [
     title: 'Proyectos y Documentos',
     items: [
       { href: '/proyectos', label: 'Proyectos', perm: 'proyectos.ver' },
+      { href: '/proyectos/calendario', label: 'Calendario', perm: 'proyectos.ver' },
       { href: '/mi-dia', label: 'Mi Día', perm: 'proyectos.ver' },
       { href: '/tareas', label: 'Todas las Tareas', perm: 'proyectos.ver' },
     ],

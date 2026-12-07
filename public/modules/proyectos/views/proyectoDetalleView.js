@@ -8,9 +8,11 @@ import {
   renderDataTable,
   renderKanbanBoard,
   renderGanttChart,
+  renderCalendarView,
   createModal,
   showConfirmModal,
 } from '../../../lib/engine/index.js';
+import { openEventoModal } from '../components/eventoModal.js';
 
 const ESTADOS_TAREA_LIST = [
   ESTADOS_TAREA.PENDIENTE,
@@ -34,10 +36,11 @@ export async function renderProyectoDetalleView(proyectoId) {
   const responsables = await api('/api/tareas/responsables').catch(() => []);
 
   const draw = async () => {
-    const [pry, tareas, tiempos] = await Promise.all([
+    const [pry, tareas, tiempos, calItems] = await Promise.all([
       api(`/api/proyectos/${id}`).catch(() => null),
       api(`/api/tareas?proyecto_id=${id}`).catch(() => []),
       api(`/api/proyecto-tiempos?proyecto_id=${id}`).catch(() => []),
+      api(`/api/proyectos/calendario?proyecto_id=${id}`).catch(() => []),
     ]);
 
     if (!pry) {
@@ -467,6 +470,37 @@ export async function renderProyectoDetalleView(proyectoId) {
             renderGanttChart(panel.querySelector('#pry-gantt-host'), {
               items: ganttItems,
               onItemClick: (it) => openTareaModal(it.raw),
+            });
+          },
+        },
+        {
+          id: 'calendario',
+          label: 'Calendario',
+          badge: calItems.length,
+          html: `
+            <div class="card">
+              <div class="card-header">
+                <h2>Calendario del Proyecto</h2>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-pry-nuevo-evento">+ Nuevo Evento</button>
+              </div>
+              <div id="pry-cal-host"></div>
+            </div>
+          `,
+          onMount: (panel) => {
+            panel.querySelector('#btn-pry-nuevo-evento')?.addEventListener('click', () => {
+              openEventoModal({ proyectoId: id, proyectos: [pry], responsables, onSaved: draw });
+            });
+            renderCalendarView(panel.querySelector('#pry-cal-host'), {
+              events: calItems,
+              onDateClick: (iso) => openEventoModal({ defaultDate: iso, proyectoId: id, proyectos: [pry], responsables, onSaved: draw }),
+              onEventClick: (ev) => {
+                if (ev.origen === 'evento') {
+                  openEventoModal({ evento: ev, proyectoId: id, proyectos: [pry], responsables, onSaved: draw });
+                } else if (ev.origen === 'tarea') {
+                  const t = tareas.find(x => x.id === ev.id);
+                  if (t) openTareaModal(t);
+                }
+              },
             });
           },
         },

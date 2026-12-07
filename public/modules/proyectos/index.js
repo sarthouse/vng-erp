@@ -2,6 +2,7 @@ import { createModuleGuard } from '../../lib/moduleRegistry.js';
 import { renderProyectosView } from './views/proyectosView.js';
 import { renderProyectoDetalleView } from './views/proyectoDetalleView.js';
 import { renderMiDiaView } from './views/miDiaView.js';
+import { renderCalendarioView } from './views/calendarioView.js';
 import { renderTareasView } from './views/tareasView.js';
 import { registerProyectosTours } from './tour.js';
 
@@ -11,6 +12,7 @@ export function registerProyectosFrontend(registry, addRoute) {
   const guard = createModuleGuard(registry, 'proyectos', 'Proyectos y Productividad');
 
   addRoute('/proyectos', guard(() => renderProyectosView()), 'proyectos.ver');
+  addRoute('/proyectos/calendario', guard(() => renderCalendarioView()), 'proyectos.ver');
   addRoute(/^\/proyectos\/(\d+)$/, guard(([, id]) => renderProyectoDetalleView(id)), 'proyectos.ver');
   addRoute('/mi-dia', guard(() => renderMiDiaView()), 'proyectos.ver');
   // Retrocompatibilidad: /tareas sigue disponible sin exigir permiso proyectos.ver

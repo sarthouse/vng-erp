@@ -1,0 +1,189 @@
+import { BaseRepository } from '../../../core/BaseRepository.js';
+import { ESTADOS_TAREA } from '../../../core/stateMachine.js';
+import { MODELS } from '../../../db/models.js';
+
+const TIPOS_EVENTO = new Set(['reunion', 'entrega', 'recordatorio']);
+const cut16 = (v) => String(v || '').trim().slice(0, 16);
+const cut10 = (v) => String(v || '').trim().slice(0, 10);
+const toId = (v) => (v ? Number(v) : null);
+
+function badRequest(message, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+/**
+ * Eventos de calendario y vista unificada (eventos + hitos + vencimientos de tareas).
+ * Servicio stateless: solo almacena repositorios inyectados.
+ */
+export class ProyectoEventoService {
+  constructor(deps = {}) {
+    this.eventoRepo = deps.eventoRepo || new BaseRepository({ model: MODELS.proyecto_eventos });
+    this.proyectoRepo = deps.proyectoRepo || new BaseRepository({ model: MODELS.proyectos });
+    this.hitoRepo = deps.hitoRepo || new BaseRepository({ model: MODELS.proyecto_hitos });
+    this.tareaRepo = deps.tareaRepo || new BaseRepository({ model: MODELS.tareas });
+  }
+
+  listEventos({ proyecto_id, responsable_id, tipo, desde, hasta } = {}) {
+    const qb = this.eventoRepo.query('e')
+      .select('e.*', "COALESCE(u.nombre, '') as responsable_nombre", "COALESCE(p.nombre, '') as proyecto_nombre")
+      .leftJoin('usuarios', 'u', 'u.id', 'e.responsable_id')
+      .leftJoin('proyectos', 'p', 'p.id', 'e.proyecto_id')
+      .orderBy('e.fecha_inicio', 'ASC')
+      .orderBy('e.id', 'ASC');
+    if (proyecto_id) qb.where('e.proyecto_id', Number(proyecto_id));
+    if (responsable_id) qb.where('e.responsable_id', Number(responsable_id));
+    if (tipo && TIPOS_EVENTO.has(tipo)) qb.where('e.tipo', tipo);
+    let rows = qb.all();
+    if (desde) {
+      const d = cut10(desde);
+      rows = rows.filter((r) => cut10(r.fecha_inicio) >= d || (r.fecha_fin && cut10(r.fecha_fin) >= d));
+    }
+    if (hasta) {
+      const h = cut10(hasta);
+      rows = rows.filter((r) => cut10(r.fecha_inicio) <= h);
+    }
+    return rows;
+  }
+
+  createEvento(b, user = null) {
+    const titulo = String(b.titulo || '').trim();
+    if (!titulo) throw badRequest('El título del evento es obligatorio.');
+    const fechaInicio = cut16(b.fecha_inicio);
+    if (!fechaInicio) throw badRequest('La fecha de inicio es obligatoria.');
+    const fechaFin = cut16(b.fecha_fin) || fechaInicio;
+    if (cut10(fechaFin) < cut10(fechaInicio)) throw badRequest('La fecha de fin no puede ser anterior al inicio.');
+
+    const proyectoId = toId(b.proyecto_id);
+    if (proyectoId && !this.proyectoRepo.findById(proyectoId)) throw badRequest('El proyecto indicado no existe.', 404);
+
+    const payload = {
+      proyecto_id: proyectoId,
+      titulo,
+      descripcion: String(b.descripcion || ''),
+      tipo: TIPOS_EVENTO.has(b.tipo) ? b.tipo : 'reunion',
+      fecha_inicio: fechaInicio,
+      fecha_fin: fechaFin,
+      todo_el_dia: b.todo_el_dia === 0 || b.todo_el_dia === false ? 0 : 1,
+      responsable_id: toId(b.responsable_id) || user?.id || null,
+    };
+    this.eventoRepo.validate(payload);
+    return this.eventoRepo.create(payload, user);
+  }
+
+  updateEvento(id, b, user = null) {
+    const ex = this.eventoRepo.findById(Number(id));
+    if (!ex) return false;
+    const pick = (k, val) => (b[k] !== undefined ? val : ex[k]);
+    const proyectoId = pick('proyecto_id', toId(b.proyecto_id));
+    if (proyectoId && !this.proyectoRepo.findById(proyectoId)) throw badRequest('El proyecto indicado no existe.', 404);
+
+    const fechaInicio = pick('fecha_inicio', cut16(b.fecha_inicio)) || ex.fecha_inicio;
+    const fechaFin = pick('fecha_fin', cut16(b.fecha_fin)) || fechaInicio;
+    if (cut10(fechaFin) < cut10(fechaInicio)) throw badRequest('La fecha de fin no puede ser anterior al inicio.');
+
+    const payload = {
+      proyecto_id: proyectoId,
+      titulo: b.titulo !== undefined ? (String(b.titulo).trim() || ex.titulo) : ex.titulo,
+      descripcion: pick('descripcion', String(b.descripcion || '')),
+      tipo: b.tipo !== undefined && TIPOS_EVENTO.has(b.tipo) ? b.tipo : ex.tipo,
+      fecha_inicio: fechaInicio,
+      fecha_fin: fechaFin,
+      todo_el_dia: b.todo_el_dia !== undefined ? (b.todo_el_dia === 0 || b.todo_el_dia === false ? 0 : 1) : ex.todo_el_dia,
+      responsable_id: pick('responsable_id', toId(b.responsable_id)),
+    };
+    this.eventoRepo.validate(payload, { partial: true });
+    this.eventoRepo.update(ex.id, payload, user);
+    return true;
+  }
+
+  deleteEvento(id) {
+    return this.eventoRepo.delete(Number(id));
+  }
+
+  /**
+   * Unifica eventos, hitos con fecha objetivo y tareas con fecha de vencimiento/inicio en un formato común para el calendario.
+   */
+  getCalendarioUnificado({ proyecto_id, responsable_id, desde, hasta } = {}) {
+    const inRange = (iso) => {
+      const d = cut10(iso);
+      if (!d) return false;
+      if (desde && d < cut10(desde)) return false;
+      if (hasta && d > cut10(hasta)) return false;
+      return true;
+    };
+
+    const eventos = this.listEventos({ proyecto_id, responsable_id, desde, hasta }).map((e) => ({
+      uid: `evento-${e.id}`,
+      origen: 'evento',
+      id: e.id,
+      proyecto_id: e.proyecto_id,
+      proyecto_nombre: e.proyecto_nombre || '',
+      titulo: e.titulo,
+      descripcion: e.descripcion || '',
+      tipo: e.tipo,
+      fecha: cut10(e.fecha_inicio),
+      fecha_inicio: e.fecha_inicio,
+      fecha_fin: e.fecha_fin || e.fecha_inicio,
+      todo_el_dia: Boolean(e.todo_el_dia),
+      responsable_nombre: e.responsable_nombre || '',
+    }));
+
+    const hitoQb = this.hitoRepo.query('h')
+      .select('h.*', "COALESCE(p.nombre, '') as proyecto_nombre")
+      .leftJoin('proyectos', 'p', 'p.id', 'h.proyecto_id');
+    if (proyecto_id) hitoQb.where('h.proyecto_id', Number(proyecto_id));
+    const hitos = hitoQb.all()
+      .filter((h) => inRange(h.fecha_objetivo))
+      .map((h) => ({
+        uid: `hito-${h.id}`,
+        origen: 'hito',
+        id: h.id,
+        proyecto_id: h.proyecto_id,
+        proyecto_nombre: h.proyecto_nombre || '',
+        titulo: `Hito: ${h.nombre}`,
+        descripcion: h.descripcion || '',
+        tipo: 'hito',
+        estado: h.estado,
+        fecha: cut10(h.fecha_objetivo),
+        fecha_inicio: cut10(h.fecha_objetivo),
+        fecha_fin: cut10(h.fecha_objetivo),
+        todo_el_dia: true,
+        responsable_nombre: '',
+      }));
+
+    const tareaQb = this.tareaRepo.query('t')
+      .select('t.*', "COALESCE(u.nombre, '') as responsable_nombre", "COALESCE(p.nombre, '') as proyecto_nombre")
+      .leftJoin('usuarios', 'u', 'u.id', 't.responsable_id')
+      .leftJoin('proyectos', 'p', 'p.id', 't.proyecto_id');
+    if (proyecto_id) tareaQb.where('t.proyecto_id', Number(proyecto_id));
+    if (responsable_id) tareaQb.where('t.responsable_id', Number(responsable_id));
+    const tareas = tareaQb.all()
+      .filter((t) => t.estado !== ESTADOS_TAREA.CANCELADA && inRange(t.fecha_vencimiento || t.fecha_inicio))
+      .map((t) => {
+        const f = cut10(t.fecha_vencimiento || t.fecha_inicio);
+        return {
+          uid: `tarea-${t.id}`,
+          origen: 'tarea',
+          id: t.id,
+          proyecto_id: t.proyecto_id,
+          proyecto_nombre: t.proyecto_nombre || '',
+          titulo: t.titulo,
+          descripcion: '',
+          tipo: 'tarea',
+          estado: t.estado,
+          prioridad: t.prioridad,
+          fecha: f,
+          fecha_inicio: f,
+          fecha_fin: f,
+          todo_el_dia: true,
+          responsable_nombre: t.responsable_nombre || '',
+        };
+      });
+
+    return [...eventos, ...hitos, ...tareas].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  }
+}
+
+export const defaultProyectoEventoService = new ProyectoEventoService();

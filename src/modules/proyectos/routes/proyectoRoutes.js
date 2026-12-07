@@ -2,6 +2,7 @@ import { json, parseBody } from '../../../routes/http.js';
 import { defaultTareaService } from '../services/tareaService.js';
 import { defaultProyectoService } from '../services/proyectoService.js';
 import { defaultTiempoService } from '../services/tiempoService.js';
+import { defaultProyectoEventoService } from '../services/eventoService.js';
 
 const asNumber = (v) => (v ? Number(v) : null);
 
@@ -63,12 +64,49 @@ export async function handleTareaRoutes(req, res, pathname, user = null) {
 }
 
 export async function handleProyectoRoutes(req, res, pathname, user = null) {
-  if (!pathname.startsWith('/api/proyectos') && !pathname.startsWith('/api/proyecto-tiempos')) return false;
+  if (!pathname.startsWith('/api/proyectos') && !pathname.startsWith('/api/proyecto-tiempos') && !pathname.startsWith('/api/proyecto-eventos')) return false;
   const qs = new URL(req.url, 'http://localhost').searchParams;
   const proyectos = defaultProyectoService;
   const tiempos = defaultTiempoService;
+  const eventos = defaultProyectoEventoService;
 
   try {
+    // ---- Calendario y Eventos ----
+    if (pathname === '/api/proyectos/calendario' && req.method === 'GET') {
+      json(res, 200, eventos.getCalendarioUnificado({
+        proyecto_id: asNumber(qs.get('proyecto_id')),
+        responsable_id: asNumber(qs.get('responsable_id')),
+        desde: qs.get('desde') || '',
+        hasta: qs.get('hasta') || '',
+      }));
+      return true;
+    }
+    if (pathname === '/api/proyecto-eventos' && req.method === 'GET') {
+      json(res, 200, eventos.listEventos({
+        proyecto_id: asNumber(qs.get('proyecto_id')),
+        responsable_id: asNumber(qs.get('responsable_id')),
+        tipo: qs.get('tipo') || '',
+        desde: qs.get('desde') || '',
+        hasta: qs.get('hasta') || '',
+      }));
+      return true;
+    }
+    if (pathname === '/api/proyecto-eventos' && req.method === 'POST') {
+      json(res, 201, { id: eventos.createEvento(await parseBody(req), user) });
+      return true;
+    }
+    const evm = pathname.match(/^\/api\/proyecto-eventos\/(\d+)$/);
+    if (evm && (req.method === 'PUT' || req.method === 'PATCH')) {
+      if (!eventos.updateEvento(Number(evm[1]), await parseBody(req), user)) { json(res, 404, { error: 'Evento no encontrado' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+    if (evm && req.method === 'DELETE') {
+      if (!eventos.deleteEvento(Number(evm[1]))) { json(res, 404, { error: 'Evento no encontrado' }); return true; }
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     // ---- Partes de horas ----
     if (pathname === '/api/proyecto-tiempos' && req.method === 'GET') {
       json(res, 200, tiempos.listTiempos({

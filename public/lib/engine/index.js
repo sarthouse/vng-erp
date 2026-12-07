@@ -42,3 +42,4 @@ export {
   resetAllTours,
 } from './tourEngine.js';
 export { mountRichEditor, normalizeAlignment } from './richEditorEngine.js';
+export { renderCalendarView } from './calendarEngine.js';

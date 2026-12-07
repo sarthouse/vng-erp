@@ -64,7 +64,7 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     requires: ['base-auth', 'base-config', 'contactos'],
     models: PROYECTOS_MODELS,
     permissions: ['proyectos.ver', 'proyectos.editar', 'proyectos.informes'],
-    routePrefixes: ['/api/proyectos', '/api/tareas', '/api/proyecto-tiempos'],
+    routePrefixes: ['/api/proyectos', '/api/tareas', '/api/proyecto-tiempos', '/api/proyecto-eventos'],
   });
   registry.register({
     id: 'inventario',
