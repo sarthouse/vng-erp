@@ -56,7 +56,7 @@ const ACL_RULES = [
     write: ['comercial.editar', 'ventas.editar', 'compras.editar', 'configuracion.editar'],
   },
   { prefixes: ['/api/proyecto-documentos', '/api/firmas', '/api/clausulas', '/api/plantillas-doc', '/api/contratos'], read: 'proyectos.ver', write: ['proyectos.informes', 'proyectos.editar', 'comercial.editar', 'inventario.editar', 'rrhh.editar'] },
-  { prefixes: ['/api/proyectos', '/api/proyecto-tiempos', '/api/proyecto-eventos', '/api/proyecto-hojas', '/api/proyecto-tableros', '/api/carpetas'], read: 'proyectos.ver', write: 'proyectos.editar' },
+  { prefixes: ['/api/proyectos', '/api/proyecto-tiempos', '/api/proyecto-eventos', '/api/proyecto-hojas', '/api/proyecto-tableros', '/api/carpetas', '/api/archivos'], read: 'proyectos.ver', write: 'proyectos.editar' },
   { prefixes: ['/api/nomina'], read: ['rrhh.ver', 'contabilidad.ver'], write: ['rrhh.editar', 'contabilidad.editar'] },
   { prefixes: ['/api/contabilidad/'], read: 'contabilidad.ver', write: 'contabilidad.editar' },
   {

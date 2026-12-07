@@ -8,6 +8,7 @@ import { renderHojasView } from './views/hojasView.js';
 import { renderTableroPersonalizadoView } from './views/tableroPersonalizadoView.js';
 import { renderExpedientesView } from './views/expedientesView.js';
 import { renderContratosView } from './views/contratosView.js';
+import { renderArchivosView } from './views/archivosView.js';
 import { renderFirmarPublicView } from './views/firmarPublicView.js';
 import { renderTareasView } from './views/tareasView.js';
 import { registerProyectosTours } from './tour.js';
@@ -24,6 +25,7 @@ export function registerProyectosFrontend(registry, addRoute) {
   addRoute('/proyectos/tableros', guard(() => renderTableroPersonalizadoView()), 'proyectos.ver');
   addRoute('/proyectos/expedientes', guard(() => renderExpedientesView()), 'proyectos.ver');
   addRoute('/proyectos/contratos', guard(() => renderContratosView()), 'proyectos.ver');
+  addRoute('/proyectos/archivos', guard(() => renderArchivosView()), 'proyectos.ver');
   addRoute(/^\/proyectos\/(\d+)$/, guard(([, id]) => renderProyectoDetalleView(id)), 'proyectos.ver');
   addRoute('/mi-dia', guard(() => renderMiDiaView()), 'proyectos.ver');
   // Portal público de firma electrónica (Ley 25.506)

@@ -1,6 +1,7 @@
 import { api, toast } from '../../../lib/api.js';
 import { esc, fmtDateTimeAr, renderActionBtn } from '../../../lib/format.js';
 import { renderDataTable, showConfirmModal } from '../../../lib/engine/index.js';
+import { openFileViewerModal } from './fileViewerModal.js';
 
 function categoriaArchivo(mime) {
   const m = String(mime || '').toLowerCase();
@@ -32,6 +33,7 @@ export async function mountArchivosTab(panel, proyectoId, onReload) {
       tableKey: `pry_archivos_${proyectoId}`,
       emptyText: 'No hay archivos adjuntos en este proyecto.',
       rows: filtrados,
+      onRowClick: (a) => openFileViewerModal(a, { onSaved: onReload }),
       columns: [
         {
           key: 'nombre_original',
@@ -51,7 +53,7 @@ export async function mountArchivosTab(panel, proyectoId, onReload) {
           align: 'right',
           render: (a) => `
             <div class="actions">
-              <a class="btn btn-sm" href="/api/adjuntos/${a.id}/download" target="_blank" rel="noopener noreferrer">Abrir / Vista previa</a>
+              ${renderActionBtn({ icon: 'view', title: 'Abrir visor y herramientas', attrs: { 'data-adj-view': a.id } })}
               ${renderActionBtn({ icon: 'delete', title: 'Eliminar archivo', variant: 'danger', attrs: { 'data-adj-del': a.id } })}
             </div>
           `,
@@ -59,8 +61,17 @@ export async function mountArchivosTab(panel, proyectoId, onReload) {
       ],
     });
 
+    panel.querySelectorAll('[data-adj-view]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const a = adjuntos.find(x => String(x.id) === btn.dataset.adjView);
+        if (a) openFileViewerModal(a, { onSaved: onReload });
+      });
+    });
+
     panel.querySelectorAll('[data-adj-del]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
         if (!(await showConfirmModal('¿Eliminar este archivo adjunto?'))) return;
         await api(`/api/adjuntos/${btn.dataset.adjDel}`, { method: 'DELETE' });
         toast('Archivo eliminado');

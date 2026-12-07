@@ -22,6 +22,9 @@ import {
   ContratoService,
 } from '../src/modules/proyectos/services/contratoService.js';
 import { ProyectoInformePdfService } from '../src/modules/proyectos/print/proyectoInformePdfService.js';
+import { ArchivoGestionService } from '../src/modules/proyectos/services/archivoService.js';
+import { inspectPdf, mergePdfs, splitPdf, annotatePdf, fillPdfForm } from '../src/core/print/pdfToolkit.js';
+import { PdfDocument } from '../src/core/print/pdfBuilder.js';
 import { registerDomainSubscribers } from '../src/modules/domainEvents.js';
 import { domainBus } from '../src/core/eventBus.js';
 import { CrmPipelineService } from '../src/modules/crm/services/crmPipelineService.js';
@@ -456,5 +459,74 @@ test('Proyectos Fase 9: expedientes jerárquicos, ensamblado de plantillas/cláu
     const fact = contratos.facturarContrato(ctr2Id, {}, admin.user);
     assert.ok(fact.venta_id > 0);
     assert.equal(carpetas.getContenido(expId).contratos.length, 2);
+  });
+});
+
+test('Proyectos PDF Toolkit: dividir, fusionar, anotar y completar formularios AcroForm (0 dependencias)', async () => {
+  // Generamos dos PDFs nativos (uno de 2 páginas y otro de 1 página)
+  const docA = new PdfDocument();
+  docA.addPage(210, 297);
+  docA.text('Pagina 1A', 20, 30);
+  docA.addPage(210, 297);
+  docA.text('Pagina 2A', 20, 30);
+  const bufA = docA.toBuffer();
+
+  const docB = new PdfDocument();
+  docB.addPage(210, 297);
+  docB.text('Pagina 1B', 20, 30);
+  const bufB = docB.toBuffer();
+
+  assert.equal(inspectPdf(bufA).pageCount, 2);
+  const splitBuf = splitPdf(bufA, [2]);
+  assert.equal(inspectPdf(splitBuf).pageCount, 1);
+
+  const mergedBuf = mergePdfs([bufA, bufB]);
+  assert.equal(inspectPdf(mergedBuf).pageCount, 3);
+
+  const annBuf = annotatePdf(bufB, [{ page: 1, type: 'stamp', text: 'APROBADO', xMm: 20, yMm: 40 }]);
+  assert.equal(inspectPdf(annBuf).pageCount, 1);
+
+  // PDF con AcroForm simple para probar inspección y completado
+  const acroPdf = Buffer.from([
+    '%PDF-1.4',
+    '1 0 obj',
+    '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>',
+    'endobj',
+    '2 0 obj',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    'endobj',
+    '3 0 obj',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [4 0 R 5 0 R] >>',
+    'endobj',
+    '4 0 obj',
+    '<< /Type /Annot /Subtype /Widget /FT /Tx /T (razon_social) /V () /Rect [50 700 250 720] >>',
+    'endobj',
+    '5 0 obj',
+    '<< /Type /Annot /Subtype /Widget /FT /Btn /T (acepta) /V /Off /Rect [50 660 70 680] >>',
+    'endobj',
+    'trailer',
+    '<< /Size 6 /Root 1 0 R >>',
+    '%%EOF',
+  ].join('\n'), 'latin1');
+
+  const insp = inspectPdf(acroPdf);
+  assert.equal(insp.fields.length, 2);
+  const filled = fillPdfForm(acroPdf, { razon_social: 'Vanguard SA', acepta: true });
+  const inspFilled = inspectPdf(filled);
+  assert.equal(inspFilled.fields.find(f => f.name === 'razon_social').value, 'Vanguard SA');
+  assert.equal(inspFilled.fields.find(f => f.name === 'acepta').value, 'Yes');
+
+  // ArchivoGestionService integrado con adjuntos en BD aislada
+  await withIsolatedDb(() => {
+    const admin = authSvc.setupInitialAdmin({ username: 'admin_pdf', nombre: 'Admin PDF', password: 'Password123!' });
+    const archSvc = new ArchivoGestionService();
+    const a1 = archSvc.saveAdjuntoFn({ tipo: 'carpeta', id: 1, nombre: 'a.pdf', mime_type: 'application/pdf', data_base64: bufA.toString('base64'), user: admin.user });
+    const a2 = archSvc.saveAdjuntoFn({ tipo: 'carpeta', id: 1, nombre: 'b.pdf', mime_type: 'application/pdf', data_base64: bufB.toString('base64'), user: admin.user });
+
+    const merged = archSvc.mergeAdjuntosPdf({ adjunto_ids: [a1, a2], nombre: 'unido.pdf' }, admin.user);
+    assert.equal(archSvc.inspectAdjuntoPdf(merged.id).pageCount, 3);
+    const splitted = archSvc.splitAdjuntoPdf({ adjunto_id: merged.id, paginas: '1,3' }, admin.user);
+    assert.equal(archSvc.inspectAdjuntoPdf(splitted.id).pageCount, 2);
+    assert.ok(archSvc.listAllAdjuntos({ categoria: 'pdf' }).length >= 4);
   });
 });

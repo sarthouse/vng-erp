@@ -9,10 +9,12 @@ export * as tableroSvc from './services/tableroService.js';
 export * as firmaSvc from './services/firmaService.js';
 export * as integracionSvc from './services/integracionService.js';
 export * as contratoSvc from './services/contratoService.js';
+export * as archivoSvc from './services/archivoService.js';
 export { handlePublicFirmaRoutes } from './routes/firmaRoutes.js';
 
 import { handleTareaRoutes, handleProyectoRoutes } from './routes/proyectoRoutes.js';
 import { handleFirmaRoutes } from './routes/firmaRoutes.js';
 import { handleContratoRoutes } from './routes/contratoRoutes.js';
+import { handleArchivoRoutes } from './routes/archivoRoutes.js';
 
-export const routeHandlers = [handleTareaRoutes, handleProyectoRoutes, handleFirmaRoutes, handleContratoRoutes];
+export const routeHandlers = [handleTareaRoutes, handleProyectoRoutes, handleFirmaRoutes, handleContratoRoutes, handleArchivoRoutes];
