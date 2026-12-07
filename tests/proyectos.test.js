@@ -16,6 +16,11 @@ import { ProyectoHojaService } from '../src/modules/proyectos/services/hojaServi
 import { ProyectoTableroService } from '../src/modules/proyectos/services/tableroService.js';
 import { FirmaElectronicaService } from '../src/modules/proyectos/services/firmaService.js';
 import { ProyectoIntegracionService } from '../src/modules/proyectos/services/integracionService.js';
+import {
+  CarpetaExpedienteService,
+  DocumentAssemblerService,
+  ContratoService,
+} from '../src/modules/proyectos/services/contratoService.js';
 import { ProyectoInformePdfService } from '../src/modules/proyectos/print/proyectoInformePdfService.js';
 import { registerDomainSubscribers } from '../src/modules/domainEvents.js';
 import { domainBus } from '../src/core/eventBus.js';
@@ -47,6 +52,9 @@ const mk = () => {
     tableros: new ProyectoTableroService(),
     firmas: new FirmaElectronicaService(),
     integracion: new ProyectoIntegracionService(),
+    carpetas: new CarpetaExpedienteService(),
+    assembler: new DocumentAssemblerService(),
+    contratos: new ContratoService(),
   };
 };
 
@@ -396,5 +404,57 @@ test('Proyectos Fase 7: CRM Ganado crea proyecto, facturar horas crea venta Borr
 
     domainBus.emit('orden.atrasada', { orden: { id: 77, codigo: 'OP-077' }, proyecto_id: pid, user: admin.user });
     assert.ok(tareas.listTareas({ proyecto_id: pid }).some(t => t.referencia_tipo === 'orden_produccion' && t.referencia_id === 77));
+  });
+});
+
+test('Proyectos Fase 9: expedientes jerárquicos, ensamblado de plantillas/cláusulas, CONTRATO_SM, alertas y facturación', async () => {
+  registerDomainSubscribers();
+  await withIsolatedDb(() => {
+    const admin = authSvc.setupInitialAdmin({ username: 'admin_ctr', nombre: 'Admin Ctr', password: 'Password123!' });
+    const contactoRepo = new BaseRepository({ model: MODELS.contactos });
+    const cid = contactoRepo.create({ nombre: 'Distribuidora Sur', razon_social: 'Distribuidora Sur SA', cuit: '30712345678', es_cliente: 1 });
+
+    const { carpetas, assembler, contratos, tareas } = mk();
+    const expId = carpetas.createCarpeta({ nombre: 'Expediente 2026', tipo: 'expediente', contacto_id: cid }, admin.user);
+    const subId = carpetas.createCarpeta({ nombre: 'Anexos', tipo: 'carpeta', parent_id: expId }, admin.user);
+    assert.throws(() => carpetas.updateCarpeta(expId, { parent_id: subId }), /ciclos/);
+
+    const clId = assembler.createClausula({ titulo: 'Confidencialidad', categoria: 'confidencialidad', contenido_html: '<p>CUIT {{cliente.cuit}}</p>' }, admin.user);
+    const plId = assembler.createPlantilla({ nombre: 'Contrato Servicios', tipo_documento: 'contrato', cuerpo_html: '<p>Entre {{empresa.nombre}} y {{cliente.razon_social}}</p>', clausulas_ids: [clId] }, admin.user);
+
+    const ctrId = contratos.createContrato({
+      titulo: 'Soporte Anual',
+      contacto_id: cid,
+      carpeta_id: expId,
+      plantilla_id: plId,
+      monto_total: 120000,
+      fecha_inicio: '2026-01-01',
+      fecha_fin: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+      dias_preaviso: 15,
+    }, admin.user);
+    const ctr = contratos.getContrato(ctrId);
+    assert.match(ctr.numero, /^CTR-\d{4}-001$/);
+    assert.ok(ctr.documento_html.includes('Distribuidora Sur SA') && ctr.documento_html.includes('30712345678'));
+
+    assert.throws(() => contratos.updateContrato(ctrId, { estado: 'Rescindido' }) && contratos.updateContrato(ctrId, { estado: 'Vigente' }), /Transición inválida/);
+
+    // Probamos transición válida a Vigente y detección de vencimiento
+    const ctr2Id = contratos.createContrato({
+      titulo: 'Mantenimiento Mensual',
+      contacto_id: cid,
+      carpeta_id: expId,
+      monto_total: 45000,
+      fecha_fin: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+      dias_preaviso: 15,
+    }, admin.user);
+    contratos.updateContrato(ctr2Id, { estado: 'Vigente' }, admin.user);
+    const alertas = contratos.detectarAlertasVencimiento(admin.user);
+    assert.equal(alertas.length, 1);
+    assert.equal(contratos.getContrato(ctr2Id).estado, 'Por Vencer');
+    assert.equal(tareas.listTareas({ referencia_tipo: 'contrato', referencia_id: ctr2Id }).length, 1);
+
+    const fact = contratos.facturarContrato(ctr2Id, {}, admin.user);
+    assert.ok(fact.venta_id > 0);
+    assert.equal(carpetas.getContenido(expId).contratos.length, 2);
   });
 });

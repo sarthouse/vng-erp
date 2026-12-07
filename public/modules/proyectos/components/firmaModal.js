@@ -3,6 +3,12 @@ import { TIPOS_FIRMA_ELECTRONICA } from '../../../lib/ssotConstants.js';
 import { esc, fmtDateTimeAr } from '../../../lib/format.js';
 import { createModal } from '../../../lib/engine/index.js';
 
+const TIPO_FIRMA_LABEL = {
+  [TIPOS_FIRMA_ELECTRONICA.INTERNA_REAUTH]: 'Confirmación con contraseña',
+  [TIPOS_FIRMA_ELECTRONICA.TRAZO_CANVAS]: 'Firma dibujada en pantalla',
+  [TIPOS_FIRMA_ELECTRONICA.ENLACE_EXTERNO]: 'Firma por enlace enviado',
+};
+
 /** Inicializa un canvas simple de firma manuscrita y devuelve getter de path SVG (`M x y L x y...`). */
 export function bindSignatureCanvas(canvas, clearBtn = null) {
   if (!canvas) return () => '';
@@ -84,7 +90,7 @@ export async function openFirmaModal({ entidadTipo, entidadId, titulo = 'Documen
                   ${f.firmante_dni ? ` <span class="muted">(${esc(f.firmante_tipo_doc || 'Doc')}: ${esc(f.firmante_dni)})</span>` : ''}
                   <span class="badge ${f.integridad_valida ? 'badge-ok' : 'badge-danger'}">${f.integridad_valida ? 'Integridad OK' : 'Modificado post-firma'}</span>
                 </div>
-                <div class="muted">${esc(f.tipo_firma)} · ${fmtDateTimeAr(f.firmado_at)} · SHA-256: <code>${esc(String(f.documento_hash_sha256).slice(0, 16))}…</code></div>
+                <div class="muted">${esc(TIPO_FIRMA_LABEL[f.tipo_firma] || f.tipo_firma)} · ${fmtDateTimeAr(f.firmado_at)} · Verificación: <code>${esc(String(f.documento_hash_sha256).slice(0, 12))}…</code></div>
               </div>
             `).join('')}
           </div>

@@ -274,4 +274,21 @@ export function registerDomainSubscribers() {
       referencia_id: Number(orden.id),
     }, user);
   }, { id: 'orden.atrasada:crear_tarea', priority: 20 });
+
+  domainBus.on('contrato.facturar', ({ contrato, monto, descripcion, user, result }) => {
+    const ventaId = createVenta({
+      contacto_id: contrato.contacto_id,
+      estado: ESTADOS_VENTA.BORRADOR,
+      caracter: CARACTERES_DOCUMENTO.INTERNO,
+      fecha: new Date().toISOString().slice(0, 10),
+      observaciones: descripcion,
+      lineas: [{
+        descripcion,
+        cantidad: 1,
+        precio_unitario: Number(monto),
+        alicuota_iva: 21,
+      }],
+    }, user);
+    if (result) result.venta_id = ventaId;
+  }, { id: 'contrato.facturar:crear_venta', priority: 20 });
 }

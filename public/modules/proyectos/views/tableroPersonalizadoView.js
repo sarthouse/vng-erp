@@ -12,12 +12,12 @@ import {
 } from '../../../lib/engine/index.js';
 
 const WIDGET_TIPOS = [
-  { value: 'kpis', label: 'Resumen de Indicadores (KPIs)' },
+  { value: 'kpis', label: 'Resumen de Indicadores' },
   { value: 'grafico_carga', label: 'Gráfico de Horas por Persona' },
   { value: 'lista_tareas', label: 'Lista de Tareas' },
-  { value: 'kanban', label: 'Tablero Kanban' },
+  { value: 'kanban', label: 'Tablero de Columnas' },
   { value: 'calendario', label: 'Calendario Resumido' },
-  { value: 'articulo', label: 'Artículo / Nota Fijada' },
+  { value: 'articulo', label: 'Artículo Fijado' },
   { value: 'hoja', label: 'Tabla / Hoja Rápida' },
 ];
 

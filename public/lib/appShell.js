@@ -86,9 +86,11 @@ export const NAV_GROUPS = [
     items: [
       { href: '/proyectos', label: 'Proyectos', perm: 'proyectos.ver' },
       { href: '/proyectos/calendario', label: 'Calendario', perm: 'proyectos.ver' },
-      { href: '/proyectos/documentos', label: 'Documentos y Wiki', perm: 'proyectos.ver' },
+      { href: '/proyectos/documentos', label: 'Base de Conocimiento', perm: 'proyectos.ver' },
       { href: '/proyectos/hojas', label: 'Tablas y Hojas', perm: 'proyectos.ver' },
       { href: '/proyectos/tableros', label: 'Tableros y Productividad', perm: 'proyectos.ver' },
+      { href: '/proyectos/expedientes', label: 'Expedientes y Carpetas', perm: 'proyectos.ver' },
+      { href: '/proyectos/contratos', label: 'Contratos y Plantillas', perm: 'proyectos.ver' },
       { href: '/mi-dia', label: 'Mi Día', perm: 'proyectos.ver' },
       { href: '/tareas', label: 'Todas las Tareas', perm: 'proyectos.ver' },
     ],

@@ -1,5 +1,5 @@
 import { api, toast } from '../../../lib/api.js';
-import { esc, fmtMoney, fmtNum } from '../../../lib/format.js';
+import { esc, fmtMoney, fmtNum, renderActionBtn } from '../../../lib/format.js';
 import { mountPageView, renderKpiStrip, renderDataTable, createModal } from '../../../lib/engine/index.js';
 
 function estadoBadge(estado) {
@@ -145,7 +145,7 @@ export async function renderMeliView() {
             <button type="button" class="btn btn-secondary" id="meli-btn-polling">Sincronizar Ventas Ahora</button>
           </div>
         </div>
-        <div class="actions mb-md" id="meli-ord-pills">
+        <div class="ve-toolbar-actions mb-md" id="meli-ord-pills">
           <button type="button" class="btn btn-sm ${ordenQuickFilter === 'all' ? 'btn-primary' : ''}" data-ord-pill="all">Todas (${ordCounts.all})</button>
           <button type="button" class="btn btn-sm ${ordenQuickFilter === 'unlinked' ? 'btn-primary' : ''}" data-ord-pill="unlinked">Requieren vincular (${ordCounts.unlinked})</button>
           <button type="button" class="btn btn-sm ${ordenQuickFilter === 'ready' ? 'btn-primary' : ''}" data-ord-pill="ready">Para despachar (${ordCounts.ready})</button>
@@ -191,7 +191,7 @@ export async function renderMeliView() {
             <button type="button" class="btn" id="meli-btn-sync-precios">Sincronizar Precios</button>
           </div>
         </div>
-        <div class="actions mb-md" id="meli-pub-pills">
+        <div class="ve-toolbar-actions mb-md" id="meli-pub-pills">
           <button type="button" class="btn btn-sm ${pubQuickFilter === 'all' ? 'btn-primary' : ''}" data-pub-pill="all">Todas (${pubCounts.all})</button>
           <button type="button" class="btn btn-sm ${pubQuickFilter === 'unlinked' ? 'btn-primary' : ''}" data-pub-pill="unlinked">Sin vincular (${pubCounts.unlinked})</button>
           <button type="button" class="btn btn-sm ${pubQuickFilter === 'linked' ? 'btn-primary' : ''}" data-pub-pill="linked">Vinculadas (${pubCounts.linked})</button>
@@ -252,7 +252,7 @@ export async function renderMeliView() {
             <input type="text" name="app_id" value="${esc(config.app_id || '')}" placeholder="123456789012345" />
           </label>
           <label>Client Secret
-            <div class="actions">
+            <div class="ve-toolbar-actions">
               <input type="password" name="client_secret" id="meli-client-secret" value="${esc(config.client_secret || '')}" placeholder="Secret Key" autocomplete="off" />
               <button type="button" class="btn btn-sm" id="meli-toggle-secret">Ver</button>
             </div>
@@ -538,9 +538,9 @@ export async function renderMeliView() {
                     ? `<a href="/plantillas/${r.plantilla_id || ''}" data-link class="link-primary">${esc(r.local_nombre || r.plantilla_nombre || `#${r.producto_id}`)}</a>`
                     : '<span class="badge badge-parcial">Sin vincular</span>';
                   const unlinkBtn = r.producto_id
-                    ? ` <button type="button" class="btn btn-sm" data-desvincular-pub="${r.id}">Desvincular</button>`
+                    ? renderActionBtn({ icon: 'cancel', title: 'Desvincular producto', variant: 'danger', attrs: { 'data-desvincular-pub': r.id } })
                     : '';
-                  return `<div class="actions">${label} <button type="button" class="btn btn-sm" data-vincular-pub="${r.id}">${r.producto_id ? 'Cambiar' : 'Vincular'}</button>${unlinkBtn}</div>`;
+                  return `<div class="actions">${label} ${renderActionBtn({ icon: 'link', title: r.producto_id ? 'Cambiar vínculo' : 'Vincular producto', attrs: { 'data-vincular-pub': r.id } })}${unlinkBtn}</div>`;
                 },
               },
             ],

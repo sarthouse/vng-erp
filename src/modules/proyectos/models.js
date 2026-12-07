@@ -258,4 +258,97 @@ export const PROYECTOS_MODELS = {
     },
     indexes: [{ name: 'idx_firma_tokens_ent', columns: ['entidad_tipo', 'entidad_id'] }],
   },
+
+  carpetas: {
+    table: 'carpetas',
+    defaultOrder: 'id DESC',
+    audit: true,
+    fields: {
+      parent_id: { type: 'INTEGER', references: 'carpetas(id)', onDelete: 'SET NULL' },
+      nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
+      tipo: { type: 'TEXT', notNull: true, default: 'carpeta', enum: ['carpeta', 'expediente'] },
+      codigo: { type: 'TEXT', default: '' },
+      proyecto_id: { type: 'INTEGER', references: 'proyectos(id)', onDelete: 'SET NULL' },
+      contacto_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'SET NULL' },
+      estado: { type: 'TEXT', notNull: true, default: 'Abierto', enum: ['Abierto', 'En Trámite', 'Archivado'] },
+      responsable_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
+    },
+    indexes: [{ name: 'idx_carpetas_parent', columns: ['parent_id', 'tipo'] }],
+  },
+
+  documento_clausulas: {
+    table: 'documento_clausulas',
+    defaultOrder: 'orden ASC, id ASC',
+    audit: true,
+    fields: {
+      codigo: { type: 'TEXT', default: '' },
+      titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
+      categoria: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'comercial',
+        enum: ['comercial', 'confidencialidad', 'servicios', 'garantia', 'penalidades', 'laboral'],
+      },
+      contenido_html: { type: 'TEXT', default: '' },
+      obligatoria: { type: 'INTEGER', notNull: true, default: 0 },
+      orden: { type: 'INTEGER', notNull: true, default: 0 },
+    },
+  },
+
+  documento_plantillas: {
+    table: 'documento_plantillas',
+    defaultOrder: 'id DESC',
+    audit: true,
+    fields: {
+      nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
+      tipo_documento: { type: 'TEXT', notNull: true, default: 'contrato', enum: ['contrato', 'anexo', 'informe', 'acta'] },
+      cuerpo_html: { type: 'TEXT', default: '' },
+      clausulas_ids_json: { type: 'TEXT', notNull: true, default: '[]' },
+    },
+  },
+
+  contratos: {
+    table: 'contratos',
+    defaultOrder: 'id DESC',
+    audit: true,
+    constraints: ['UNIQUE(empresa_id, numero)'],
+    fields: {
+      numero: { type: 'TEXT', notNull: true, required: true, label: 'Número' },
+      titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
+      tipo: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'venta_servicios',
+        enum: ['venta_servicios', 'suministro_compra', 'fazon_taller', 'confidencialidad', 'acuerdo_marco'],
+      },
+      contacto_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'SET NULL' },
+      proyecto_id: { type: 'INTEGER', references: 'proyectos(id)', onDelete: 'SET NULL' },
+      carpeta_id: { type: 'INTEGER', references: 'carpetas(id)', onDelete: 'SET NULL' },
+      plantilla_id: { type: 'INTEGER', references: 'documento_plantillas(id)', onDelete: 'SET NULL' },
+      estado: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'Borrador',
+        enum: ['Borrador', 'En Revisión', 'Pendiente Firma', 'Vigente', 'Por Vencer', 'Vencido', 'Rescindido'],
+      },
+      fecha_inicio: { type: 'TEXT', default: '' },
+      fecha_fin: { type: 'TEXT', default: '' },
+      renovacion_automatica: { type: 'INTEGER', notNull: true, default: 0 },
+      dias_preaviso: { type: 'INTEGER', notNull: true, default: 30 },
+      moneda: { type: 'TEXT', notNull: true, default: 'ARS' },
+      monto_total: { type: 'REAL', notNull: true, default: 0 },
+      frecuencia_facturacion: {
+        type: 'TEXT',
+        notNull: true,
+        default: 'unico',
+        enum: ['unico', 'mensual', 'trimestral', 'por_hito'],
+      },
+      documento_html: { type: 'TEXT', default: '' },
+      responsable_id: { type: 'INTEGER', references: 'usuarios(id)', onDelete: 'SET NULL' },
+    },
+    indexes: [
+      { name: 'idx_contratos_estado', columns: ['empresa_id', 'estado', 'fecha_fin'] },
+      { name: 'idx_contratos_carpeta', columns: ['carpeta_id'] },
+    ],
+  },
 };

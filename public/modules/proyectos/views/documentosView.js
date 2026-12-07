@@ -52,8 +52,8 @@ export async function renderDocumentosView() {
     const treeRows = buildTreeRows(docs);
 
     mountPageView(root, {
-      title: 'Documentos, Wiki e Informes',
-      subtitle: 'Artículos jerárquicos, minutas, guías operativas e informes ejecutivos en PDF.',
+      title: 'Base de Conocimiento e Informes',
+      subtitle: 'Artículos organizados por tema, minutas, guías e informes listos para imprimir.',
       actions: [
         { label: 'Proyectos', href: '/proyectos' },
         {
@@ -71,7 +71,7 @@ export async function renderDocumentosView() {
       tabs: [
         {
           id: 'wiki',
-          label: 'Biblioteca y Wiki',
+          label: 'Base de Conocimiento',
           badge: docs.length,
           html: `
             <div class="card">
@@ -91,7 +91,7 @@ export async function renderDocumentosView() {
               value: filters.proyecto_id,
               options: [
                 { value: '', label: 'Todos' },
-                { value: 'general', label: 'Wiki general (sin proyecto)' },
+                { value: 'general', label: 'Base de Conocimiento general' },
                 ...proyectos.map(p => ({ value: String(p.id), label: `${p.codigo} · ${p.nombre}` })),
               ],
             },

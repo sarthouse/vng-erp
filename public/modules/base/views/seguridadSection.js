@@ -168,14 +168,14 @@ export async function renderSeguridadSection(container) {
           },
           {
             name: 'contacto_id',
-            label: 'Contacto vinculado (DNI/CUIT y domicilio para firma)',
+            label: 'Contacto vinculado',
             type: 'select',
             options: [{ value: '', label: '-- Sin vincular / Crear nuevo --' }, ...(Array.isArray(contactos) ? contactos : []).map(c => ({ value: String(c.id), label: `${c.nombre}${c.cuit ? ` (${c.cuit})` : ''}` }))],
           },
-          { name: 'crear_contacto', label: 'Crear contacto automático si no se eligió uno', type: 'checkbox' },
+          { name: 'crear_contacto', label: 'Crear contacto automático si no elegiste uno', type: 'checkbox' },
           {
             name: 'tipo_documento',
-            label: 'Tipo Doc. (si crea contacto)',
+            label: 'Tipo de documento',
             type: 'select',
             options: ['DNI', 'CUIL', 'CUIT', 'Pasaporte', 'Otro'].map(v => ({ value: v, label: v })),
           },

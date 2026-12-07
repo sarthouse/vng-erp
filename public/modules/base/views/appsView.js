@@ -1,5 +1,5 @@
 import { api, toast } from '../../../lib/api.js';
-import { esc } from '../../../lib/format.js';
+import { esc, renderActionBtn } from '../../../lib/format.js';
 import { defaultFrontendRegistry } from '../../../lib/moduleRegistry.js';
 import {
   mountPageView,
@@ -66,7 +66,7 @@ export async function renderAppsConfigView() {
             <span class="muted text-sm">Activá o desactivá apps por empresa sin perder datos. Al activar una app se encienden sus requisitos automáticamente.</span>
           </div>
         </div>
-        <div class="actions mb-md" id="apps-cat-pills">
+        <div class="ve-toolbar-actions mb-md" id="apps-cat-pills">
           ${categories.map(c => `<button type="button" class="btn btn-sm ${categoryFilter === c ? 'btn-primary' : ''}" data-app-cat="${esc(c)}">${c === 'all' ? 'Todas' : esc(c)}</button>`).join('')}
         </div>
         <div class="form-grid mb-md">
@@ -126,9 +126,14 @@ export async function renderAppsConfigView() {
                 label: 'Acciones',
                 render: m => {
                   const toggleBtn = m.kind === 'app'
-                    ? `<button type="button" class="btn btn-sm ${m.enabled ? '' : 'btn-primary'}" data-toggle-app="${esc(m.id)}" data-next="${m.enabled ? '0' : '1'}">${m.enabled ? 'Desactivar' : 'Activar'}</button>`
+                    ? renderActionBtn({
+                      icon: m.enabled ? 'cancel' : 'confirm',
+                      title: m.enabled ? 'Desactivar app' : 'Activar app',
+                      variant: m.enabled ? 'default' : 'primary',
+                      attrs: { 'data-toggle-app': m.id, 'data-next': m.enabled ? '0' : '1' },
+                    })
                     : '';
-                  return `<div class="actions"><button type="button" class="btn btn-sm" data-manifest-app="${esc(m.id)}">Manifiesto</button>${toggleBtn}</div>`;
+                  return `<div class="actions">${renderActionBtn({ icon: 'view', title: 'Ver manifiesto', attrs: { 'data-manifest-app': m.id } })}${toggleBtn}</div>`;
                 },
               },
             ],

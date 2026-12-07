@@ -3,14 +3,15 @@ import { ESTADOS_DOCUMENTO_PROYECTO, TIPOS_DOCUMENTO_PROYECTO } from '../../../l
 import { esc, fmtNum } from '../../../lib/format.js';
 import { mountRichEditor } from '../../../lib/engine/richEditorEngine.js';
 import { openPdfFromEndpoint } from '../../../lib/printClient.js';
+import { renderMetaPanel } from '../../../lib/metaPanel.js';
 import { createModal, showConfirmModal } from '../../../lib/engine/index.js';
 import { openFirmaModal } from './firmaModal.js';
 
 const TIPOS_DOC = [
-  { value: TIPOS_DOCUMENTO_PROYECTO.ARTICULO, label: 'Artículo / Wiki' },
-  { value: TIPOS_DOCUMENTO_PROYECTO.INFORME, label: 'Informe Ejecutivo' },
-  { value: TIPOS_DOCUMENTO_PROYECTO.MINUTA, label: 'Minuta de Reunión' },
-  { value: TIPOS_DOCUMENTO_PROYECTO.GUIA, label: 'Guía Operativa' },
+  { value: TIPOS_DOCUMENTO_PROYECTO.ARTICULO, label: 'Artículo' },
+  { value: TIPOS_DOCUMENTO_PROYECTO.INFORME, label: 'Informe de avance' },
+  { value: TIPOS_DOCUMENTO_PROYECTO.MINUTA, label: 'Minuta de reunión' },
+  { value: TIPOS_DOCUMENTO_PROYECTO.GUIA, label: 'Guía de trabajo' },
 ];
 
 function buildMetricasHtml(m) {
@@ -56,12 +57,12 @@ export function openDocumentoModal({ doc = null, proyectoId = null, proyectos = 
         <label>
           <span>Proyecto</span>
           <select name="proyecto_id" ${proyectoId ? 'disabled' : ''}>
-            <option value="">-- General / Wiki del equipo --</option>
+            <option value="">-- General del equipo --</option>
             ${proyectos.map(p => `<option value="${p.id}" ${String(proyectoId || doc?.proyecto_id || '') === String(p.id) ? 'selected' : ''}>${esc(p.codigo)} · ${esc(p.nombre)}</option>`).join('')}
           </select>
         </label>
         <label>
-          <span>Documento Padre (Wiki)</span>
+          <span>Documento principal</span>
           <select name="parent_id">
             <option value="">-- Nivel raíz --</option>
             ${otrosDocs.map(d => `<option value="${d.id}" ${String(doc?.parent_id || '') === String(d.id) ? 'selected' : ''}>${esc(d.titulo)}</option>`).join('')}
@@ -90,6 +91,7 @@ export function openDocumentoModal({ doc = null, proyectoId = null, proyectos = 
           <div id="pry-doc-editor"></div>
         </div>
       </form>
+      ${isEdit ? '<div id="doc-meta-panel"></div>' : ''}
     `,
     footerHtml: `
       <div class="sx-dc0d28">
@@ -132,6 +134,14 @@ export function openDocumentoModal({ doc = null, proyectoId = null, proyectos = 
       el.querySelector('#btn-doc-firmas')?.addEventListener('click', () => {
         openFirmaModal({ entidadTipo: 'proyecto_documento', entidadId: doc.id, titulo: doc.titulo });
       });
+      if (isEdit) {
+        renderMetaPanel(el.querySelector('#doc-meta-panel'), {
+          entidadTipo: 'proyecto_documento',
+          entidadId: doc.id,
+          titulo: doc.titulo,
+          record: doc,
+        });
+      }
 
       el.querySelector('#btn-doc-del')?.addEventListener('click', async () => {
         if (!(await showConfirmModal(`¿Eliminar "${doc.titulo}"?`))) return;

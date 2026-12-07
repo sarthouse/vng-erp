@@ -164,6 +164,8 @@ export const TIPOS_MOVIMIENTO_STOCK = Object.freeze({
 
 export const REFERENCIAS_TIPO = Object.freeze({
   PROYECTO: 'proyecto',
+  CONTRATO: 'contrato',
+  EXPEDIENTE: 'expediente',
   VENTA: 'venta',
   COMPRA: 'compra',
   ORDEN: 'orden',
@@ -530,4 +532,20 @@ export const TIPOS_FIRMA_ELECTRONICA = Object.freeze({
   INTERNA_REAUTH: 'interna_reauth',
   TRAZO_CANVAS: 'trazo_canvas',
   ENLACE_EXTERNO: 'enlace_externo',
+});
+
+export const ESTADOS_CARPETA = Object.freeze({
+  ABIERTO: 'Abierto',
+  EN_TRAMITE: 'En Trámite',
+  ARCHIVADO: 'Archivado',
+});
+
+export const ESTADOS_CONTRATO_COMERCIAL = Object.freeze({
+  BORRADOR: 'Borrador',
+  EN_REVISION: 'En Revisión',
+  PENDIENTE_FIRMA: 'Pendiente Firma',
+  VIGENTE: 'Vigente',
+  POR_VENCER: 'Por Vencer',
+  VENCIDO: 'Vencido',
+  RESCINDIDO: 'Rescindido',
 });

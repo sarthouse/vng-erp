@@ -15,8 +15,8 @@ export async function renderFirmarPublicView(container, token) {
         <div class="card">
           <div class="card-header">
             <div>
-              <h1>Firma Electrónica de Documento</h1>
-              <p class="subtitle">${esc(info.documento_titulo)} · SHA-256: <code>${esc(String(info.documento_hash_sha256).slice(0, 20))}…</code></p>
+              <h1>Firma de Documento</h1>
+              <p class="subtitle">${esc(info.documento_titulo)} · Código de verificación: <code>${esc(String(info.documento_hash_sha256).slice(0, 12))}…</code></p>
             </div>
           </div>
           <form id="form-public-firma" class="form-grid">
@@ -78,7 +78,7 @@ export async function renderFirmarPublicView(container, token) {
             <div class="card">
               <h2>Documento firmado correctamente</h2>
               <p>Firmante: <strong>${esc(res.firmante_nombre)}</strong> (${esc(res.firmante_tipo_doc)} ${esc(res.firmante_dni)})</p>
-              <p class="muted">Hash SHA-256: <code>${esc(res.documento_hash_sha256)}</code></p>
+              <p class="muted">Código de verificación: <code>${esc(String(res.documento_hash_sha256).slice(0, 12))}…</code></p>
             </div>
           </div>
         `;

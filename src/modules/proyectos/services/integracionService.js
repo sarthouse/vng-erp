@@ -1,6 +1,6 @@
 import { BaseRepository } from '../../../core/BaseRepository.js';
 import { domainBus } from '../../../core/eventBus.js';
-import { ESTADOS_VENTA, ESTADOS_OC } from '../../../core/stateMachine.js';
+import { ESTADOS_VENTA, ESTADOS_OC, REFERENCIAS_TIPO } from '../../../core/stateMachine.js';
 import { MODELS } from '../../../db/models.js';
 import { ProyectoService } from './proyectoService.js';
 
@@ -110,8 +110,8 @@ export class ProyectoIntegracionService {
     );
 
     const tareasPry = this.tareaRepo.query().where('proyecto_id', pid).all();
-    const ocIds = [...new Set(tareasPry.filter((t) => t.referencia_tipo === 'orden_compra' && t.referencia_id).map((t) => Number(t.referencia_id)))];
-    const opIds = [...new Set(tareasPry.filter((t) => t.referencia_tipo === 'orden_produccion' && t.referencia_id).map((t) => Number(t.referencia_id)))];
+    const ocIds = [...new Set(tareasPry.filter((t) => t.referencia_tipo === REFERENCIAS_TIPO.ORDEN_COMPRA && t.referencia_id).map((t) => Number(t.referencia_id)))];
+    const opIds = [...new Set(tareasPry.filter((t) => t.referencia_tipo === REFERENCIAS_TIPO.ORDEN_PRODUCCION && t.referencia_id).map((t) => Number(t.referencia_id)))];
     const ordenesCompra = ocIds.length ? this.ocRepo.query().whereIn('id', ocIds).all() : [];
     const ordenesProduccion = opIds.length ? this.opProdRepo.query().whereIn('id', opIds).all() : [];
 
