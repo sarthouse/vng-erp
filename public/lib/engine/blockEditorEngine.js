@@ -131,11 +131,56 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
     return `
       ${b.type === 'todo' ? `<input type="checkbox" class="blk-todo-chk" data-blk-chk="${idx}" ${b.checked ? 'checked' : ''} />` : ''}
       ${b.type === 'bullet' ? '<span class="blk-bullet">•</span>' : ''}
-      <input type="text" class="${cls}" data-blk-idx="${idx}" value="${esc(b.text || '')}" placeholder="${esc(placeholder)}" />
+      <textarea rows="1" class="${cls}" data-blk-idx="${idx}" placeholder="${esc(placeholder)}">${esc(b.text || '')}</textarea>
     `;
   };
 
-  const draw = (focusIdx = null) => {
+  const autoResizeTextarea = (ta) => {
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${ta.scrollHeight}px`;
+  };
+
+  const isAtVisualEdge = (ta, dir) => {
+    const pos = ta.selectionStart ?? 0;
+    if (pos !== (ta.selectionEnd ?? 0)) return false;
+    const cs = getComputedStyle(ta);
+    const lh = parseFloat(cs.lineHeight) || 22;
+    if (!ta.value.includes('\n') && ta.scrollHeight <= lh * 1.6) return true;
+    const mirror = document.createElement('div');
+    mirror.style.position = 'fixed';
+    mirror.style.visibility = 'hidden';
+    mirror.style.pointerEvents = 'none';
+    mirror.style.width = `${ta.clientWidth}px`;
+    mirror.style.font = cs.font;
+    mirror.style.lineHeight = cs.lineHeight;
+    mirror.style.padding = cs.padding;
+    mirror.style.whiteSpace = 'pre-wrap';
+    mirror.style.wordBreak = 'break-word';
+    document.body.appendChild(mirror);
+    mirror.textContent = ta.value.slice(0, pos) + '\u200b';
+    const curH = mirror.scrollHeight;
+    let atEdge = false;
+    if (dir === 'up') {
+      atEdge = curH <= lh * 1.6;
+    } else {
+      mirror.textContent = (ta.value || '') + '\u200b';
+      const fullH = mirror.scrollHeight;
+      atEdge = (fullH - curH) < lh * 0.5;
+    }
+    mirror.remove();
+    return atEdge;
+  };
+
+  const findAdjacentTextIdx = (fromIdx, step) => {
+    for (let i = fromIdx + step; i >= 0 && i < blocks.length; i += step) {
+      if (blocks[i].type !== 'divider' && blocks[i].type !== 'table') return i;
+    }
+    return -1;
+  };
+
+  const draw = (focusIdx = null, focusPos = null) => {
+    const isEmptyDoc = blocks.length === 1 && !blocks[0].text && blocks[0].type === 'paragraph';
     container.innerHTML = `
       <div class="blk-editor">
         <div class="blk-toolbar">
@@ -144,19 +189,26 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
             ${BLOCK_COMMANDS.slice(0, 6).map(c => `<button type="button" class="btn btn-sm secondary" data-blk-append="${c.type}">${esc(c.label)}</button>`).join('')}
           </div>
         </div>
-        <div class="blk-list">
-          ${blocks.map((b, idx) => `
-            <div class="blk-row" data-blk-row="${idx}">
-              <button type="button" class="blk-handle" data-blk-menu="${idx}" title="Eliminar línea">×</button>
-              <div class="blk-content">${renderBlockInput(b, idx)}</div>
-            </div>
-          `).join('')}
+        <div class="blk-sheet ${isEmptyDoc ? 'blk-sheet--empty' : ''}" id="blk-sheet">
+          <div class="blk-list">
+            ${blocks.map((b, idx) => `
+              <div class="blk-row" data-blk-row="${idx}">
+                <button type="button" class="blk-handle" data-blk-menu="${idx}" title="Eliminar línea">×</button>
+                <div class="blk-content">${renderBlockInput(b, idx)}</div>
+              </div>
+            `).join('')}
+          </div>
         </div>
         <div class="blk-slash-menu" id="blk-slash-menu" hidden></div>
       </div>
     `;
 
     const slashMenu = container.querySelector('#blk-slash-menu');
+    const closeSlashMenu = () => {
+      slashState = null;
+      slashMenu.hidden = true;
+    };
+
     const applySlashCommand = (targetType) => {
       if (!slashState) return;
       const b = blocks[slashState.idx];
@@ -165,16 +217,20 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
       b.text = '';
       if (targetType === 'table' && !b.rows) b.rows = [['Columna 1', 'Columna 2'], ['', '']];
       const focusTarget = slashState.idx;
-      slashState = null;
-      slashMenu.hidden = true;
+      closeSlashMenu();
       notify();
-      draw(focusTarget);
+      draw(focusTarget, 0);
     };
 
     const renderSlashItems = () => {
       if (!slashState || !slashState.matches.length) {
-        slashMenu.hidden = true;
+        closeSlashMenu();
         return;
+      }
+      const rowEl = container.querySelector(`.blk-row[data-blk-row="${slashState.idx}"]`);
+      if (rowEl) {
+        slashMenu.style.top = `${rowEl.offsetTop + rowEl.offsetHeight + 4}px`;
+        slashMenu.style.left = `${rowEl.offsetLeft + 24}px`;
       }
       slashMenu.hidden = false;
       slashMenu.innerHTML = slashState.matches.map((c, mIdx) => `
@@ -192,11 +248,14 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
     };
 
     const openSlashMenu = (idx, filterText = '') => {
+      if (!filterText.startsWith('/') || filterText.includes('\n')) {
+        closeSlashMenu();
+        return;
+      }
       const q = filterText.toLowerCase().trim();
       const matches = BLOCK_COMMANDS.filter(c => c.cmd.includes(q) || c.label.toLowerCase().includes(q));
       if (!matches.length) {
-        slashState = null;
-        slashMenu.hidden = true;
+        closeSlashMenu();
         return;
       }
       slashState = { idx, matches, selectedIdx: 0 };
@@ -210,19 +269,37 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
         if (t === 'table') nb.rows = [['Columna 1', 'Columna 2'], ['', '']];
         blocks.push(nb);
         notify();
-        draw(blocks.length - 1);
+        draw(blocks.length - 1, 0);
       });
+    });
+
+    const sheetEl = container.querySelector('#blk-sheet');
+    const listEl = container.querySelector('.blk-list');
+    sheetEl?.addEventListener('click', (e) => {
+      if (e.target !== sheetEl && e.target !== listEl) return;
+      const lastTextIdx = findAdjacentTextIdx(blocks.length, -1);
+      if (lastTextIdx >= 0) {
+        const ta = container.querySelector(`[data-blk-idx="${lastTextIdx}"]`);
+        if (ta) {
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+          return;
+        }
+      }
+      blocks.push({ id: nextId(), type: 'paragraph', text: '' });
+      notify();
+      draw(blocks.length - 1, 0);
     });
 
     container.querySelectorAll('[data-blk-idx]').forEach(inp => {
       const idx = Number(inp.dataset.blkIdx);
+      autoResizeTextarea(inp);
       inp.addEventListener('input', () => {
+        autoResizeTextarea(inp);
         blocks[idx].text = inp.value;
-        if (inp.value.startsWith('/')) openSlashMenu(idx, inp.value);
-        else {
-          slashState = null;
-          slashMenu.hidden = true;
-        }
+        container.querySelector('#blk-sheet')?.classList.toggle('blk-sheet--empty', blocks.length === 1 && !inp.value && blocks[0].type === 'paragraph');
+        if (inp.value.startsWith('/') && !inp.value.includes('\n')) openSlashMenu(idx, inp.value);
+        else closeSlashMenu();
         notify();
       });
       inp.addEventListener('keydown', (e) => {
@@ -248,27 +325,73 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
           }
           if (e.key === 'Escape') {
             e.preventDefault();
-            slashState = null;
-            slashMenu.hidden = true;
+            closeSlashMenu();
             return;
           }
         }
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
-          slashState = null;
-          slashMenu.hidden = true;
-          blocks.splice(idx + 1, 0, { id: nextId(), type: blocks[idx].type === 'bullet' || blocks[idx].type === 'todo' ? blocks[idx].type : 'paragraph', text: '' });
+          closeSlashMenu();
+          const cur = blocks[idx];
+          if ((cur.type === 'bullet' || cur.type === 'todo') && inp.value.trim() === '') {
+            cur.type = 'paragraph';
+            cur.text = '';
+            notify();
+            draw(idx, 0);
+            return;
+          }
+          const start = inp.selectionStart ?? inp.value.length;
+          const end = inp.selectionEnd ?? start;
+          cur.text = inp.value.slice(0, start);
+          const after = inp.value.slice(end);
+          const nextType = (cur.type === 'bullet' || cur.type === 'todo') ? cur.type : 'paragraph';
+          blocks.splice(idx + 1, 0, { id: nextId(), type: nextType, text: after });
           notify();
-          draw(idx + 1);
-        } else if (e.key === 'Backspace' && inp.value === '' && blocks.length > 1) {
-          e.preventDefault();
-          blocks.splice(idx, 1);
-          notify();
-          draw(Math.max(0, idx - 1));
-        } else if (e.key === 'ArrowUp' && idx > 0) {
-          container.querySelector(`[data-blk-idx="${idx - 1}"]`)?.focus();
-        } else if (e.key === 'ArrowDown' && idx < blocks.length - 1) {
-          container.querySelector(`[data-blk-idx="${idx + 1}"]`)?.focus();
+          draw(idx + 1, 0);
+        } else if (e.key === 'Backspace' && inp.selectionStart === 0 && inp.selectionEnd === 0) {
+          const cur = blocks[idx];
+          if (cur.type !== 'paragraph') {
+            e.preventDefault();
+            cur.type = 'paragraph';
+            notify();
+            draw(idx, 0);
+            return;
+          }
+          const prevIdx = findAdjacentTextIdx(idx, -1);
+          if (prevIdx >= 0) {
+            e.preventDefault();
+            const prevText = blocks[prevIdx].text || '';
+            const joinPos = prevText.length;
+            blocks[prevIdx].text = prevText + inp.value;
+            blocks.splice(idx, 1);
+            notify();
+            draw(prevIdx, joinPos);
+          } else if (inp.value === '' && blocks.length > 1) {
+            e.preventDefault();
+            blocks.splice(idx, 1);
+            notify();
+            draw(Math.max(0, idx - 1));
+          }
+        } else if (e.key === 'ArrowUp' && isAtVisualEdge(inp, 'up')) {
+          const prevIdx = findAdjacentTextIdx(idx, -1);
+          if (prevIdx >= 0) {
+            e.preventDefault();
+            const target = container.querySelector(`[data-blk-idx="${prevIdx}"]`);
+            if (target) {
+              target.focus();
+              target.setSelectionRange(target.value.length, target.value.length);
+            }
+          }
+        } else if (e.key === 'ArrowDown' && isAtVisualEdge(inp, 'down')) {
+          const nextIdx = findAdjacentTextIdx(idx, 1);
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            const target = container.querySelector(`[data-blk-idx="${nextIdx}"]`);
+            if (target) {
+              target.focus();
+              target.setSelectionRange(0, 0);
+            }
+          }
         }
       });
     });
@@ -322,8 +445,8 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
       const target = container.querySelector(`[data-blk-idx="${focusIdx}"]`);
       if (target) {
         target.focus();
-        const len = target.value.length;
-        target.setSelectionRange(len, len);
+        const pos = focusPos !== null ? Math.min(focusPos, target.value.length) : target.value.length;
+        target.setSelectionRange(pos, pos);
       }
     }
   };
