@@ -12,6 +12,7 @@ export const PROYECTOS_MODELS = {
       codigo: { type: 'TEXT', notNull: true, required: true, label: 'Código' },
       nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
       descripcion: { type: 'TEXT', default: '' },
+      custom_fields_json: { type: 'TEXT', default: '{}' },
       tipo: {
         type: 'TEXT',
         notNull: true,
@@ -62,6 +63,7 @@ export const PROYECTOS_MODELS = {
     fields: {
       titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
       descripcion: { type: 'TEXT', default: '' },
+      custom_fields_json: { type: 'TEXT', default: '{}' },
       estado: {
         type: 'TEXT',
         notNull: true,
@@ -126,6 +128,7 @@ export const PROYECTOS_MODELS = {
       proyecto_id: { type: 'INTEGER', references: 'proyectos(id)', onDelete: 'CASCADE' },
       titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
       descripcion: { type: 'TEXT', default: '' },
+      custom_fields_json: { type: 'TEXT', default: '{}' },
       tipo: {
         type: 'TEXT',
         notNull: true,
@@ -159,6 +162,7 @@ export const PROYECTOS_MODELS = {
       titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
       contenido_html: { type: 'TEXT', default: '' },
       metricas_json: { type: 'TEXT', default: '{}' },
+      custom_fields_json: { type: 'TEXT', default: '{}' },
       periodo_desde: { type: 'TEXT', default: '' },
       periodo_hasta: { type: 'TEXT', default: '' },
       estado: {
@@ -184,6 +188,8 @@ export const PROYECTOS_MODELS = {
       descripcion: { type: 'TEXT', default: '' },
       columnas_json: { type: 'TEXT', notNull: true, default: '[]' },
       filas_json: { type: 'TEXT', notNull: true, default: '[]' },
+      estilos_json: { type: 'TEXT', default: '{}' },
+      custom_fields_json: { type: 'TEXT', default: '{}' },
       orden: { type: 'INTEGER', notNull: true, default: 0 },
     },
     indexes: [{ name: 'idx_hojas_proyecto', columns: ['proyecto_id', 'orden'] }],
@@ -268,6 +274,7 @@ export const PROYECTOS_MODELS = {
       nombre: { type: 'TEXT', notNull: true, required: true, label: 'Nombre' },
       tipo: { type: 'TEXT', notNull: true, default: 'carpeta', enum: ['carpeta', 'expediente'] },
       codigo: { type: 'TEXT', default: '' },
+      custom_fields_json: { type: 'TEXT', default: '{}' },
       proyecto_id: { type: 'INTEGER', references: 'proyectos(id)', onDelete: 'SET NULL' },
       contacto_id: { type: 'INTEGER', references: 'contactos(id)', onDelete: 'SET NULL' },
       estado: { type: 'TEXT', notNull: true, default: 'Abierto', enum: ['Abierto', 'En Trámite', 'Archivado'] },
@@ -282,6 +289,7 @@ export const PROYECTOS_MODELS = {
     audit: true,
     fields: {
       codigo: { type: 'TEXT', default: '' },
+      custom_fields_json: { type: 'TEXT', default: '{}' },
       titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
       categoria: {
         type: 'TEXT',
@@ -315,6 +323,7 @@ export const PROYECTOS_MODELS = {
     fields: {
       numero: { type: 'TEXT', notNull: true, required: true, label: 'Número' },
       titulo: { type: 'TEXT', notNull: true, required: true, label: 'Título' },
+      custom_fields_json: { type: 'TEXT', default: '{}' },
       tipo: {
         type: 'TEXT',
         notNull: true,

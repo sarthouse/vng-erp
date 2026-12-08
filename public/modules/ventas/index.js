@@ -8,15 +8,15 @@ export function registerVentasFrontend(registry, addRoute) {
   registry.register({ id: 'ventas', label: 'Ventas', kind: 'core' });
   registerVentasTours();
 
-  addRoute('/ventas', () => renderVentasView(), 'comercial.ver');
-  addRoute('/ventas/notas-credito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_credito' }), 'comercial.ver');
-  addRoute('/ventas/notas-credito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_credito' }), 'comercial.editar');
-  addRoute('/ventas/notas-credito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_credito' }), 'comercial.ver');
-  addRoute('/ventas/notas-debito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_debito' }), 'comercial.ver');
-  addRoute('/ventas/notas-debito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_debito' }), 'comercial.editar');
-  addRoute('/ventas/notas-debito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_debito' }), 'comercial.ver');
-  addRoute('/ventas/reglas', () => renderComercialReglasView(), 'comercial.ver');
-  addRoute('/condiciones-comerciales', () => renderCondicionesComercialesView(), 'comercial.ver');
-  addRoute('/ventas/nueva', () => renderVentaFormView(), 'comercial.editar');
-  addRoute('/ventas/:id', (_c, params) => renderVentaFormView(params), 'comercial.ver');
+  addRoute('/ventas', () => renderVentasView(), 'ventas.ver');
+  addRoute('/ventas/notas-credito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_credito' }), 'ventas.ver');
+  addRoute('/ventas/notas-credito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_credito' }), 'ventas.editar');
+  addRoute('/ventas/notas-credito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_credito' }), 'ventas.ver');
+  addRoute('/ventas/notas-debito', () => renderNotasAjusteView({ dominio: 'ventas', clase: 'nota_debito' }), 'ventas.ver');
+  addRoute('/ventas/notas-debito/nueva', () => renderNotaAjusteFormView({ dominio: 'ventas', clase: 'nota_debito' }), 'ventas.editar');
+  addRoute('/ventas/notas-debito/:id', (_c, params) => renderNotaAjusteFormView({ ...params, dominio: 'ventas', clase: 'nota_debito' }), 'ventas.ver');
+  addRoute('/ventas/reglas', () => renderComercialReglasView(), 'ventas.ver');
+  addRoute('/condiciones-comerciales', () => renderCondicionesComercialesView(), 'ventas.ver');
+  addRoute('/ventas/nueva', () => renderVentaFormView(), 'ventas.editar');
+  addRoute('/ventas/:id', (_c, params) => renderVentaFormView(params), 'ventas.ver');
 }

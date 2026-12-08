@@ -152,7 +152,7 @@ export function registerBaseTours() {
     order: 80,
     perm: 'sistema.config',
     title: 'Importación Masiva (Contactos, Productos, Plan de Cuentas)',
-    description: 'Cómo cargar datos iniciales desde Excel/CSV o JSON sin errores usando Simulación (dryRun).',
+    description: 'Cómo cargar datos iniciales desde planilla CSV o JSON sin errores usando Simulación (dryRun).',
     steps: [
       {
         id: 'imp-intro',
@@ -179,7 +179,7 @@ export function registerBaseTours() {
         title: 'Stock inicial y Subcontactos',
         whatIsIt: 'Reglas clave al importar productos y contactos.',
         body: 'Al importar contactos, podés incluir sucursales/subcontactos en el mismo archivo. Al importar stock inicial, el sistema crea una Operación de Stock de ajuste automáticamente.',
-        tip: 'Nunca edites fórmulas con "=" o "+" al inicio de celdas en Excel para evitar bloqueos de seguridad CSV.',
+        tip: 'Nunca edites fórmulas con "=" o "+" al inicio de celdas al importar CSV para evitar bloqueos de seguridad.',
       },
     ],
   });

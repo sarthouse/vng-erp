@@ -29,10 +29,20 @@ function normalizeLegacyGroupPermissions(db) {
     const next = [];
     const seen = new Set();
     for (const p of perms) {
-      let mapped = p;
-      if (p === 'compras.ver' || p === 'ventas.ver') { mapped = 'comercial.ver'; changed = true; }
-      else if (p === 'compras.editar' || p === 'ventas.editar') { mapped = 'comercial.editar'; changed = true; }
-      if (!seen.has(mapped)) { seen.add(mapped); next.push(mapped); }
+      if (p === 'comercial.ver') {
+        for (const sub of ['contactos.ver', 'compras.ver', 'ventas.ver']) {
+          if (!seen.has(sub)) { seen.add(sub); next.push(sub); }
+        }
+        changed = true;
+      } else if (p === 'comercial.editar') {
+        for (const sub of ['contactos.editar', 'compras.editar', 'ventas.editar']) {
+          if (!seen.has(sub)) { seen.add(sub); next.push(sub); }
+        }
+        changed = true;
+      } else if (!seen.has(p)) {
+        seen.add(p);
+        next.push(p);
+      }
     }
     if (changed) updGrupo.run(JSON.stringify(next), g.id);
   }

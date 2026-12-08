@@ -175,22 +175,29 @@ const router = createRouter()
 
   .post('/api/config/smtp/test', ({ body }) => smtpSvc.testSmtpConnection(body, { testTo: body.test_to || '' }), { status: 200 })
 
-  // --- REST API KEYS ---
-  .get('/api/api-keys', () => apiKeySvc.listApiKeys())
+  // --- REST API KEYS (solo administradores) ---
+  .get('/api/api-keys', ({ user }) => {
+    if (!user?.es_admin) throw Object.assign(new Error('Solo los administradores pueden gestionar API Keys.'), { status: 403 });
+    return apiKeySvc.listApiKeys();
+  })
   .post('/api/api-keys', ({ req, res, body, user }) => {
+    if (!user?.es_admin) throw Object.assign(new Error('Solo los administradores pueden gestionar API Keys.'), { status: 403 });
     if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'crear API Key' })) return;
     return apiKeySvc.createApiKey(body, user);
   })
   .post('/api/api-keys/:id/rotar', ({ req, res, params, body, user }) => {
+    if (!user?.es_admin) throw Object.assign(new Error('Solo los administradores pueden gestionar API Keys.'), { status: 403 });
     if (requirePasswordConfirmation(req, res, user, body, { actionLabel: 'rotar API Key' })) return;
-    return orNotFound(apiKeySvc.rotateApiKey(Number(params.id)), 'API Key no encontrada');
+    return orNotFound(apiKeySvc.rotateApiKey(Number(params.id), user), 'API Key no encontrada');
   }, { status: 200 })
   .put('/api/api-keys/:id', ({ params, body, user }) => {
+    if (!user?.es_admin) throw Object.assign(new Error('Solo los administradores pueden gestionar API Keys.'), { status: 403 });
     orNotFound(apiKeySvc.updateApiKey(Number(params.id), body, user), 'API Key no encontrada');
     return { ok: true };
   })
-  .del('/api/api-keys/:id', ({ params }) => {
-    orNotFound(apiKeySvc.deleteApiKey(Number(params.id)), 'API Key no encontrada');
+  .del('/api/api-keys/:id', ({ params, user }) => {
+    if (!user?.es_admin) throw Object.assign(new Error('Solo los administradores pueden gestionar API Keys.'), { status: 403 });
+    orNotFound(apiKeySvc.deleteApiKey(Number(params.id), user), 'API Key no encontrada');
     return { ok: true };
   })
 

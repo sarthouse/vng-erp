@@ -10,8 +10,8 @@ export function registerCrmFrontend(registry, addRoute) {
   registerCrmTours();
   const guard = createModuleGuard(registry, 'crm', 'CRM Pipeline y Outbox');
 
-  addRoute('/crm/pipeline', guard(() => renderCrmPipelineView()), 'comercial.ver');
-  addRoute('/crm/oportunidades/:id', guard((container, { id }) => renderCrmOportunidadDetalleView(container, id)), 'comercial.ver');
-  addRoute('/crm/analiticas', guard(() => renderCrmAnalyticsView()), 'comercial.ver');
-  addRoute('/crm/comisiones', guard(() => renderCrmComisionesView()), 'comercial.ver');
+  addRoute('/crm/pipeline', guard(() => renderCrmPipelineView()), 'ventas.ver');
+  addRoute('/crm/oportunidades/:id', guard((container, { id }) => renderCrmOportunidadDetalleView(container, id)), 'ventas.ver');
+  addRoute('/crm/analiticas', guard(() => renderCrmAnalyticsView()), 'ventas.ver');
+  addRoute('/crm/comisiones', guard(() => renderCrmComisionesView()), 'ventas.ver');
 }

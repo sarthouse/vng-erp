@@ -19,13 +19,13 @@ export const WEBHOOK_EVENTS = Object.freeze([
 ]);
 
 const API_ENDPOINTS_CATALOG = [
-  { method: 'GET', path: '/api/v1/ventas', perm: 'comercial.ver', summary: 'Listar ventas (soporta ?page=&pageSize=&search=&sortBy=&sortDir=)', tag: 'Ventas', model: 'ventas' },
-  { method: 'POST', path: '/api/v1/ventas', perm: 'comercial.editar', summary: 'Crear venta / presupuesto / nota de crédito', tag: 'Ventas', model: 'ventas' },
-  { method: 'GET', path: '/api/v1/ventas/{id}', perm: 'comercial.ver', summary: 'Obtener detalle de venta y líneas', tag: 'Ventas', model: 'ventas' },
-  { method: 'GET', path: '/api/v1/compras', perm: 'comercial.ver', summary: 'Listar compras (soporta ?page=&pageSize=&search=&sortBy=&sortDir=)', tag: 'Compras', model: 'compras' },
-  { method: 'POST', path: '/api/v1/compras', perm: 'comercial.editar', summary: 'Registrar compra', tag: 'Compras', model: 'compras' },
-  { method: 'GET', path: '/api/v1/contactos', perm: 'comercial.ver', summary: 'Listar contactos unificados (clientes, proveedores, talleres)', tag: 'Contactos', model: 'contactos' },
-  { method: 'POST', path: '/api/v1/contactos', perm: 'comercial.editar', summary: 'Crear contacto', tag: 'Contactos', model: 'contactos' },
+  { method: 'GET', path: '/api/v1/ventas', perm: 'ventas.ver', summary: 'Listar ventas (soporta ?page=&pageSize=&search=&sortBy=&sortDir=)', tag: 'Ventas', model: 'ventas' },
+  { method: 'POST', path: '/api/v1/ventas', perm: 'ventas.editar', summary: 'Crear venta / presupuesto / nota de crédito', tag: 'Ventas', model: 'ventas' },
+  { method: 'GET', path: '/api/v1/ventas/{id}', perm: 'ventas.ver', summary: 'Obtener detalle de venta y líneas', tag: 'Ventas', model: 'ventas' },
+  { method: 'GET', path: '/api/v1/compras', perm: 'compras.ver', summary: 'Listar compras (soporta ?page=&pageSize=&search=&sortBy=&sortDir=)', tag: 'Compras', model: 'compras' },
+  { method: 'POST', path: '/api/v1/compras', perm: 'compras.editar', summary: 'Registrar compra', tag: 'Compras', model: 'compras' },
+  { method: 'GET', path: '/api/v1/contactos', perm: 'contactos.ver', summary: 'Listar contactos unificados (clientes, proveedores, talleres)', tag: 'Contactos', model: 'contactos' },
+  { method: 'POST', path: '/api/v1/contactos', perm: 'contactos.editar', summary: 'Crear contacto', tag: 'Contactos', model: 'contactos' },
   { method: 'GET', path: '/api/v1/productos', perm: 'inventario.ver', summary: 'Listar variantes de productos con stock disponible/próximo', tag: 'Inventario', model: 'productos' },
   { method: 'GET', path: '/api/v1/operaciones-stock', perm: 'inventario.ver', summary: 'Listar operaciones de stock (soporta ?page=&pageSize=&search=)', tag: 'Inventario', model: 'operaciones_stock' },
   { method: 'POST', path: '/api/v1/operaciones-stock', perm: 'inventario.editar', summary: 'Crear operación de stock (ajuste, traslado, entrega, recepción)', tag: 'Inventario', model: 'operaciones_stock' },

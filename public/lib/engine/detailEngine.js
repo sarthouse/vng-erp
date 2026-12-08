@@ -197,12 +197,16 @@ export function mountDetailView(container, {
   });
 
   if (resolvedTabs.length) {
-    const runTabMount = async (tabObj, panelEl) => {
+    const mountedTabs = new Set();
+    const runTabMount = async (tabObj, panelEl, force = false) => {
       const hook = tabObj?.onMount || tabObj?.render;
       if (!hook || !panelEl) return;
+      if (!force && mountedTabs.has(tabObj.id)) return;
+      mountedTabs.add(tabObj.id);
       try {
         await hook(panelEl);
       } catch (err) {
+        mountedTabs.delete(tabObj.id);
         panelEl.innerHTML = `
           <div class="empty-state">
             <p class="fw-600 text-danger mb-2">No se pudo cargar esta pestaña</p>
@@ -211,7 +215,7 @@ export function mountDetailView(container, {
           </div>
         `;
         panelEl.querySelector('.ve-tab-retry')?.addEventListener('click', () => {
-          runTabMount(tabObj, panelEl);
+          runTabMount(tabObj, panelEl, true);
         });
       }
     };

@@ -3,7 +3,9 @@ import { clearViewShortcuts } from './lib/shortcuts.js';
 import { esc } from './lib/format.js';
 
 const routes = [];
+const lazyPrefixes = [];
 let activeUnmount = null;
+let navSeq = 0;
 
 export function registerRouteUnmount(fn) {
   activeUnmount = typeof fn === 'function' ? fn : null;
@@ -68,6 +70,22 @@ export function addRoute(pattern, handler, permission = null) {
   });
 }
 
+export function addLazyPrefix(prefix, loader) {
+  const normalized = prefix === '/' ? '/' : String(prefix).replace(/\/+$/, '');
+  lazyPrefixes.push({ prefix: normalized, loader, loaded: false, pending: null });
+}
+
+function findLazyLoader(pathname) {
+  return lazyPrefixes
+    .filter((entry) => !entry.loaded)
+    .filter(({ prefix }) => (
+      prefix === '/'
+        ? pathname === '/'
+        : pathname === prefix || pathname.startsWith(`${prefix}/`)
+    ))
+    .sort((a, b) => b.prefix.length - a.prefix.length)[0] || null;
+}
+
 export function navigate(path) {
   if (window.location.pathname + window.location.search === path) {
     return resolveRoute();
@@ -77,6 +95,7 @@ export function navigate(path) {
 }
 
 export async function resolveRoute() {
+  const seq = ++navSeq;
   const pathname = window.location.pathname || '/';
   const searchParams = new URLSearchParams(window.location.search);
 
@@ -106,6 +125,36 @@ export async function resolveRoute() {
   const container = document.getElementById('app-view');
   if (container) container.scrollTop = 0;
   runActiveUnmount();
+
+  const lazy = findLazyLoader(pathname);
+  if (lazy) {
+    try {
+      if (!lazy.pending) {
+        lazy.pending = Promise.resolve(lazy.loader())
+          .then(() => {
+            lazy.loaded = true;
+          })
+          .catch((err) => {
+            lazy.pending = null;
+            throw err;
+          });
+      }
+      await lazy.pending;
+    } catch (err) {
+      if (seq !== navSeq) return;
+      renderStatusPage(container, {
+        code: String(err?.status || 'Error'),
+        title: 'No se pudo cargar el módulo',
+        message: err?.message || 'Error al descargar el módulo de la vista.',
+        pathname,
+        retryable: true,
+      });
+      return;
+    }
+    if (seq !== navSeq) return;
+    return resolveRoute();
+  }
+
   for (const r of routes) {
     const match = pathname.match(r.regex);
     if (match) {
@@ -122,6 +171,16 @@ export async function resolveRoute() {
       r.keys.forEach((k, idx) => { params[k] = decodeURIComponent(match[idx + 1]); });
       try {
         const result = await r.handler(container, params, searchParams);
+        if (seq !== navSeq) {
+          if (typeof result === 'function') {
+            try { result(); } catch { /* ignore cleanup errors */ }
+          } else if (result && typeof result.unmount === 'function') {
+            try { result.unmount(); } catch { /* ignore cleanup errors */ }
+          } else if (result && typeof result.destroy === 'function') {
+            try { result.destroy(); } catch { /* ignore cleanup errors */ }
+          }
+          return;
+        }
         if (typeof result === 'function') {
           activeUnmount = result;
         } else if (result && typeof result.unmount === 'function') {
@@ -131,6 +190,7 @@ export async function resolveRoute() {
         }
         enhanceAllSelects(container);
       } catch (err) {
+        if (seq !== navSeq) return;
         if (err?.isNetworkError || err?.status === 0 || /failed to fetch|networkerror/i.test(err?.message || '')) {
           renderStatusPage(container, {
             code: 'Sin conexión',

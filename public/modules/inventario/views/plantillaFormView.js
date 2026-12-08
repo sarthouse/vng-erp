@@ -135,7 +135,7 @@ export async function renderPlantillaFormView({ id } = {}) {
       <div class="card-header">
         <div>
           <h2>Productos / Variantes (${variantes.length})</h2>
-          <span class="muted text-sm">Editá celdas directamente o pegá desde Excel; el stock físico es solo lectura (calculado desde Operaciones de Stock y quants por ubicación/lote).</span>
+          <span class="muted text-sm">Editá celdas directamente o pegá desde una planilla; el stock físico es solo lectura (calculado desde Operaciones de Stock y quants por ubicación/lote).</span>
         </div>
         <div class="flex gap-sm flex-wrap">
           <button type="button" class="btn btn-sm" id="btn-pt-gen-ean13">Generar EAN-13 faltantes</button>

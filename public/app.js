@@ -14,8 +14,14 @@ registerFrontendModules(defaultFrontendRegistry, addRoute, { navigate });
 let routerInitialized = false;
 window.__currentUser = null;
 const LEGACY_PERM_ALIASES = {
-  'comercial.ver': ['compras.ver', 'ventas.ver'],
-  'comercial.editar': ['compras.editar', 'ventas.editar'],
+  'contactos.ver': ['comercial.ver'],
+  'contactos.editar': ['comercial.editar'],
+  'compras.ver': ['comercial.ver'],
+  'compras.editar': ['comercial.editar'],
+  'ventas.ver': ['comercial.ver'],
+  'ventas.editar': ['comercial.editar'],
+  'comercial.ver': ['compras.ver', 'ventas.ver', 'contactos.ver'],
+  'comercial.editar': ['compras.editar', 'ventas.editar', 'contactos.editar'],
   'rrhh.ver': ['contabilidad.ver'],
   'rrhh.editar': ['contabilidad.editar'],
 };

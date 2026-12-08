@@ -902,3 +902,40 @@
 .dash-bar-progress.dash-fill-pagos::-moz-progress-bar { background: var(--color-warn-dark); }
 .dash-bar-progress.dash-fill-fiscal::-moz-progress-bar { background: var(--chart-5); }
 .dash-bar-progress.dash-fill-interno::-moz-progress-bar { background: var(--color-muted); }
+
+/* Listado vertical de permisos y eventos (Integraciones) */
+.perm-list {
+  display: block;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.perm-group {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  margin-bottom: 10px;
+}
+.perm-group:last-child {
+  margin-bottom: 0;
+}
+.perm-group-title {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-border);
+}
+.perm-group .checkbox-row {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+.perm-group .checkbox-row:last-child { border-bottom: none; }
+.perm-group .checkbox-row:hover { background: var(--color-bg); }
+.perm-code {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--color-muted);
+}

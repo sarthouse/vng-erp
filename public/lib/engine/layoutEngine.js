@@ -236,6 +236,12 @@ export function mountPageView(container, {
   });
 
   if (tabs.length) {
+    const mountedPageTabs = new Set();
+    const runPageTabMount = (tabObj, panelEl) => {
+      if (!tabObj?.onMount || !panelEl || mountedPageTabs.has(tabObj.id)) return;
+      mountedPageTabs.add(tabObj.id);
+      tabObj.onMount(panelEl);
+    };
     const tabBtns = container.querySelectorAll('[data-page-tab]');
     const tabPanels = container.querySelectorAll('[data-page-panel]');
     tabBtns.forEach(btn => {
@@ -246,13 +252,11 @@ export function mountPageView(container, {
         tabPanels.forEach(p => p.classList.toggle('active', p.dataset.pagePanel === id));
         const tabObj = tabs.find(t => t.id === id);
         const panelEl = container.querySelector(`[data-page-panel="${id}"]`);
-        tabObj?.onMount?.(panelEl);
+        runPageTabMount(tabObj, panelEl);
       });
     });
     const firstTab = tabs.find(t => t.id === activeTabId);
-    if (firstTab?.onMount) {
-      firstTab.onMount(container.querySelector(`[data-page-panel="${activeTabId}"]`));
-    }
+    runPageTabMount(firstTab, container.querySelector(`[data-page-panel="${activeTabId}"]`));
   }
 
   onAfterMount?.(container);

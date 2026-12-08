@@ -105,15 +105,29 @@ export async function renderAppsConfigView() {
                 render: m => `<div><strong>${esc(m.name)}</strong> <code>${esc(m.id)}</code></div><div class="muted text-sm">${esc(m.description || '-')}</div>`,
               },
               {
-                label: 'Capa / Categoría',
-                render: m => `<div>${kindBadge(m.kind)}</div><div class="muted text-sm">${esc(m.category || 'General')}</div>`,
+                key: 'kind',
+                label: 'Capa',
+                render: m => kindBadge(m.kind),
               },
               {
-                label: 'Dependencias',
+                key: 'category',
+                label: 'Categoría',
+                render: m => `<span class="muted text-sm">${esc(m.category || 'General')}</span>`,
+              },
+              {
+                key: 'requires',
+                label: 'Requiere',
                 render: m => {
                   const reqs = (m.requires || []).map(id => `<span class="badge badge-muted">${esc(nameById.get(id) || id)}</span>`).join(' ');
+                  return reqs || '<span class="muted">Ninguno</span>';
+                },
+              },
+              {
+                key: 'requiredBy',
+                label: 'Usada por',
+                render: m => {
                   const rev = (m.requiredBy || []).map(id => `<span class="badge badge-info">${esc(nameById.get(id) || id)}</span>`).join(' ');
-                  return `<div><span class="muted text-sm">Requiere:</span> ${reqs || '<span class="muted">Ninguno</span>'}</div>${rev ? `<div><span class="muted text-sm">Usada por:</span> ${rev}</div>` : ''}`;
+                  return rev || '<span class="muted">-</span>';
                 },
               },
               {

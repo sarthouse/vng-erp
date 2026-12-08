@@ -2,6 +2,7 @@ import { api, toast } from '../../../lib/api.js';
 import { ESTADOS_CONTRATO_COMERCIAL } from '../../../lib/ssotConstants.js';
 import { esc, fmtDate, fmtMoney, renderActionBtn } from '../../../lib/format.js';
 import { mountRichEditor } from '../../../lib/engine/richEditorEngine.js';
+import { navigate } from '../../../router.js';
 import { openPdfFromEndpoint } from '../../../lib/printClient.js';
 import { renderMetaPanel } from '../../../lib/metaPanel.js';
 import { mountPageView, renderDataTable, createModal, showConfirmModal } from '../../../lib/engine/index.js';
@@ -345,10 +346,10 @@ export async function renderContratosView() {
               tableKey: 'proyecto_contratos',
               emptyText: 'Sin contratos registrados.',
               rows: contratos,
-              onRowClick: (c) => openContratoModal(c),
+              onRowClick: (c) => navigate(`/proyectos/contratos/${c.id}`),
               columns: [
-                { key: 'numero', label: 'Número', render: (c) => `<strong>${esc(c.numero)}</strong>` },
-                { key: 'titulo', label: 'Contrato', render: (c) => `<strong>${esc(c.titulo)}</strong>${c.contacto_nombre ? `<div class="muted">${esc(c.contacto_nombre)}</div>` : ''}` },
+                { key: 'numero', label: 'Número', render: (c) => `<a href="/proyectos/contratos/${c.id}" data-link class="link-primary"><strong>${esc(c.numero)}</strong></a>` },
+                { key: 'titulo', label: 'Contrato', render: (c) => `<a href="/proyectos/contratos/${c.id}" data-link class="link-primary"><strong>${esc(c.titulo)}</strong></a>${c.contacto_nombre ? `<div class="muted">${esc(c.contacto_nombre)}</div>` : ''}` },
                 { key: 'estado', label: 'Estado', render: (c) => `<span class="badge ${ESTADO_BADGE[c.estado] || 'badge-muted'}">${esc(c.estado)}</span>` },
                 { key: 'fecha_fin', label: 'Vence', render: (c) => (c.fecha_fin ? fmtDate(c.fecha_fin) : '-') },
                 { key: 'monto_total', label: 'Monto', align: 'right', render: (c) => fmtMoney(c.monto_total || 0) },
@@ -368,8 +369,7 @@ export async function renderContratosView() {
             });
             panel.querySelectorAll('[data-ctr-edit]').forEach(b => b.addEventListener('click', (e) => {
               e.stopPropagation();
-              const c = contratos.find(x => String(x.id) === b.dataset.ctrEdit);
-              if (c) openContratoModal(c);
+              navigate(`/proyectos/contratos/${b.dataset.ctrEdit}`);
             }));
             panel.querySelectorAll('[data-ctr-pdf]').forEach(b => b.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -390,14 +390,14 @@ export async function renderContratosView() {
           badge: plantillas.length,
           html: '<div class="card"><div class="card-header"><h2>Plantillas de Documentos</h2><button type="button" class="btn btn-sm btn-primary" id="btn-nueva-pl">+ Nueva Plantilla</button></div><div id="pl-table"></div></div>',
           onMount: (panel) => {
-            panel.querySelector('#btn-nueva-pl')?.addEventListener('click', () => openPlantillaModal());
+            panel.querySelector('#btn-nueva-pl')?.addEventListener('click', () => navigate('/proyectos/plantillas/nuevo'));
             renderDataTable(panel.querySelector('#pl-table'), {
               tableKey: 'proyecto_plantillas_doc',
               emptyText: 'Sin plantillas.',
               rows: plantillas,
-              onRowClick: (p) => openPlantillaModal(p),
+              onRowClick: (p) => navigate(`/proyectos/plantillas/${p.id}`),
               columns: [
-                { key: 'nombre', label: 'Nombre', render: (p) => `<strong>${esc(p.nombre)}</strong>` },
+                { key: 'nombre', label: 'Nombre', render: (p) => `<a href="/proyectos/plantillas/${p.id}" data-link class="link-primary"><strong>${esc(p.nombre)}</strong></a>` },
                 { key: 'tipo_documento', label: 'Tipo' },
                 { key: 'clausulas_ids', label: 'Cláusulas', align: 'right', render: (p) => String(p.clausulas_ids?.length || 0) },
                 {
@@ -422,14 +422,14 @@ export async function renderContratosView() {
           badge: clausulas.length,
           html: '<div class="card"><div class="card-header"><h2>Biblioteca de Cláusulas</h2><button type="button" class="btn btn-sm btn-primary" id="btn-nueva-cl">+ Nueva Cláusula</button></div><div id="cl-table"></div></div>',
           onMount: (panel) => {
-            panel.querySelector('#btn-nueva-cl')?.addEventListener('click', () => openClausulaModal());
+            panel.querySelector('#btn-nueva-cl')?.addEventListener('click', () => navigate('/proyectos/clausulas/nuevo'));
             renderDataTable(panel.querySelector('#cl-table'), {
               tableKey: 'proyecto_clausulas',
               emptyText: 'Sin cláusulas.',
               rows: clausulas,
-              onRowClick: (c) => openClausulaModal(c),
+              onRowClick: (c) => navigate(`/proyectos/clausulas/${c.id}`),
               columns: [
-                { key: 'titulo', label: 'Título', render: (c) => `<strong>${esc(c.titulo)}</strong>` },
+                { key: 'titulo', label: 'Título', render: (c) => `<a href="/proyectos/clausulas/${c.id}" data-link class="link-primary"><strong>${esc(c.titulo)}</strong></a>` },
                 { key: 'categoria', label: 'Categoría' },
                 {
                   key: 'acciones',

@@ -35,11 +35,11 @@ export const NAV_GROUPS = [
     moduleId: 'ventas',
     title: 'Ventas',
     items: [
-      { href: '/ventas', label: 'Facturas', perm: 'comercial.ver' },
-      { href: '/ventas/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
-      { href: '/ventas/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
-      { href: '/crm/comisiones', label: 'Comisiones', perm: 'comercial.ver' },
-      { href: '/condiciones-comerciales', label: 'Condiciones', perm: 'comercial.ver' },
+      { href: '/ventas', label: 'Facturas', perm: 'ventas.ver' },
+      { href: '/ventas/notas-credito', label: 'Notas de Crédito', perm: 'ventas.ver' },
+      { href: '/ventas/notas-debito', label: 'Notas de Débito', perm: 'ventas.ver' },
+      { href: '/crm/comisiones', label: 'Comisiones', perm: 'ventas.ver' },
+      { href: '/condiciones-comerciales', label: 'Condiciones', perm: 'ventas.ver' },
     ],
   },
   {
@@ -47,11 +47,11 @@ export const NAV_GROUPS = [
     moduleId: 'compras',
     title: 'Compras',
     items: [
-      { href: '/ordenes-compra', label: 'Órdenes de Compra', perm: 'comercial.ver' },
-      { href: '/compras', label: 'Facturas', perm: 'comercial.ver' },
-      { href: '/compras/notas-credito', label: 'Notas de Crédito', perm: 'comercial.ver' },
-      { href: '/compras/notas-debito', label: 'Notas de Débito', perm: 'comercial.ver' },
-      { href: '/cronograma', label: 'Abastecimiento', perm: 'comercial.ver' },
+      { href: '/ordenes-compra', label: 'Órdenes de Compra', perm: 'compras.ver' },
+      { href: '/compras', label: 'Facturas', perm: 'compras.ver' },
+      { href: '/compras/notas-credito', label: 'Notas de Crédito', perm: 'compras.ver' },
+      { href: '/compras/notas-debito', label: 'Notas de Débito', perm: 'compras.ver' },
+      { href: '/cronograma', label: 'Abastecimiento', perm: 'compras.ver' },
     ],
   },
   {
@@ -59,7 +59,7 @@ export const NAV_GROUPS = [
     moduleId: 'contactos',
     title: 'Contactos',
     items: [
-      { href: '/contactos', label: 'Contactos', perm: 'comercial.ver' },
+      { href: '/contactos', label: 'Contactos', perm: 'contactos.ver' },
     ],
   },
   {
@@ -67,7 +67,7 @@ export const NAV_GROUPS = [
     moduleId: 'pos',
     title: 'Punto de Venta',
     items: [
-      { href: '/pos', label: 'Punto de Venta (POS)', perm: 'comercial.ver' },
+      { href: '/pos', label: 'Punto de Venta (POS)', perm: 'ventas.ver' },
     ],
   },
   {
@@ -75,8 +75,8 @@ export const NAV_GROUPS = [
     moduleId: 'crm',
     title: 'CRM',
     items: [
-      { href: '/crm/pipeline', label: 'Pipeline CRM', perm: 'comercial.ver' },
-      { href: '/crm/analiticas', label: 'Analíticas CRM', perm: 'comercial.ver' },
+      { href: '/crm/pipeline', label: 'Pipeline CRM', perm: 'ventas.ver' },
+      { href: '/crm/analiticas', label: 'Analíticas CRM', perm: 'ventas.ver' },
     ],
   },
   {
@@ -100,8 +100,8 @@ export const NAV_GROUPS = [
     key: 'canales',
     title: 'Canales Online',
     items: [
-      { href: '/woo', label: 'WooCommerce', perm: 'comercial.ver', moduleId: 'woocommerce' },
-      { href: '/mercadolibre', label: 'Mercado Libre', perm: 'comercial.ver', moduleId: 'mercadolibre' },
+      { href: '/woo', label: 'WooCommerce', perm: 'ventas.ver', moduleId: 'woocommerce' },
+      { href: '/mercadolibre', label: 'Mercado Libre', perm: 'ventas.ver', moduleId: 'mercadolibre' },
     ],
   },
   {

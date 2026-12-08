@@ -7,5 +7,5 @@ export function registerWoocommerceFrontend(registry, addRoute) {
   registerWooTours();
   const guard = createModuleGuard(registry, 'woocommerce', 'WooCommerce');
 
-  addRoute('/woo', guard(() => renderWooView()), 'comercial.ver');
+  addRoute('/woo', guard(() => renderWooView()), 'ventas.ver');
 }

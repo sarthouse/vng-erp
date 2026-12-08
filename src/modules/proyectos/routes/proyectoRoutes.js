@@ -104,12 +104,14 @@ mountCrud(pryRouter, '/api/proyecto-eventos', {
 
 // Documentos e Informes PDF
 pryRouter.get('/api/proyecto-documentos/metricas', ({ query }) => docs.generarSnapshotMetricas({ proyecto_id: asNum(query.get('proyecto_id')), periodo_desde: query.get('periodo_desde') || '', periodo_hasta: query.get('periodo_hasta') || '' }));
-pryRouter.get('/api/proyecto-documentos/:id/pdf', ({ params, res }) => {
+const docPdfHandler = ({ params, res }) => {
   const docData = orNotFound(docs.getDocumento(Number(params.id)), 'Documento no encontrado');
   const firmas = defaultFirmaElectronicaService.listarFirmas('proyecto_documento', docData.id);
   const pdfBuf = defaultProyectoInformePdfService.render({ ...docData, firmas }, getEmpresaConfig());
   sendPdf(res, pdfBuf, `documento-${docData.id}.pdf`);
-});
+};
+pryRouter.get('/api/proyecto-documentos/:id/pdf', docPdfHandler);
+pryRouter.post('/api/proyecto-documentos/:id/pdf', docPdfHandler);
 pryRouter.post('/api/proyecto-documentos/:id/publicar', ({ params, user }) => { orNotFound(docs.publicarDocumento(Number(params.id), user), 'Documento no encontrado'); return { ok: true }; }, { status: 200 });
 mountCrud(pryRouter, '/api/proyecto-documentos', {
   list: (q) => docs.listDocumentos({ proyecto_id: q.get('proyecto_id') || '', tipo: q.get('tipo') || '', estado: q.get('estado') || '', q: q.get('q') || '' }),

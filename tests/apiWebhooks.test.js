@@ -56,24 +56,21 @@ test('ApiKeyService: creación, anti-escalación, rotación, whitelist IP, expir
     const svc = new ApiKeyService({
       apiKeyRepo: new BaseRepository({ model: MODELS.api_keys }),
     });
-    const editorUser = { id: 2, es_admin: false, permisos: ['comercial.ver', 'inventario.ver'] };
+    const editorUser = { id: 2, es_admin: false, permisos: ['ventas.ver', 'inventario.ver'] };
+    const adminUser = { id: 1, es_admin: true, permisos: ['*'] };
 
+    // Solo administradores pueden gestionar API Keys
     assert.throws(() => svc.createApiKey({
-      nombre: 'Escalada',
-      permisos: ['comercial.ver', 'sistema.config'],
-    }, editorUser), /no lo posee/);
-
-    assert.throws(() => svc.createApiKey({
-      nombre: 'Wildcard',
-      permisos: ['*'],
-    }, editorUser), /administrador/);
+      nombre: 'No Admin',
+      permisos: ['ventas.ver'],
+    }, editorUser), /administradores/);
 
     const created = svc.createApiKey({
       nombre: 'Integracion ERP',
-      permisos: ['comercial.ver'],
+      permisos: ['ventas.ver'],
       rate_limit_rpm: 2,
       ip_whitelist: '10.0.0.5',
-    }, editorUser);
+    }, adminUser);
     assert.ok(created.token.startsWith('vng_live_'));
     assert.equal(created.apiKey.key_hash, undefined);
 
@@ -107,7 +104,7 @@ test('ApiKeyService: creación, anti-escalación, rotación, whitelist IP, expir
     assert.equal(rl.status, 429);
 
     // Rotación invalida token previo
-    const rotated = svc.rotateApiKey(created.id);
+    const rotated = svc.rotateApiKey(created.id, adminUser);
     assert.notEqual(rotated.token, created.token);
     const oldCheck = svc.authenticateRequest(makeMockReq({
       headers: { authorization: `Bearer ${created.token}` },
@@ -116,7 +113,7 @@ test('ApiKeyService: creación, anti-escalación, rotación, whitelist IP, expir
     assert.equal(oldCheck.status, 401);
 
     // Expiración
-    svc.updateApiKey(created.id, { expira_at: '2020-01-01', rate_limit_rpm: 100 }, editorUser);
+    svc.updateApiKey(created.id, { expira_at: '2020-01-01', rate_limit_rpm: 100 }, adminUser);
     const expCheck = svc.authenticateRequest(makeMockReq({
       headers: { authorization: `Bearer ${rotated.token}` },
       remoteAddress: '10.0.0.5',
@@ -130,7 +127,7 @@ test('REST API /api/v1/* con API Key: ACL por permiso, bloqueo de rutas admin y 
     const adminUser = { id: 1, es_admin: true, permisos: ['*'] };
     const { token } = createApiKey({
       nombre: 'Solo Lectura Ventas',
-      permisos: ['comercial.ver'],
+      permisos: ['ventas.ver'],
     }, adminUser);
 
     // GET /api/v1/ventas permitido
@@ -242,7 +239,7 @@ test('REST API Metakeys (cf_*) + paginación contactos y CRM multi-producto se_v
     createContacto({ nombre: 'Metal Sur', es_cliente: 1, custom_fields: { rubro: 'metal' } });
 
     const adminUser = { id: 1, es_admin: true, permisos: ['*'] };
-    const { token } = createApiKey({ nombre: 'API Metakeys', permisos: ['comercial.ver'] }, adminUser);
+    const { token } = createApiKey({ nombre: 'API Metakeys', permisos: ['contactos.ver'] }, adminUser);
 
     const resCf = makeMockRes();
     await handleApi(makeMockReq({

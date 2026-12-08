@@ -554,7 +554,7 @@ export async function renderOperacionStockFormView({ mode = 'operacion' } = {}) 
           <div class="mt-md">
             <div class="sx-fbf92c mb-sm">
               <strong>Detalle (${lineas.length})</strong>
-              <span class="text-sm-muted">Click en celda para editar · Buscá por nombre, SKU o código de barras · Ctrl+V pega desde Excel</span>
+              <span class="text-sm-muted">Click en celda para editar · Buscá por nombre, SKU o código de barras · Ctrl+V pega desde planilla</span>
             </div>
             <div class="mb-sm">
               <input type="search" id="op-barcode-scan" placeholder="Escanear código de barras o SKU para sumar ítem (Enter)..." autocomplete="off" />

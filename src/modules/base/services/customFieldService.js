@@ -14,6 +14,12 @@ export const CUSTOM_FIELD_ENTITIES = [
   'productos',
   'empleados',
   'ordenes_produccion',
+  'proyectos',
+  'proyecto_documentos',
+  'proyecto_hojas',
+  'contratos',
+  'carpetas',
+  'tareas',
 ];
 
 const SYSTEM_COLS = new Set([

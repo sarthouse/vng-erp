@@ -2,7 +2,7 @@ import { api, toast } from '../../../lib/api.js';
 import { ETAPAS_OPORTUNIDAD, MOTIVOS_PERDIDA_CRM, ESTADOS_OUTBOX_CRM } from '../../../lib/ssotConstants.js';
 import { esc, fmtMoney, fmtDate } from '../../../lib/format.js';
 import { openQuickCreateContactoModal } from '../../../lib/quickCreateModals.js';
-import { mountPageView, renderDataTable, showFormModal } from '../../../lib/engine/index.js';
+import { mountPageView, renderDataTable, createModal, showFormModal } from '../../../lib/engine/index.js';
 
 function etapaBadge(etapa) {
   if (etapa === ETAPAS_OPORTUNIDAD.GANADO) return '<span class="badge badge-ok">Ganado</span>';
@@ -62,35 +62,94 @@ export async function renderCrmPipelineView() {
               if (!cli?.id) return;
               ctoOpts.unshift({ value: String(cli.id), label: cli.nombre });
             }
-            const vals = await showFormModal({
+            createModal({
               title: 'Nueva Oportunidad CRM',
-              submitLabel: 'Crear Oportunidad',
-              fields: [
-                { name: 'contacto_id', label: 'Contacto *', type: 'select', value: ctoOpts[0]?.value || '', options: ctoOpts },
-                { name: 'titulo', label: 'Título *', required: true, placeholder: 'Ej. Pedido mayorista temporada' },
-                { name: 'etapa', label: 'Etapa Inicial', type: 'select', value: ETAPAS_OPORTUNIDAD.LEAD, options: Object.values(ETAPAS_OPORTUNIDAD).map((e) => ({ value: e, label: e })) },
-                { name: 'valor_estimado', label: 'Valor Estimado ($)', type: 'number', value: 0, min: 0, step: 0.01 },
-                { name: 'origen_canal', label: 'Canal de Origen', value: 'directo', placeholder: 'directo / whatsapp / instagram / woo' },
-                { name: 'producto_esperado_id', label: 'Producto de interés (opcional)', type: 'select', value: '', options: prodOpts },
-                { name: 'fecha_cierre_estimada', label: 'Cierre Estimado', type: 'date' },
-                { name: 'notas', label: 'Notas', type: 'textarea', rows: 2, full: true },
-              ],
+              size: 'lg',
+              bodyHtml: `
+                <form id="form-new-op" class="form-grid">
+                  <label>
+                    <span>Contacto *</span>
+                    <select name="contacto_id" required>
+                      ${ctoOpts.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Título *</span>
+                    <input type="text" name="titulo" required placeholder="Ej. Pedido mayorista temporada" />
+                  </label>
+                  <label>
+                    <span>Etapa Inicial</span>
+                    <select name="etapa">
+                      ${Object.values(ETAPAS_OPORTUNIDAD).map(e => `<option value="${esc(e)}" ${e === ETAPAS_OPORTUNIDAD.LEAD ? 'selected' : ''}>${esc(e)}</option>`).join('')}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Valor Estimado ($)</span>
+                    <input type="number" name="valor_estimado" value="0" min="0" step="0.01" />
+                  </label>
+                  <label>
+                    <span>Canal de Origen</span>
+                    <input type="text" name="origen_canal" value="directo" placeholder="directo / whatsapp / instagram / woo" />
+                  </label>
+                  <label>
+                    <span>Cierre Estimado</span>
+                    <input type="date" name="fecha_cierre_estimada" />
+                  </label>
+                  <div class="full">
+                    <span class="muted">Productos de interés (solo vendibles · selección múltiple)</span>
+                    <div class="perm-list mt-xs">
+                      <div class="perm-group">
+                        ${(productos || []).length
+                          ? (productos || []).map(p => `
+                              <label class="checkbox-row">
+                                <input type="checkbox" name="productos_interes_ids" value="${p.id}" />
+                                <span>${esc(p.nombre)}</span>
+                                ${p.sku ? `<code class="perm-code">${esc(p.sku)}</code>` : ''}
+                              </label>
+                            `).join('')
+                          : '<div class="card-body"><span class="muted">No hay productos vendibles cargados.</span></div>'}
+                      </div>
+                    </div>
+                  </div>
+                  <label class="full">
+                    <span>Notas</span>
+                    <textarea name="notas" rows="2"></textarea>
+                  </label>
+                </form>
+              `,
+              footerHtml: `
+                <button type="submit" form="form-new-op" class="btn btn-primary">Crear Oportunidad</button>
+                <button type="button" class="btn secondary" data-close-modal>Cancelar</button>
+              `,
+              onMount: (modal, close) => {
+                modal.querySelector('#form-new-op')?.addEventListener('submit', async (ev) => {
+                  ev.preventDefault();
+                  const fd = new FormData(ev.currentTarget);
+                  const prodIds = fd.getAll('productos_interes_ids').map(Number).filter(Boolean);
+                  try {
+                    await api('/api/crm/oportunidades', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        contacto_id: Number(fd.get('contacto_id')),
+                        titulo: String(fd.get('titulo') || '').trim(),
+                        etapa: String(fd.get('etapa') || ETAPAS_OPORTUNIDAD.LEAD),
+                        valor_estimado: Number(fd.get('valor_estimado') || 0),
+                        origen_canal: String(fd.get('origen_canal') || 'directo').trim(),
+                        fecha_cierre_estimada: String(fd.get('fecha_cierre_estimada') || '').trim(),
+                        notas: String(fd.get('notas') || '').trim(),
+                        productos_interes_ids: prodIds,
+                        producto_esperado_id: prodIds[0] || null,
+                      }),
+                    });
+                    toast('Oportunidad creada');
+                    close();
+                    await draw();
+                  } catch (err) {
+                    toast(err.message, true);
+                  }
+                });
+              },
             });
-            if (!vals) return;
-            try {
-              await api('/api/crm/oportunidades', {
-                method: 'POST',
-                body: JSON.stringify({
-                  ...vals,
-                  contacto_id: Number(vals.contacto_id),
-                  producto_esperado_id: vals.producto_esperado_id ? Number(vals.producto_esperado_id) : null,
-                }),
-              });
-              toast('Oportunidad creada');
-              await draw();
-            } catch (err) {
-              toast(err.message, true);
-            }
           },
         },
       ],

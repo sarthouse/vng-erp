@@ -69,13 +69,13 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     kind: MODULE_KINDS.BASE,
     requires: ['base-config'],
     models: CONTACTOS_MODELS,
-    permissions: ['comercial.ver', 'comercial.editar'],
+    permissions: ['contactos.ver', 'contactos.editar'],
     routePrefixes: ['/api/contactos', '/api/jurisdicciones'],
     aclRules: [
       {
         prefixes: ['/api/contactos'],
-        read: ['comercial.ver', 'compras.ver', 'ventas.ver', 'produccion.ver', 'inventario.ver', 'tesoreria.ver', 'contabilidad.ver'],
-        write: ['comercial.editar', 'compras.editar', 'ventas.editar'],
+        read: ['contactos.ver', 'compras.ver', 'ventas.ver', 'produccion.ver', 'inventario.ver', 'tesoreria.ver', 'contabilidad.ver'],
+        write: ['contactos.editar', 'compras.editar', 'ventas.editar'],
       },
     ],
   });
@@ -141,10 +141,10 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     kind: MODULE_KINDS.CORE,
     requires: ['contactos', 'inventario', 'tesoreria'],
     models: COMPRAS_MODELS,
-    permissions: ['comercial.ver', 'comercial.editar'],
+    permissions: ['compras.ver', 'compras.editar'],
     routePrefixes: ['/api/compras', '/api/ordenes-compra'],
     aclRules: [
-      { prefixes: ['/api/compras'], read: ['comercial.ver', 'compras.ver'], write: ['comercial.editar', 'compras.editar'] },
+      { prefixes: ['/api/compras'], read: 'compras.ver', write: 'compras.editar' },
     ],
   });
   registry.register({
@@ -155,10 +155,10 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     kind: MODULE_KINDS.CORE,
     requires: ['contactos', 'inventario', 'tesoreria'],
     models: VENTAS_MODELS,
-    permissions: ['comercial.ver', 'comercial.editar'],
+    permissions: ['ventas.ver', 'ventas.editar'],
     routePrefixes: ['/api/ventas', '/api/listas-precios', '/api/comisiones'],
     aclRules: [
-      { prefixes: ['/api/ventas'], read: ['comercial.ver', 'ventas.ver'], write: ['comercial.editar', 'ventas.editar'] },
+      { prefixes: ['/api/ventas'], read: 'ventas.ver', write: 'ventas.editar' },
       {
         prefixes: ['/api/terminos-pago', '/api/metodos-pago', '/api/listas-precios', '/api/producto-proveedores'],
         read: ['comercial.ver', 'ventas.ver', 'compras.ver', 'inventario.ver', 'configuracion.ver'],
@@ -245,10 +245,10 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     kind: MODULE_KINDS.APP,
     requires: ['ventas', 'inventario', 'tesoreria'],
     models: POS_MODELS,
-    permissions: ['comercial.ver', 'comercial.editar'],
+    permissions: ['ventas.ver', 'ventas.editar'],
     routePrefixes: ['/api/pos'],
     aclRules: [
-      { prefixes: ['/api/pos'], read: ['comercial.ver', 'ventas.ver'], write: ['comercial.editar', 'ventas.editar'] },
+      { prefixes: ['/api/pos'], read: 'ventas.ver', write: 'ventas.editar' },
     ],
   });
   registry.register({
@@ -259,10 +259,10 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     kind: MODULE_KINDS.APP,
     requires: ['contactos', 'ventas', 'inventario'],
     models: CRM_MODELS,
-    permissions: ['comercial.ver', 'comercial.editar'],
+    permissions: ['ventas.ver', 'ventas.editar'],
     routePrefixes: ['/api/crm'],
     aclRules: [
-      { prefixes: ['/api/crm'], read: ['comercial.ver', 'ventas.ver'], write: ['comercial.editar', 'ventas.editar'] },
+      { prefixes: ['/api/crm'], read: 'ventas.ver', write: 'ventas.editar' },
     ],
   });
   registry.register({
@@ -290,11 +290,11 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     kind: MODULE_KINDS.APP,
     requires: ['ventas', 'inventario', 'tesoreria'],
     models: WOO_MODELS,
-    permissions: ['comercial.ver', 'comercial.editar', 'sistema.config'],
+    permissions: ['ventas.ver', 'ventas.editar', 'sistema.config'],
     routePrefixes: ['/api/woo'],
     aclRules: [
       { prefixes: ['/api/woo/config'], read: 'sistema.config', write: 'sistema.config' },
-      { prefixes: ['/api/woo'], read: ['comercial.ver', 'ventas.ver'], write: ['comercial.editar', 'ventas.editar'] },
+      { prefixes: ['/api/woo'], read: 'ventas.ver', write: 'ventas.editar' },
     ],
   });
   registry.register({
@@ -305,11 +305,11 @@ export function registerCoreManifests(registry = defaultModuleRegistry) {
     kind: MODULE_KINDS.APP,
     requires: ['ventas', 'inventario', 'tesoreria'],
     models: MELI_MODELS,
-    permissions: ['comercial.ver', 'comercial.editar', 'sistema.config'],
+    permissions: ['ventas.ver', 'ventas.editar', 'sistema.config'],
     routePrefixes: ['/api/meli'],
     aclRules: [
       { prefixes: ['/api/meli/config', '/api/meli/oauth'], read: 'sistema.config', write: 'sistema.config' },
-      { prefixes: ['/api/meli'], read: ['comercial.ver', 'ventas.ver'], write: ['comercial.editar', 'ventas.editar'] },
+      { prefixes: ['/api/meli'], read: 'ventas.ver', write: 'ventas.editar' },
     ],
   });
 

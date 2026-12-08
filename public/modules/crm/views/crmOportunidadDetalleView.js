@@ -36,8 +36,10 @@ export async function renderCrmOportunidadDetalleView(container, id) {
   const renderBody = () => `
     ${renderStageBar()}
     <div class="card mb-md">
-      <h3>Propiedades y Productos de Interés (vendibles)</h3>
-      <form id="form-op-det" class="form-grid mt-sm">
+      <div class="card-header">
+        <h3>Propiedades y Productos de Interés (vendibles)</h3>
+      </div>
+      <form id="form-op-det" class="form-grid">
         <label>
           <span>Título *</span>
           <input type="text" name="titulo" required value="${esc(op.titulo || '')}" />
@@ -56,14 +58,14 @@ export async function renderCrmOportunidadDetalleView(container, id) {
         </label>
         <div class="full">
           <span class="muted">Productos de interés (solo productos marcados como "Se vende")</span>
-          <div class="toolbar mt-xs" id="op-prod-chips">
+          <div class="actions mt-xs" id="op-prod-chips">
             ${Array.from(selectedProdIds).map(pid => {
               const p = prodVendibles.find(x => Number(x.id) === pid) || (op.productos_interes || []).find(x => Number(x.id) === pid);
               return `<span class="badge badge-info">${esc(p?.nombre || `#${pid}`)} <button type="button" class="btn-icon-inline" data-rm-prod="${pid}" title="Quitar" aria-label="Quitar producto">×</button></span>`;
             }).join('') || '<span class="muted">Ninguno seleccionado</span>'}
           </div>
-          <div class="toolbar mt-xs">
-            <select id="sel-add-prod-interes" class="w-auto">
+          <div class="mt-xs">
+            <select id="sel-add-prod-interes">
               <option value="">+ Agregar producto vendible...</option>
               ${prodVendibles.map(p => `<option value="${p.id}">${esc(p.nombre)}${p.sku ? ` (${esc(p.sku)})` : ''}</option>`).join('')}
             </select>
@@ -83,7 +85,7 @@ export async function renderCrmOportunidadDetalleView(container, id) {
       <div class="card-header">
         <h3>Bitácora de Interacciones (${timeline.length})</h3>
       </div>
-      <form id="form-op-interaccion" class="toolbar mb-md">
+      <form id="form-op-interaccion" class="toolbar">
         <select name="canal" class="w-auto">
           <option value="whatsapp">WhatsApp</option>
           <option value="email_fluentcrm">Email</option>
@@ -91,26 +93,29 @@ export async function renderCrmOportunidadDetalleView(container, id) {
           <option value="reunion">Reunión</option>
           <option value="nota">Nota interna</option>
         </select>
-        <input type="text" name="resumen" required placeholder="Registrar avance, llamado o mensaje..." class="sx-39cc94" />
+        <input type="text" name="resumen" required placeholder="Registrar avance, llamado o mensaje..." />
         <button type="submit" class="btn btn-sm btn-primary">Registrar</button>
       </form>
-      <div class="stack">
-        ${timeline.length ? timeline.map(it => `
-          <div class="card">
-            <div class="card-header">
-              <strong>${esc(it.canal || 'nota')}</strong>
-              <span class="muted">${esc(fmtDateTime(it.created_at))}</span>
+      <div class="card-body">
+        <div class="stack">
+          ${timeline.length ? timeline.map(it => `
+            <div class="card">
+              <div class="card-header">
+                <strong>${esc(it.canal || 'nota')}</strong>
+                <span class="muted">${esc(fmtDateTime(it.created_at))}</span>
+              </div>
+              <div class="card-body">
+                <p>${esc(it.resumen || it.detalle || '')}</p>
+              </div>
             </div>
-            <p>${esc(it.resumen || it.detalle || '')}</p>
-          </div>
-        `).join('') : '<p class="muted">Sin interacciones registradas aún.</p>'}
+          `).join('') : '<p class="muted">Sin interacciones registradas aún.</p>'}
+        </div>
       </div>
     </div>
   `;
 
   await mountDetailView(root, {
-    backHref: '/crm/pipeline',
-    backLabel: '← Pipeline CRM',
+    breadcrumb: { href: '/crm/pipeline', label: 'Pipeline CRM' },
     title: op.titulo,
     subtitle: `Cliente: ${op.contacto_nombre || '-'} · Canal: ${op.origen_canal || 'directo'}`,
     badges: [
@@ -121,7 +126,7 @@ export async function renderCrmOportunidadDetalleView(container, id) {
       ...(op.presupuesto_id ? [{
         label: `Ver Presupuesto #${op.presupuesto_id}`,
         variant: 'secondary',
-        onClick: () => navigate(`/ventas/${op.presupuesto_id}`),
+        onClick: () => navigate(`/presupuestos/${op.presupuesto_id}`),
       }] : [{
         label: 'Convertir a Presupuesto',
         variant: 'primary',
@@ -129,7 +134,7 @@ export async function renderCrmOportunidadDetalleView(container, id) {
           try {
             const res = await api(`/api/crm/oportunidades/${op.id}/convertir-presupuesto`, { method: 'POST', body: {} });
             toast('Presupuesto creado desde oportunidad');
-            if (res?.venta_id) navigate(`/ventas/${res.venta_id}`);
+            if (res?.presupuesto_id) navigate(`/presupuestos/${res.presupuesto_id}`);
             else renderCrmOportunidadDetalleView(root, id);
           } catch (err) {
             toast(err.message || 'No se pudo convertir', true);
@@ -138,9 +143,10 @@ export async function renderCrmOportunidadDetalleView(container, id) {
       }]),
     ],
     meta: {
-      referencia_tipo: 'crm_oportunidad',
-      referencia_id: op.id,
-      referencia_label: op.titulo,
+      entidadTipo: 'crm_oportunidad',
+      entidadId: op.id,
+      titulo: op.titulo,
+      record: op,
     },
     tabs: [
       {

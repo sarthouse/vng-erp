@@ -25,6 +25,79 @@ const TIPO_LABEL = {
   [TIPOS_PROYECTO.MEJORA]: 'Mejora',
 };
 
+function buildProyectoFormHtml({ pry = null, responsables = [], contactos = [], formId = 'form-proyecto' } = {}) {
+  const isEdit = Boolean(pry?.id);
+  const hoy = new Date().toISOString().slice(0, 10);
+  return `
+    <form id="${formId}" class="form-grid">
+      <label class="full">
+        <span>Nombre *</span>
+        <input type="text" name="nombre" required value="${esc(pry?.nombre || '')}" placeholder="Ej: Implementación Sucursal Norte" />
+      </label>
+      <label>
+        <span>Código ${isEdit ? '' : '(auto si queda vacío)'}</span>
+        <input type="text" name="codigo" value="${esc(pry?.codigo || '')}" placeholder="PRY-2026-001" />
+      </label>
+      <label>
+        <span>Tipo</span>
+        <select name="tipo">
+          ${Object.entries(TIPO_LABEL).map(([k, lbl]) => `<option value="${k}" ${(pry?.tipo || 'interno') === k ? 'selected' : ''}>${lbl}</option>`).join('')}
+        </select>
+      </label>
+      <label>
+        <span>Responsable</span>
+        <select name="responsable_id">
+          <option value="">-- Sin asignar --</option>
+          ${responsables.map(u => `<option value="${u.id}" ${String(pry?.responsable_id || '') === String(u.id) ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}
+        </select>
+      </label>
+      <label>
+        <span>Cliente / Contacto</span>
+        <select name="contacto_id">
+          <option value="">-- Interno / Sin contacto --</option>
+          ${(Array.isArray(contactos) ? contactos : []).map(c => `<option value="${c.id}" ${String(pry?.contacto_id || '') === String(c.id) ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}
+        </select>
+      </label>
+      <label>
+        <span>Fecha Inicio</span>
+        <input type="date" name="fecha_inicio" value="${esc(pry?.fecha_inicio || hoy)}" />
+      </label>
+      <label>
+        <span>Fecha Fin Estimada</span>
+        <input type="date" name="fecha_fin_estimada" value="${esc(pry?.fecha_fin_estimada || '')}" />
+      </label>
+      <label>
+        <span>Presupuesto (horas)</span>
+        <input type="number" step="0.5" min="0" name="presupuesto_horas" value="${esc(pry?.presupuesto_horas ?? 0)}" />
+      </label>
+      <label>
+        <span>Presupuesto ($)</span>
+        <input type="number" step="0.01" min="0" name="presupuesto_monto" value="${esc(pry?.presupuesto_monto ?? 0)}" />
+      </label>
+      <label class="full">
+        <span>Descripción</span>
+        <textarea name="descripcion" rows="3" placeholder="Alcance, objetivos y entregables del proyecto...">${esc(pry?.descripcion || '')}</textarea>
+      </label>
+    </form>
+  `;
+}
+
+function extractProyectoPayload(form) {
+  const fd = new FormData(form);
+  return {
+    nombre: fd.get('nombre'),
+    codigo: fd.get('codigo') || undefined,
+    tipo: fd.get('tipo'),
+    responsable_id: fd.get('responsable_id') ? Number(fd.get('responsable_id')) : null,
+    contacto_id: fd.get('contacto_id') ? Number(fd.get('contacto_id')) : null,
+    fecha_inicio: fd.get('fecha_inicio') || '',
+    fecha_fin_estimada: fd.get('fecha_fin_estimada') || '',
+    presupuesto_horas: Number(fd.get('presupuesto_horas') || 0),
+    presupuesto_monto: Number(fd.get('presupuesto_monto') || 0),
+    descripcion: fd.get('descripcion') || '',
+  };
+}
+
 export async function renderProyectosView() {
   const root = document.getElementById('app-view');
   const [responsables, contactos] = await Promise.all([
@@ -44,62 +117,10 @@ export async function renderProyectosView() {
 
   const openProyectoModal = (pry = null) => {
     const isEdit = Boolean(pry?.id);
-    const hoy = new Date().toISOString().slice(0, 10);
     createModal({
       title: isEdit ? `Editar ${pry.codigo}` : 'Nuevo Proyecto',
       size: 'lg',
-      bodyHtml: `
-        <form id="form-proyecto-modal" class="form-grid">
-          <label class="full">
-            <span>Nombre *</span>
-            <input type="text" name="nombre" required value="${esc(pry?.nombre || '')}" placeholder="Ej: Implementación Sucursal Norte" />
-          </label>
-          <label>
-            <span>Código ${isEdit ? '' : '(auto si queda vacío)'}</span>
-            <input type="text" name="codigo" value="${esc(pry?.codigo || '')}" placeholder="PRY-2026-001" />
-          </label>
-          <label>
-            <span>Tipo</span>
-            <select name="tipo">
-              ${Object.entries(TIPO_LABEL).map(([k, lbl]) => `<option value="${k}" ${(pry?.tipo || 'interno') === k ? 'selected' : ''}>${lbl}</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Responsable</span>
-            <select name="responsable_id">
-              <option value="">-- Sin asignar --</option>
-              ${responsables.map(u => `<option value="${u.id}" ${String(pry?.responsable_id || '') === String(u.id) ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Cliente / Contacto</span>
-            <select name="contacto_id">
-              <option value="">-- Interno / Sin contacto --</option>
-              ${(Array.isArray(contactos) ? contactos : []).map(c => `<option value="${c.id}" ${String(pry?.contacto_id || '') === String(c.id) ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}
-            </select>
-          </label>
-          <label>
-            <span>Fecha Inicio</span>
-            <input type="date" name="fecha_inicio" value="${esc(pry?.fecha_inicio || hoy)}" />
-          </label>
-          <label>
-            <span>Fecha Fin Estimada</span>
-            <input type="date" name="fecha_fin_estimada" value="${esc(pry?.fecha_fin_estimada || '')}" />
-          </label>
-          <label>
-            <span>Presupuesto (horas)</span>
-            <input type="number" step="0.5" min="0" name="presupuesto_horas" value="${esc(pry?.presupuesto_horas ?? 0)}" />
-          </label>
-          <label>
-            <span>Presupuesto ($)</span>
-            <input type="number" step="0.01" min="0" name="presupuesto_monto" value="${esc(pry?.presupuesto_monto ?? 0)}" />
-          </label>
-          <label class="full">
-            <span>Descripción</span>
-            <textarea name="descripcion" rows="3" placeholder="Alcance, objetivos y entregables del proyecto...">${esc(pry?.descripcion || '')}</textarea>
-          </label>
-        </form>
-      `,
+      bodyHtml: buildProyectoFormHtml({ pry, responsables, contactos, formId: 'form-proyecto-modal' }),
       footerHtml: `
         <div class="actions">
           <button type="button" class="btn" data-ve-cancel>Cancelar</button>
@@ -111,19 +132,7 @@ export async function renderProyectosView() {
         el.querySelector('input[name="nombre"]')?.focus();
         el.querySelector('#form-proyecto-modal')?.addEventListener('submit', async (e) => {
           e.preventDefault();
-          const fd = new FormData(e.target);
-          const payload = {
-            nombre: fd.get('nombre'),
-            codigo: fd.get('codigo') || undefined,
-            tipo: fd.get('tipo'),
-            responsable_id: fd.get('responsable_id') ? Number(fd.get('responsable_id')) : null,
-            contacto_id: fd.get('contacto_id') ? Number(fd.get('contacto_id')) : null,
-            fecha_inicio: fd.get('fecha_inicio') || '',
-            fecha_fin_estimada: fd.get('fecha_fin_estimada') || '',
-            presupuesto_horas: Number(fd.get('presupuesto_horas') || 0),
-            presupuesto_monto: Number(fd.get('presupuesto_monto') || 0),
-            descripcion: fd.get('descripcion') || '',
-          };
+          const payload = extractProyectoPayload(e.target);
           try {
             if (isEdit) {
               await api(`/api/proyectos/${pry.id}`, { method: 'PUT', body: JSON.stringify(payload) });
@@ -155,7 +164,7 @@ export async function renderProyectosView() {
       subtitle: 'Gestión de proyectos, hitos, tareas con subtareas/dependencias y partes de horas.',
       actions: [
         { label: 'Mi Día', href: '/mi-dia' },
-        { label: '+ Nuevo Proyecto', primary: true, onClick: () => openProyectoModal() },
+        { label: '+ Nuevo Proyecto', primary: true, href: '/proyectos/nuevo' },
       ],
       kpis: [
         { label: 'Proyectos', value: String(proyectos.length) },
@@ -207,8 +216,8 @@ export async function renderProyectosView() {
           rows: proyectos,
           onRowClick: (r) => navigate(`/proyectos/${r.id}`),
           columns: [
-            { key: 'codigo', label: 'Código', render: (r) => `<strong>${esc(r.codigo)}</strong>` },
-            { key: 'nombre', label: 'Proyecto', render: (r) => `<div><strong>${esc(r.nombre)}</strong>${r.contacto_nombre ? `<div class="muted">${esc(r.contacto_nombre)}</div>` : ''}</div>` },
+            { key: 'codigo', label: 'Código', render: (r) => `<a href="/proyectos/${r.id}" data-link class="link-primary"><strong>${esc(r.codigo)}</strong></a>` },
+            { key: 'nombre', label: 'Proyecto', render: (r) => `<div><a href="/proyectos/${r.id}" data-link class="link-primary"><strong>${esc(r.nombre)}</strong></a>${r.contacto_nombre ? `<div class="muted">${esc(r.contacto_nombre)}</div>` : ''}</div>` },
             { key: 'tipo', label: 'Tipo', render: (r) => esc(TIPO_LABEL[r.tipo] || r.tipo) },
             { key: 'estado', label: 'Estado', render: (r) => `<span class="badge ${ESTADO_BADGE[r.estado] || 'badge-muted'}">${esc(r.estado)}</span>` },
             { key: 'responsable_nombre', label: 'Responsable' },
@@ -258,4 +267,49 @@ export async function renderProyectosView() {
   };
 
   await draw();
+}
+
+export async function renderNuevoProyectoView() {
+  const root = document.getElementById('app-view');
+  if (!root) return;
+  const [responsables, contactos] = await Promise.all([
+    api('/api/tareas/responsables').catch(() => []),
+    api('/api/contactos?limit=200').catch(() => []),
+  ]);
+
+  mountPageView(root, {
+    title: 'Nuevo Proyecto',
+    subtitle: 'Definí alcance, fechas, responsable y presupuesto inicial antes de cargar hitos y tareas.',
+    actions: [
+      { label: '← Volver a Proyectos', href: '/proyectos' },
+    ],
+    bodyHtml: `
+      <div class="card">
+        <div class="card-header">
+          <h2>Datos del Proyecto</h2>
+        </div>
+        ${buildProyectoFormHtml({ responsables, contactos, formId: 'form-nuevo-proyecto' })}
+        <div class="card-body">
+          <div class="actions">
+            <a href="/proyectos" data-link class="btn secondary">Cancelar</a>
+            <button type="submit" form="form-nuevo-proyecto" class="btn btn-primary">Crear Proyecto</button>
+          </div>
+        </div>
+      </div>
+    `,
+    onAfterMount: () => {
+      root.querySelector('input[name="nombre"]')?.focus();
+      root.querySelector('#form-nuevo-proyecto')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = extractProyectoPayload(e.target);
+        try {
+          const res = await api('/api/proyectos', { method: 'POST', body: JSON.stringify(payload) });
+          toast('Proyecto creado');
+          navigate(`/proyectos/${res.id}`);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    },
+  });
 }

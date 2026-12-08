@@ -8,7 +8,7 @@ import {
   renderDataTable,
   showConfirmModal,
 } from '../../../lib/engine/index.js';
-import { openDocumentoModal } from '../components/documentoModal.js';
+import { navigate } from '../../../router.js';
 
 const TIPO_LABEL = {
   [TIPOS_DOCUMENTO_PROYECTO.ARTICULO]: 'Artículo',
@@ -119,14 +119,14 @@ export async function renderDocumentosView() {
           tableKey: 'proyecto_documentos',
           emptyText: 'No hay documentos creados todavía.',
           rows: treeRows,
-          onRowClick: (d) => openDocumentoModal({ doc: d, proyectos, documentos: docs, onSaved: draw }),
+          onRowClick: (d) => navigate(`/proyectos/documentos/${d.id}`),
           columns: [
             {
               key: 'titulo',
               label: 'Título',
               render: (d) => {
                 const indent = d._depth ? `${'└─ '.repeat(Math.min(d._depth, 4))}` : '';
-                return `<strong>${esc(indent)}${esc(d.titulo)}</strong>${d.proyecto_nombre ? `<div class="muted">${esc(d.proyecto_codigo)} · ${esc(d.proyecto_nombre)}</div>` : ''}`;
+                return `<a href="/proyectos/documentos/${d.id}" data-link class="link-primary"><strong>${esc(indent)}${esc(d.titulo)}</strong></a>${d.proyecto_nombre ? `<div class="muted">${esc(d.proyecto_codigo)} · ${esc(d.proyecto_nombre)}</div>` : ''}`;
               },
             },
             { key: 'tipo', label: 'Tipo', render: (d) => `<span class="badge badge-info">${esc(TIPO_LABEL[d.tipo] || d.tipo)}</span>` },
@@ -155,8 +155,7 @@ export async function renderDocumentosView() {
         root.querySelectorAll('[data-doc-edit]').forEach((btn) => {
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            const d = docs.find(x => String(x.id) === btn.dataset.docEdit);
-            if (d) openDocumentoModal({ doc: d, proyectos, documentos: docs, onSaved: draw });
+            navigate(`/proyectos/documentos/${btn.dataset.docEdit}`);
           });
         });
         root.querySelectorAll('[data-doc-pdf]').forEach((btn) => {

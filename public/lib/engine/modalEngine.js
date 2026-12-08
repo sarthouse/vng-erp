@@ -48,6 +48,12 @@ export function createModal({ title, bodyHtml, footerHtml, size = 'sm', onMount,
     cleanup();
     onCancel?.();
   });
+  backdrop.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cleanup();
+      onCancel?.();
+    });
+  });
 
   onMount?.(backdrop, cleanup);
   cleanup.close = cleanup;

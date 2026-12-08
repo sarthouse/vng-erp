@@ -1,5 +1,5 @@
 import { createModuleGuard } from '../../lib/moduleRegistry.js';
-import { renderProyectosView } from './views/proyectosView.js';
+import { renderProyectosView, renderNuevoProyectoView } from './views/proyectosView.js';
 import { renderProyectoDetalleView } from './views/proyectoDetalleView.js';
 import { renderMiDiaView } from './views/miDiaView.js';
 import { renderCalendarioView } from './views/calendarioView.js';
@@ -20,6 +20,7 @@ export function registerProyectosFrontend(registry, addRoute) {
   const guard = createModuleGuard(registry, 'proyectos', 'Proyectos y Productividad');
 
   addRoute('/proyectos', guard(() => renderProyectosView()), 'proyectos.ver');
+  addRoute('/proyectos/nuevo', guard(() => renderNuevoProyectoView()), 'proyectos.editar');
   addRoute('/proyectos/calendario', guard(() => renderCalendarioView()), 'proyectos.ver');
   addRoute('/proyectos/documentos', guard(() => renderDocumentosView()), 'proyectos.ver');
   addRoute('/proyectos/documentos/:id', guard((c, { id }) => renderWorkspaceDetalleView(c, 'documento', id)), 'proyectos.ver');

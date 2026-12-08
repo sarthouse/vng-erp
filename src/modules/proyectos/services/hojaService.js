@@ -45,6 +45,16 @@ function escapeCsvCell(v) {
  * Tablas tipadas y hojas de cálculo (`proyecto_hojas`).
  * Servicio stateless: solo conserva repositorios inyectados.
  */
+function safeParseObject(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export class ProyectoHojaService {
   constructor(deps = {}) {
     this.hojaRepo = deps.hojaRepo || new BaseRepository({ model: MODELS.proyecto_hojas });
@@ -57,6 +67,7 @@ export class ProyectoHojaService {
       ...row,
       columnas: normalizeColumnas(row.columnas_json),
       filas: safeParseArray(row.filas_json),
+      estilos: safeParseObject(row.estilos_json),
     };
   }
 
@@ -90,6 +101,7 @@ export class ProyectoHojaService {
       ? normalizeColumnas(b.columnas)
       : (b.columnas_json !== undefined ? normalizeColumnas(b.columnas_json) : defaultColumnas());
     const filas = b.filas !== undefined ? safeParseArray(b.filas) : safeParseArray(b.filas_json);
+    const estilos = b.estilos !== undefined ? safeParseObject(b.estilos) : safeParseObject(b.estilos_json);
 
     const payload = {
       proyecto_id: proyectoId,
@@ -97,6 +109,7 @@ export class ProyectoHojaService {
       descripcion: String(b.descripcion || ''),
       columnas_json: JSON.stringify(cols),
       filas_json: JSON.stringify(filas),
+      estilos_json: JSON.stringify(estilos),
       orden: Number(b.orden) || 0,
     };
     this.hojaRepo.validate(payload);
@@ -115,6 +128,9 @@ export class ProyectoHojaService {
     const filas = b.filas !== undefined
       ? JSON.stringify(safeParseArray(b.filas))
       : (b.filas_json !== undefined ? JSON.stringify(safeParseArray(b.filas_json)) : ex.filas_json);
+    const estilos = b.estilos !== undefined
+      ? JSON.stringify(safeParseObject(b.estilos))
+      : (b.estilos_json !== undefined ? JSON.stringify(safeParseObject(b.estilos_json)) : (ex.estilos_json || '{}'));
 
     const payload = {
       proyecto_id: proyectoId,
@@ -122,6 +138,7 @@ export class ProyectoHojaService {
       descripcion: b.descripcion !== undefined ? String(b.descripcion || '') : ex.descripcion,
       columnas_json: cols,
       filas_json: filas,
+      estilos_json: estilos,
       orden: b.orden !== undefined ? (Number(b.orden) || 0) : ex.orden,
     };
     this.hojaRepo.validate(payload, { partial: true });

@@ -26,8 +26,9 @@ function parseJsonArray(raw, fallback = []) {
 }
 
 export class ApiKeyService {
-  constructor({ apiKeyRepo } = {}) {
+  constructor({ apiKeyRepo, usuarioRepo } = {}) {
     this.apiKeyRepo = apiKeyRepo || new BaseRepository({ model: MODELS.api_keys });
+    this.usuarioRepo = usuarioRepo || new BaseRepository({ model: MODELS.usuarios });
     this._buckets = new Map();
   }
 
@@ -64,13 +65,51 @@ export class ApiKeyService {
     return [...new Set(list)];
   }
 
+  _requireAdmin(user) {
+    if (!user?.es_admin) {
+      const err = new Error('Solo los administradores pueden gestionar API Keys.');
+      err.status = 403;
+      throw err;
+    }
+  }
+
+  _resolveUsuarioId(requestedId, creatorUser) {
+    if (requestedId !== undefined && requestedId !== null && requestedId !== '') {
+      const uid = Number(requestedId);
+      if (!Number.isInteger(uid) || uid <= 0) throw new Error('Usuario asociado inválido.');
+      const targetUser = this.usuarioRepo.findById(uid);
+      if (!targetUser) throw new Error('Usuario asociado no encontrado.');
+      if (Number(targetUser.activo) !== 1) throw new Error('El usuario asociado está inactivo.');
+      if (creatorUser && !creatorUser.es_admin && Number(creatorUser.id) !== uid) {
+        const err = new Error('Solo un administrador puede asignar una API Key a otro usuario.');
+        err.status = 403;
+        throw err;
+      }
+      return uid;
+    }
+    return creatorUser?.id || null;
+  }
+
   listApiKeys() {
-    return this.apiKeyRepo.query().orderBy('id', 'DESC').all().map(r => this._sanitizeKey(r));
+    const rows = this.apiKeyRepo.query().orderBy('id', 'DESC').all();
+    const userMap = new Map(
+      this.usuarioRepo.query().select(['id', 'nombre', 'username', 'activo']).all().map(u => [Number(u.id), u]),
+    );
+    return rows.map((r) => {
+      const u = r.usuario_id ? userMap.get(Number(r.usuario_id)) : null;
+      return {
+        ...this._sanitizeKey(r),
+        usuario_nombre: u?.nombre || null,
+        usuario_username: u?.username || null,
+      };
+    });
   }
 
   createApiKey(data = {}, user = null) {
+    this._requireAdmin(user);
     const nombre = String(data.nombre || '').trim();
     if (!nombre) throw new Error('El nombre de la API Key es obligatorio.');
+    const usuarioId = this._resolveUsuarioId(data.usuario_id, user);
     const permisos = this._validatePermisos(data.permisos, user);
     const token = `vng_live_${crypto.randomBytes(24).toString('hex')}`;
     const keyPrefix = token.slice(0, 17);
@@ -86,7 +125,7 @@ export class ApiKeyService {
       rate_limit_rpm: rateLimit,
       expira_at: data.expira_at ? String(data.expira_at).trim() : null,
       activo: data.activo === false || Number(data.activo) === 0 ? 0 : 1,
-      usuario_id: user?.id || null,
+      usuario_id: usuarioId,
     });
     return {
       id,
@@ -97,6 +136,7 @@ export class ApiKeyService {
   }
 
   updateApiKey(id, data = {}, user = null) {
+    this._requireAdmin(user);
     const existing = this.apiKeyRepo.findById(Number(id));
     if (!existing) return false;
     const patch = {};
@@ -108,6 +148,7 @@ export class ApiKeyService {
     if (data.permisos !== undefined) {
       patch.permisos_json = JSON.stringify(this._validatePermisos(data.permisos, user));
     }
+    if (data.usuario_id !== undefined) patch.usuario_id = this._resolveUsuarioId(data.usuario_id, user);
     if (data.ip_whitelist !== undefined) patch.ip_whitelist = String(data.ip_whitelist || '').trim();
     if (data.rate_limit_rpm !== undefined) patch.rate_limit_rpm = Math.min(5000, Math.max(1, Number(data.rate_limit_rpm) || 120));
     if (data.expira_at !== undefined) patch.expira_at = data.expira_at ? String(data.expira_at).trim() : null;
@@ -115,7 +156,8 @@ export class ApiKeyService {
     return this.apiKeyRepo.update(Number(id), patch);
   }
 
-  rotateApiKey(id) {
+  rotateApiKey(id, user = null) {
+    this._requireAdmin(user);
     const existing = this.apiKeyRepo.findById(Number(id));
     if (!existing) return null;
     const token = `vng_live_${crypto.randomBytes(24).toString('hex')}`;
@@ -130,7 +172,8 @@ export class ApiKeyService {
     };
   }
 
-  deleteApiKey(id) {
+  deleteApiKey(id, user = null) {
+    this._requireAdmin(user);
     return this.apiKeyRepo.delete(Number(id));
   }
 
@@ -200,12 +243,21 @@ export class ApiKeyService {
       });
     } catch { /* ignore stats error */ }
 
+    let linkedUser = null;
+    if (row.usuario_id) {
+      linkedUser = this.usuarioRepo.findById(Number(row.usuario_id));
+      if (linkedUser && Number(linkedUser.activo) !== 1) {
+        return { ok: false, status: 403, error: 'Usuario asociado a la API Key está desactivado' };
+      }
+    }
+
     const permisos = parseJsonArray(row.permisos_json);
     return {
       ok: true,
       user: {
         id: row.usuario_id || 0,
-        nombre: `API: ${row.nombre}`,
+        nombre: linkedUser ? `${linkedUser.nombre} (API: ${row.nombre})` : `API: ${row.nombre}`,
+        username: linkedUser?.username || null,
         es_admin: false,
         es_api_key: true,
         api_key_id: row.id,

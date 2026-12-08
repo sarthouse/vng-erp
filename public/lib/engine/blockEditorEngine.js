@@ -147,7 +147,7 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
         <div class="blk-list">
           ${blocks.map((b, idx) => `
             <div class="blk-row" data-blk-row="${idx}">
-              <button type="button" class="blk-handle" data-blk-menu="${idx}" title="Cambiar tipo / Eliminar">⋮⋮</button>
+              <button type="button" class="blk-handle" data-blk-menu="${idx}" title="Eliminar línea">×</button>
               <div class="blk-content">${renderBlockInput(b, idx)}</div>
             </div>
           `).join('')}
@@ -157,30 +157,50 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
     `;
 
     const slashMenu = container.querySelector('#blk-slash-menu');
-    const openSlashMenu = (idx, filterText = '') => {
-      const q = filterText.toLowerCase();
-      const matches = BLOCK_COMMANDS.filter(c => c.cmd.includes(q) || c.label.toLowerCase().includes(q));
-      if (!matches.length) { slashMenu.hidden = true; return; }
-      slashState = { idx };
+    const applySlashCommand = (targetType) => {
+      if (!slashState) return;
+      const b = blocks[slashState.idx];
+      if (!b) return;
+      b.type = targetType;
+      b.text = '';
+      if (targetType === 'table' && !b.rows) b.rows = [['Columna 1', 'Columna 2'], ['', '']];
+      const focusTarget = slashState.idx;
+      slashState = null;
+      slashMenu.hidden = true;
+      notify();
+      draw(focusTarget);
+    };
+
+    const renderSlashItems = () => {
+      if (!slashState || !slashState.matches.length) {
+        slashMenu.hidden = true;
+        return;
+      }
       slashMenu.hidden = false;
-      slashMenu.innerHTML = matches.map(c => `
-        <button type="button" class="blk-slash-item" data-cmd-type="${c.type}">
+      slashMenu.innerHTML = slashState.matches.map((c, mIdx) => `
+        <button type="button" class="blk-slash-item ${mIdx === slashState.selectedIdx ? 'active' : ''}" data-cmd-type="${c.type}">
           <strong>${esc(c.label)}</strong>
           <span class="muted">${esc(c.cmd)} · ${esc(c.hint)}</span>
         </button>
       `).join('');
       slashMenu.querySelectorAll('[data-cmd-type]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const targetType = btn.dataset.cmdType;
-          const b = blocks[slashState.idx];
-          b.type = targetType;
-          b.text = '';
-          if (targetType === 'table' && !b.rows) b.rows = [['Columna 1', 'Columna 2'], ['', '']];
-          slashMenu.hidden = true;
-          notify();
-          draw(slashState.idx);
+        btn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          applySlashCommand(btn.dataset.cmdType);
         });
       });
+    };
+
+    const openSlashMenu = (idx, filterText = '') => {
+      const q = filterText.toLowerCase().trim();
+      const matches = BLOCK_COMMANDS.filter(c => c.cmd.includes(q) || c.label.toLowerCase().includes(q));
+      if (!matches.length) {
+        slashState = null;
+        slashMenu.hidden = true;
+        return;
+      }
+      slashState = { idx, matches, selectedIdx: 0 };
+      renderSlashItems();
     };
 
     container.querySelectorAll('[data-blk-append]').forEach(btn => {
@@ -199,12 +219,43 @@ export function mountBlockEditor(container, { initialHtml = '', onChange = null 
       inp.addEventListener('input', () => {
         blocks[idx].text = inp.value;
         if (inp.value.startsWith('/')) openSlashMenu(idx, inp.value);
-        else slashMenu.hidden = true;
+        else {
+          slashState = null;
+          slashMenu.hidden = true;
+        }
         notify();
       });
       inp.addEventListener('keydown', (e) => {
+        const isSlashOpen = Boolean(slashState && !slashMenu.hidden && slashState.idx === idx && slashState.matches.length);
+        if (isSlashOpen) {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            slashState.selectedIdx = (slashState.selectedIdx + 1) % slashState.matches.length;
+            renderSlashItems();
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            slashState.selectedIdx = (slashState.selectedIdx - 1 + slashState.matches.length) % slashState.matches.length;
+            renderSlashItems();
+            return;
+          }
+          if (e.key === 'Enter' || e.key === 'Tab') {
+            e.preventDefault();
+            const chosen = slashState.matches[slashState.selectedIdx];
+            if (chosen) applySlashCommand(chosen.type);
+            return;
+          }
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            slashState = null;
+            slashMenu.hidden = true;
+            return;
+          }
+        }
         if (e.key === 'Enter') {
           e.preventDefault();
+          slashState = null;
           slashMenu.hidden = true;
           blocks.splice(idx + 1, 0, { id: nextId(), type: blocks[idx].type === 'bullet' || blocks[idx].type === 'todo' ? blocks[idx].type : 'paragraph', text: '' });
           notify();

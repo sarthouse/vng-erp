@@ -1,7 +1,7 @@
 import { api, toast } from '../../../lib/api.js';
 import { esc, fmtDate, renderActionBtn } from '../../../lib/format.js';
 import { mountPageView, renderFilterBar, renderDataTable, showConfirmModal } from '../../../lib/engine/index.js';
-import { openHojaModal } from '../components/hojaModal.js';
+import { navigate } from '../../../router.js';
 
 export async function renderHojasView() {
   const root = document.getElementById('app-view');
@@ -62,12 +62,12 @@ export async function renderHojasView() {
           tableKey: 'proyecto_hojas',
           emptyText: 'No hay hojas de cálculo creadas todavía.',
           rows: hojas,
-          onRowClick: (h) => openHojaModal({ hoja: h, proyectos, onSaved: draw }),
+          onRowClick: (h) => navigate(`/proyectos/hojas/${h.id}`),
           columns: [
             {
               key: 'nombre',
               label: 'Hoja',
-              render: (h) => `<strong>${esc(h.nombre)}</strong>${h.proyecto_nombre ? `<div class="muted">${esc(h.proyecto_codigo)} · ${esc(h.proyecto_nombre)}</div>` : ''}`,
+              render: (h) => `<a href="/proyectos/hojas/${h.id}" data-link class="link-primary"><strong>${esc(h.nombre)}</strong></a>${h.proyecto_nombre ? `<div class="muted">${esc(h.proyecto_codigo)} · ${esc(h.proyecto_nombre)}</div>` : ''}`,
             },
             { key: 'columnas', label: 'Columnas', align: 'right', render: (h) => String(h.columnas?.length || 0) },
             { key: 'filas', label: 'Filas', align: 'right', render: (h) => String(h.filas?.length || 0) },
@@ -89,8 +89,7 @@ export async function renderHojasView() {
         root.querySelectorAll('[data-hoja-edit]').forEach((btn) => {
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            const h = hojas.find(x => String(x.id) === btn.dataset.hojaEdit);
-            if (h) openHojaModal({ hoja: h, proyectos, onSaved: draw });
+            navigate(`/proyectos/hojas/${btn.dataset.hojaEdit}`);
           });
         });
 

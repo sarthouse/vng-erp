@@ -44,8 +44,12 @@ export const ALL_PERMISSIONS = [
   { key: 'produccion.editar', label: 'Producción · Editar' },
   { key: 'inventario.ver', label: 'Inventario · Ver' },
   { key: 'inventario.editar', label: 'Inventario · Editar / Movimientos' },
-  { key: 'comercial.ver', label: 'Comercial · Ver (Compras, Ventas, Contactos)' },
-  { key: 'comercial.editar', label: 'Comercial · Editar (Compras, Ventas, Contactos)' },
+  { key: 'contactos.ver', label: 'Contactos · Ver clientes, proveedores y talleres' },
+  { key: 'contactos.editar', label: 'Contactos · Crear y editar contactos' },
+  { key: 'compras.ver', label: 'Compras · Ver facturas y órdenes de compra' },
+  { key: 'compras.editar', label: 'Compras · Registrar compras y órdenes' },
+  { key: 'ventas.ver', label: 'Ventas · Ver ventas, POS, CRM y canales' },
+  { key: 'ventas.editar', label: 'Ventas · Facturar, POS, CRM y canales' },
   { key: 'tesoreria.ver', label: 'Tesorería · Ver' },
   { key: 'tesoreria.editar', label: 'Tesorería · Pagos / Cobros' },
   { key: 'contabilidad.ver', label: 'Contabilidad · Ver (Diario, Mayor, Balance)' },
@@ -137,8 +141,14 @@ function mapUserRow(row) {
 }
 
 const LEGACY_PERM_ALIASES = {
-  'comercial.ver': ['compras.ver', 'ventas.ver'],
-  'comercial.editar': ['compras.editar', 'ventas.editar'],
+  'contactos.ver': ['comercial.ver'],
+  'contactos.editar': ['comercial.editar'],
+  'compras.ver': ['comercial.ver'],
+  'compras.editar': ['comercial.editar'],
+  'ventas.ver': ['comercial.ver'],
+  'ventas.editar': ['comercial.editar'],
+  'comercial.ver': ['compras.ver', 'ventas.ver', 'contactos.ver'],
+  'comercial.editar': ['compras.editar', 'ventas.editar', 'contactos.editar'],
 };
 
 export function hasPermission(user, perm) {

@@ -7,5 +7,5 @@ export function registerMercadolibreFrontend(registry, addRoute) {
   registerMeliTours();
   const guard = createModuleGuard(registry, 'mercadolibre', 'Mercado Libre');
 
-  addRoute('/mercadolibre', guard(() => renderMeliView()), 'comercial.ver');
+  addRoute('/mercadolibre', guard(() => renderMeliView()), 'ventas.ver');
 }

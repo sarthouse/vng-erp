@@ -4,7 +4,10 @@
  *  - Referencias A1..ZZ999 y rangos A1:C10
  *  - Aritmética (+, -, *, /), paréntesis y unarios
  *  - Comparaciones (=, <>, !=, <, <=, >, >=) para condiciones
- *  - Funciones: SUMA/SUM, PROMEDIO/AVG/AVERAGE, MIN, MAX, CONTAR/COUNT, SI/IF
+ *  - Funciones: SUMA/SUM, PROMEDIO/AVG/AVERAGE, MIN, MAX, CONTAR/COUNT, CONTARA/COUNTA,
+ *    CONTAR.SI/COUNTIF, SUMAR.SI/SUMIF, SI/IF, SI.ERROR/IFERROR, Y/AND, O/OR, NO/NOT,
+ *    REDONDEAR/ROUND, ABS, RAIZ/SQRT, POTENCIA/POWER, ENTERO/INT, RESIDUO/MOD, PRODUCTO/PRODUCT,
+ *    CONCAT/CONCATENAR, MAYUSC/UPPER, MINUSC/LOWER, LARGO/LEN, RECORTAR/TRIM, HOY/TODAY, AHORA/NOW
  */
 
 function colLettersToIndex(letters) {
@@ -58,7 +61,7 @@ function tokenize(expr) {
     }
     if (/[A-Za-z_]/.test(ch)) {
       let id = '';
-      while (i < s.length && /[A-Za-z0-9_]/.test(s[i])) id += s[i++];
+      while (i < s.length && /[A-Za-z0-9_.]/.test(s[i])) id += s[i++];
       tokens.push({ type: 'ID', val: id.toUpperCase() });
       continue;
     }
@@ -108,14 +111,118 @@ const FUNC_HANDLERS = {
     const nums = args.flat().filter(isNumericLike).map(toNum);
     return nums.length ? Math.max(...nums) : 0;
   },
-  CONTAR: (args) => args.flat().filter((v) => v !== '' && v !== null && v !== undefined).length,
+  CONTAR: (args) => args.flat().filter((v) => v !== '' && v !== null && v !== undefined && isNumericLike(v)).length,
   COUNT: (args) => FUNC_HANDLERS.CONTAR(args),
+  CONTARA: (args) => args.flat().filter((v) => v !== '' && v !== null && v !== undefined).length,
+  COUNTA: (args) => FUNC_HANDLERS.CONTARA(args),
+  CONTAR_SI: (args) => {
+    const [range = [], crit = ''] = args;
+    const arr = Array.isArray(range) ? range : [range];
+    const cStr = String(crit ?? '').trim();
+    const opMatch = cStr.match(/^(<=|>=|<>|!=|<|>|=)(.*)$/);
+    return arr.filter((v) => {
+      if (!opMatch) return String(v ?? '') == cStr; // eslint-disable-line eqeqeq
+      const [, op, rhs] = opMatch;
+      if (op === '=') return String(v ?? '') == rhs.trim(); // eslint-disable-line eqeqeq
+      if (op === '<>' || op === '!=') return String(v ?? '') != rhs.trim(); // eslint-disable-line eqeqeq
+      if (op === '<') return toNum(v) < toNum(rhs);
+      if (op === '<=') return toNum(v) <= toNum(rhs);
+      if (op === '>') return toNum(v) > toNum(rhs);
+      if (op === '>=') return toNum(v) >= toNum(rhs);
+      return false;
+    }).length;
+  },
+  SUMAR_SI: (args) => {
+    const [range = [], crit = '', sumRange = null] = args;
+    const arr = Array.isArray(range) ? range : [range];
+    const sArr = sumRange ? (Array.isArray(sumRange) ? sumRange : [sumRange]) : arr;
+    const cStr = String(crit ?? '').trim();
+    const opMatch = cStr.match(/^(<=|>=|<>|!=|<|>|=)(.*)$/);
+    let total = 0;
+    arr.forEach((v, idx) => {
+      let ok = false;
+      if (!opMatch) ok = String(v ?? '') == cStr; // eslint-disable-line eqeqeq
+      else {
+        const [, op, rhs] = opMatch;
+        if (op === '=') ok = String(v ?? '') == rhs.trim(); // eslint-disable-line eqeqeq
+        else if (op === '<>' || op === '!=') ok = String(v ?? '') != rhs.trim(); // eslint-disable-line eqeqeq
+        else if (op === '<') ok = toNum(v) < toNum(rhs);
+        else if (op === '<=') ok = toNum(v) <= toNum(rhs);
+        else if (op === '>') ok = toNum(v) > toNum(rhs);
+        else if (op === '>=') ok = toNum(v) >= toNum(rhs);
+      }
+      if (ok) total += toNum(sArr[idx]);
+    });
+    return total;
+  },
   SI: (args) => {
     const [cond, whenTrue = '', whenFalse = ''] = args;
     return cond ? whenTrue : whenFalse;
   },
   IF: (args) => FUNC_HANDLERS.SI(args),
+  SI_ERROR: (args) => {
+    const [val, fallback = ''] = args;
+    const s = String(val ?? '');
+    return (s === '#ERROR!' || s === '#DIV/0!' || s === '#CICLO!') ? fallback : val;
+  },
+  Y: (args) => args.flat().every(Boolean),
+  AND: (args) => FUNC_HANDLERS.Y(args),
+  O: (args) => args.flat().some(Boolean),
+  OR: (args) => FUNC_HANDLERS.O(args),
+  NO: (args) => !args[0],
+  NOT: (args) => !args[0],
+  REDONDEAR: (args) => {
+    const [n, dec = 0] = args;
+    const factor = 10 ** Math.max(0, Math.min(10, Math.trunc(toNum(dec))));
+    return Math.round(toNum(n) * factor) / factor;
+  },
+  ROUND: (args) => FUNC_HANDLERS.REDONDEAR(args),
+  ABS: (args) => Math.abs(toNum(args[0])),
+  RAIZ: (args) => {
+    const v = toNum(args[0]);
+    if (v < 0) throw new Error('#ERROR!');
+    return Math.sqrt(v);
+  },
+  SQRT: (args) => FUNC_HANDLERS.RAIZ(args),
+  POTENCIA: (args) => toNum(args[0]) ** toNum(args[1]),
+  POWER: (args) => FUNC_HANDLERS.POTENCIA(args),
+  ENTERO: (args) => Math.floor(toNum(args[0])),
+  INT: (args) => FUNC_HANDLERS.ENTERO(args),
+  RESIDUO: (args) => {
+    const d = toNum(args[1]);
+    if (d === 0) throw new Error('#DIV/0!');
+    return toNum(args[0]) % d;
+  },
+  MOD: (args) => FUNC_HANDLERS.RESIDUO(args),
+  PRODUCTO: (args) => args.flat().filter(isNumericLike).reduce((p, v) => p * toNum(v), 1),
+  PRODUCT: (args) => FUNC_HANDLERS.PRODUCTO(args),
+  CONCATENAR: (args) => args.flat().map((v) => String(v ?? '')).join(''),
+  CONCAT: (args) => FUNC_HANDLERS.CONCATENAR(args),
+  MAYUSC: (args) => String(args[0] ?? '').toUpperCase(),
+  UPPER: (args) => FUNC_HANDLERS.MAYUSC(args),
+  MINUSC: (args) => String(args[0] ?? '').toLowerCase(),
+  LOWER: (args) => FUNC_HANDLERS.MINUSC(args),
+  LARGO: (args) => String(args[0] ?? '').length,
+  LEN: (args) => FUNC_HANDLERS.LARGO(args),
+  RECORTAR: (args) => String(args[0] ?? '').trim(),
+  TRIM: (args) => FUNC_HANDLERS.RECORTAR(args),
+  HOY: () => new Date().toISOString().slice(0, 10),
+  TODAY: () => FUNC_HANDLERS.HOY(),
+  AHORA: () => new Date().toISOString().slice(0, 16).replace('T', ' '),
+  NOW: () => FUNC_HANDLERS.AHORA(),
 };
+FUNC_HANDLERS['CONTAR.SI'] = FUNC_HANDLERS.CONTAR_SI;
+FUNC_HANDLERS['COUNTIF'] = FUNC_HANDLERS.CONTAR_SI;
+FUNC_HANDLERS['SUMAR.SI'] = FUNC_HANDLERS.SUMAR_SI;
+FUNC_HANDLERS['SUMIF'] = FUNC_HANDLERS.SUMAR_SI;
+FUNC_HANDLERS['SI.ERROR'] = FUNC_HANDLERS.SI_ERROR;
+FUNC_HANDLERS['IFERROR'] = FUNC_HANDLERS.SI_ERROR;
+
+export const SUPPORTED_FUNCTIONS = [
+  'SUMA', 'PROMEDIO', 'MIN', 'MAX', 'CONTAR', 'CONTARA', 'CONTAR.SI', 'SUMAR.SI',
+  'SI', 'SI.ERROR', 'Y', 'O', 'NO', 'REDONDEAR', 'ABS', 'RAIZ', 'POTENCIA',
+  'ENTERO', 'RESIDUO', 'PRODUCTO', 'CONCATENAR', 'MAYUSC', 'MINUSC', 'LARGO', 'RECORTAR', 'HOY', 'AHORA',
+];
 
 /**
  * Evalúa una matriz de filas/celdas (strings, números, booleanos o fórmulas `=...`).

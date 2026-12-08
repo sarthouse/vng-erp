@@ -1,36 +1,141 @@
-import { registerBaseFrontend } from './base/index.js';
-import { registerDashboardFrontend } from './dashboard/index.js';
-import { registerContactosFrontend } from './contactos/index.js';
-import { registerInventarioFrontend } from './inventario/index.js';
-import { registerMrpFrontend } from './mrp/index.js';
-import { registerComprasFrontend } from './compras/index.js';
-import { registerVentasFrontend } from './ventas/index.js';
-import { registerTesoreriaFrontend } from './tesoreria/index.js';
-import { registerContabilidadFrontend } from './contabilidad/index.js';
-import { registerAfipFrontend } from './afip/index.js';
-import { registerRrhhFrontend } from './rrhh/index.js';
-import { registerPosFrontend } from './pos/index.js';
-import { registerCrmFrontend } from './crm/index.js';
-import { registerProyectosFrontend } from './proyectos/index.js';
-import { registerWoocommerceFrontend } from './woocommerce/index.js';
-import { registerMercadolibreFrontend } from './mercadolibre/index.js';
+import { addLazyPrefix } from '../router.js';
+
+const MODULES = [
+  {
+    id: 'base',
+    label: 'Base',
+    prefixes: ['/sistema', '/configuracion', '/config/comprobantes', '/bases-datos'],
+    load: () => import('./base/index.js'),
+    register: 'registerBaseFrontend',
+  },
+  {
+    id: 'dashboard',
+    label: 'Dashboard',
+    prefixes: ['/', '/dashboard'],
+    load: () => import('./dashboard/index.js'),
+    register: 'registerDashboardFrontend',
+  },
+  {
+    id: 'contactos',
+    label: 'Contactos',
+    prefixes: ['/contactos'],
+    load: () => import('./contactos/index.js'),
+    register: 'registerContactosFrontend',
+  },
+  {
+    id: 'inventario',
+    label: 'Inventario',
+    prefixes: ['/inventario', '/productos', '/operaciones-stock'],
+    load: () => import('./inventario/index.js'),
+    register: 'registerInventarioFrontend',
+  },
+  {
+    id: 'mrp',
+    label: 'MRP',
+    prefixes: ['/mrp', '/pedidos', '/ordenes', '/produccion', '/pendientes', '/recetas', '/cronograma'],
+    load: () => import('./mrp/index.js'),
+    register: 'registerMrpFrontend',
+  },
+  {
+    id: 'compras',
+    label: 'Compras',
+    prefixes: ['/compras', '/ordenes-compra'],
+    load: () => import('./compras/index.js'),
+    register: 'registerComprasFrontend',
+  },
+  {
+    id: 'ventas',
+    label: 'Ventas',
+    prefixes: ['/ventas', '/condiciones-comerciales'],
+    load: () => import('./ventas/index.js'),
+    register: 'registerVentasFrontend',
+  },
+  {
+    id: 'tesoreria',
+    label: 'Tesorería',
+    prefixes: ['/tesoreria'],
+    load: () => import('./tesoreria/index.js'),
+    register: 'registerTesoreriaFrontend',
+  },
+  {
+    id: 'contabilidad',
+    label: 'Contabilidad',
+    prefixes: ['/contabilidad'],
+    load: () => import('./contabilidad/index.js'),
+    register: 'registerContabilidadFrontend',
+  },
+  {
+    id: 'afip',
+    label: 'AFIP',
+    prefixes: ['/afip', '/config/afip'],
+    load: () => import('./afip/index.js'),
+    register: 'registerAfipFrontend',
+  },
+  {
+    id: 'rrhh',
+    label: 'RRHH',
+    prefixes: ['/rrhh'],
+    load: () => import('./rrhh/index.js'),
+    register: 'registerRrhhFrontend',
+  },
+  {
+    id: 'pos',
+    label: 'POS',
+    prefixes: ['/pos'],
+    load: () => import('./pos/index.js'),
+    register: 'registerPosFrontend',
+  },
+  {
+    id: 'crm',
+    label: 'CRM',
+    prefixes: ['/crm'],
+    load: () => import('./crm/index.js'),
+    register: 'registerCrmFrontend',
+  },
+  {
+    id: 'proyectos',
+    label: 'Proyectos',
+    prefixes: ['/proyectos', '/mi-dia', '/tareas'],
+    load: () => import('./proyectos/index.js'),
+    register: 'registerProyectosFrontend',
+  },
+  {
+    id: 'woocommerce',
+    label: 'WooCommerce',
+    prefixes: ['/woocommerce', '/woo'],
+    load: () => import('./woocommerce/index.js'),
+    register: 'registerWoocommerceFrontend',
+  },
+  {
+    id: 'mercadolibre',
+    label: 'MercadoLibre',
+    prefixes: ['/mercadolibre'],
+    load: () => import('./mercadolibre/index.js'),
+    register: 'registerMercadolibreFrontend',
+  },
+];
 
 export function registerFrontendModules(registry, addRoute, helpers = {}) {
-  registerBaseFrontend(registry, addRoute, helpers);
-  registerDashboardFrontend(registry, addRoute, helpers);
-  registerContactosFrontend(registry, addRoute, helpers);
-  registerInventarioFrontend(registry, addRoute, helpers);
-  registerMrpFrontend(registry, addRoute, helpers);
-  registerComprasFrontend(registry, addRoute, helpers);
-  registerVentasFrontend(registry, addRoute, helpers);
-  registerTesoreriaFrontend(registry, addRoute, helpers);
-  registerContabilidadFrontend(registry, addRoute, helpers);
-  registerAfipFrontend(registry, addRoute, helpers);
-  registerRrhhFrontend(registry, addRoute, helpers);
-  registerPosFrontend(registry, addRoute, helpers);
-  registerCrmFrontend(registry, addRoute, helpers);
-  registerProyectosFrontend(registry, addRoute, helpers);
-  registerWoocommerceFrontend(registry, addRoute, helpers);
-  registerMercadolibreFrontend(registry, addRoute, helpers);
+  for (const mod of MODULES) {
+    registry.register({ id: mod.id, label: mod.label, kind: 'module' });
+
+    let initPromise = null;
+    const loadOnce = () => {
+      if (!initPromise) {
+        initPromise = mod.load()
+          .then((ns) => ns[mod.register](registry, addRoute, helpers))
+          .catch((err) => {
+            initPromise = null;
+            throw err;
+          });
+      }
+      return initPromise;
+    };
+
+    for (const prefix of mod.prefixes) {
+      addLazyPrefix(prefix, loadOnce);
+    }
+  }
+
   registry.register({ id: 'etiquetas-spool', label: 'Etiquetas e Impresión Térmica', kind: 'app' });
 }

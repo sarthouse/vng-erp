@@ -7,5 +7,5 @@ export function registerPosFrontend(registry, addRoute) {
   registerPosTours();
   const guard = createModuleGuard(registry, 'pos', 'Punto de Venta (POS)');
 
-  addRoute('/pos', guard(() => renderPosView()), 'comercial.ver');
+  addRoute('/pos', guard(() => renderPosView()), 'ventas.ver');
 }

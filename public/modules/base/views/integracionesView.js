@@ -3,6 +3,12 @@ import { esc, fmtDateTime, renderActionBtn } from '../../../lib/format.js';
 import { createModal, showConfirmModal, renderDataTable } from '../../../lib/engine/index.js';
 
 let activeTab = 'keys';
+function asList(data, fallbackKey = 'items') {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.[fallbackKey])) return data[fallbackKey];
+  if (Array.isArray(data?.data)) return data.data;
+  return [];
+}
 
 function renderOneTimeSecretModal(title, label, secretVal) {
   createModal({
@@ -44,13 +50,13 @@ export async function renderIntegracionesView() {
     <div class="page-header">
       <div>
         <h1>REST API y Webhooks</h1>
-        <p class="subtitle">Credenciales de acceso programático, permisos granulares, suscripciones a eventos y documentación OpenAPI.</p>
+        <p class="muted">Credenciales de acceso programático, permisos granulares, suscripciones a eventos y documentación OpenAPI.</p>
       </div>
     </div>
-    <div class="tabs mb-md" id="integ-tabs">
-      <button type="button" class="tab ${activeTab === 'keys' ? 'active' : ''}" data-tab="keys">API Keys y Permisos</button>
-      <button type="button" class="tab ${activeTab === 'webhooks' ? 'active' : ''}" data-tab="webhooks">Webhooks Salientes</button>
-      <button type="button" class="tab ${activeTab === 'docs' ? 'active' : ''}" data-tab="docs">Documentación API</button>
+    <div class="ve-detail-tabs mb-md" id="integ-tabs">
+      <button type="button" class="ve-detail-tab ${activeTab === 'keys' ? 'active' : ''}" data-tab="keys">API Keys y Permisos</button>
+      <button type="button" class="ve-detail-tab ${activeTab === 'webhooks' ? 'active' : ''}" data-tab="webhooks">Webhooks Salientes</button>
+      <button type="button" class="ve-detail-tab ${activeTab === 'docs' ? 'active' : ''}" data-tab="docs">Documentación API</button>
     </div>
     <div id="integ-tab-body"></div>
   `;
@@ -61,7 +67,7 @@ export async function renderIntegracionesView() {
   }));
 
   const drawTab = async () => {
-    root.querySelectorAll('#integ-tabs .tab').forEach(btn => {
+    root.querySelectorAll('#integ-tabs .ve-detail-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tab === activeTab);
     });
 
@@ -74,7 +80,7 @@ export async function renderIntegracionesView() {
     }
   };
 
-  root.querySelectorAll('#integ-tabs .tab').forEach(btn => {
+  root.querySelectorAll('#integ-tabs .ve-detail-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       activeTab = btn.dataset.tab;
       drawTab();
@@ -85,7 +91,24 @@ export async function renderIntegracionesView() {
 }
 
 async function renderApiKeysTab(container, allPerms) {
-  const keys = await api('/api/api-keys').catch(() => []);
+  const session = await api('/api/auth/me').catch(() => null);
+  const me = session?.user ?? session;
+  if (!me?.es_admin) {
+    container.innerHTML = `
+      <div class="card">
+        <div class="alert alert-warn">
+          Solo los usuarios administradores pueden ver, crear, asignar o rotar API Keys.
+        </div>
+      </div>
+    `;
+    return;
+  }
+  const [rawKeys, rawUsuarios] = await Promise.all([
+    api('/api/api-keys').catch(() => []),
+    api('/api/usuarios').catch(() => []),
+  ]);
+  const keys = asList(rawKeys, 'api_keys')
+  const activeUsers= asList(rawKeys, 'usuarios').filter(u => Number(u.activo) === 1);
   container.innerHTML = `
     <div class="card">
       <div class="card-header">
@@ -116,9 +139,20 @@ async function renderApiKeysTab(container, allPerms) {
       size: 'lg',
       bodyHtml: `
         <form id="form-apikey" class="form-grid">
-          <label class="full">
+          <label>
             <span>Nombre descriptivo *</span>
             <input type="text" name="nombre" required value="${esc(existing?.nombre || '')}" placeholder="Ej: Integración ERP Contable / Tienda" />
+          </label>
+          <label>
+            <span>Usuario asociado *</span>
+            <select name="usuario_id" required>
+              ${activeUsers.length
+                ? activeUsers.map(u => {
+                    const selectedId = Number(existing?.usuario_id || me?.id || activeUsers[0]?.id);
+                    return `<option value="${u.id}" ${Number(u.id) === selectedId ? 'selected' : ''}>${esc(u.nombre)} (${esc(u.username)})</option>`;
+                  }).join('')
+                : `<option value="${esc(existing?.usuario_id || me?.id || '')}">${esc(me?.nombre || 'Usuario actual')}</option>`}
+            </select>
           </label>
           <label>
             <span>Rate Limit (req/min)</span>
@@ -134,14 +168,15 @@ async function renderApiKeysTab(container, allPerms) {
           </label>
           <div class="full">
             <span class="muted">Permisos habilitados *</span>
-            <div class="checkbox-group mt-sm">
+            <div class="perm-list mt-sm">
               ${Array.from(grouped.entries()).map(([grp, items]) => `
-                <div class="card">
-                  <strong class="text-sm">${esc(grp.toUpperCase())}</strong>
+                <div class="perm-group">
+                  <div class="perm-group-title">${esc(grp.toUpperCase())}</div>
                   ${items.map(it => `
-                    <label class="checkbox-row mt-xs">
+                    <label class="checkbox-row">
                       <input type="checkbox" name="permisos" value="${esc(it.key)}" ${selectedPerms.has(it.key) ? 'checked' : ''} />
-                      <span>${esc(it.label)} <code>${esc(it.key)}</code></span>
+                      <span>${esc(it.label)}</span>
+                      <code class="perm-code">${esc(it.key)}</code>
                     </label>
                   `).join('')}
                 </div>
@@ -166,6 +201,7 @@ async function renderApiKeysTab(container, allPerms) {
           const fd = new FormData(ev.currentTarget);
           const payload = {
             nombre: String(fd.get('nombre') || '').trim(),
+            usuario_id: Number(fd.get('usuario_id')) || null,
             rate_limit_rpm: Number(fd.get('rate_limit_rpm') || 120),
             expira_at: String(fd.get('expira_at') || '').trim() || null,
             ip_whitelist: String(fd.get('ip_whitelist') || '').trim(),
@@ -199,6 +235,7 @@ async function renderApiKeysTab(container, allPerms) {
     selectable: false,
     columns: [
       { key: 'nombre', label: 'Nombre', render: r => `<strong>${esc(r.nombre)}</strong>` },
+      { key: 'usuario_nombre', label: 'Usuario', render: r => r.usuario_nombre ? `${esc(r.usuario_nombre)} <span class="muted">(${esc(r.usuario_username || '')})</span>` : '<span class="muted">Sin asignar</span>' },
       { key: 'key_prefix', label: 'Prefijo', render: r => `<code>${esc(r.key_prefix)}...</code>` },
       { key: 'permisos', label: 'Permisos', render: r => (r.permisos || []).map(p => `<span class="badge badge-muted">${esc(p)}</span>`).join(' ') },
       { key: 'rate_limit_rpm', label: 'Límite', render: r => `${Number(r.rate_limit_rpm || 120)} rpm` },
@@ -334,17 +371,22 @@ async function renderWebhooksTab(container, allEvents) {
           </label>
           <div class="full">
             <span class="muted">Eventos suscriptos *</span>
-            <div class="checkbox-group mt-sm">
-              <label class="checkbox-row">
-                <input type="checkbox" name="eventos" value="*" ${selectedEvs.has('*') ? 'checked' : ''} />
-                <span><strong>Todos los eventos (*)</strong></span>
-              </label>
-              ${allEvents.filter(e => e.id !== 'webhook.test').map(e => `
+            <div class="perm-list mt-sm">
+              <div class="perm-group">
+                <div class="perm-group-title">EVENTOS DISPONIBLES</div>
                 <label class="checkbox-row">
-                  <input type="checkbox" name="eventos" value="${esc(e.id)}" ${selectedEvs.has(e.id) ? 'checked' : ''} />
-                  <span><code>${esc(e.id)}</code> — ${esc(e.modulo)}</span>
+                  <input type="checkbox" name="eventos" value="*" ${selectedEvs.has('*') ? 'checked' : ''} />
+                  <span><strong>Todos los eventos</strong></span>
+                  <code class="perm-code">*</code>
                 </label>
-              `).join('')}
+                ${allEvents.filter(e => e.id !== 'webhook.test').map(e => `
+                  <label class="checkbox-row">
+                    <input type="checkbox" name="eventos" value="${esc(e.id)}" ${selectedEvs.has(e.id) ? 'checked' : ''} />
+                    <span>${esc(e.modulo)}</span>
+                    <code class="perm-code">${esc(e.id)}</code>
+                  </label>
+                `).join('')}
+              </div>
             </div>
           </div>
           ${isEdit ? `

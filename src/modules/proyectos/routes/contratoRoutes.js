@@ -17,6 +17,7 @@ const router = createRouter();
 router.get('/api/carpetas/:id/contenido', ({ params }) => orNotFound(carpetas.getContenido(Number(params.id)), 'Carpeta/expediente no encontrado'));
 mountCrud(router, '/api/carpetas', {
   list: (q) => carpetas.listCarpetas({ tipo: q.get('tipo') || '', estado: q.get('estado') || '', proyecto_id: q.get('proyecto_id') || '', q: q.get('q') || '' }),
+  get: (id) => carpetas.carpetaRepo.findById(Number(id)),
   create: (b, u) => carpetas.createCarpeta(b, u),
   update: (id, b, u) => carpetas.updateCarpeta(id, b, u),
   remove: (id) => carpetas.deleteCarpeta(id),
@@ -25,6 +26,7 @@ mountCrud(router, '/api/carpetas', {
 // Cláusulas y Plantillas
 mountCrud(router, '/api/clausulas', {
   list: (q) => assembler.listClausulas({ categoria: q.get('categoria') || '' }),
+  get: (id) => assembler.clausulaRepo.findById(Number(id)),
   create: (b, u) => assembler.createClausula(b, u),
   update: (id, b, u) => assembler.updateClausula(id, b, u),
   remove: (id) => assembler.deleteClausula(id),
@@ -34,6 +36,7 @@ mountCrud(router, '/api/clausulas', {
 router.post('/api/plantillas-doc/ensamblar', ({ body }) => ({ html: assembler.ensamblarHtml(body) }), { status: 200 });
 mountCrud(router, '/api/plantillas-doc', {
   list: () => assembler.listPlantillas(),
+  get: (id) => assembler.plantillaRepo.findById(Number(id)),
   create: (b, u) => assembler.createPlantilla(b, u),
   update: (id, b, u) => assembler.updatePlantilla(id, b, u),
   remove: (id) => assembler.deletePlantilla(id),

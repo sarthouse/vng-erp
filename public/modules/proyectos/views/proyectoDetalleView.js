@@ -14,8 +14,6 @@ import {
   showConfirmModal,
 } from '../../../lib/engine/index.js';
 import { openEventoModal } from '../components/eventoModal.js';
-import { openDocumentoModal } from '../components/documentoModal.js';
-import { openHojaModal } from '../components/hojaModal.js';
 import { mountArchivosTab } from '../components/archivosTab.js';
 
 const ESTADOS_TAREA_LIST = [
@@ -356,7 +354,7 @@ export async function renderProyectoDetalleView(proyectoId) {
                 <div><span class="muted">Presupuesto Horas</span><strong>${fmtNum(pry.presupuesto_horas || 0, 1)} h</strong></div>
                 <div><span class="muted">Presupuesto ($)</span><strong>${fmtMoney(pry.presupuesto_monto || 0)}</strong></div>
               </div>
-              ${pry.descripcion ? `<p class="muted">${esc(pry.descripcion)}</p>` : ''}
+              ${pry.descripcion ? `<div class="card-body"><p class="muted">${esc(pry.descripcion)}</p></div>` : ''}
             </div>
             <div class="card">
               <div class="card-header">
@@ -570,15 +568,15 @@ export async function renderProyectoDetalleView(proyectoId) {
           `,
           onMount: (panel) => {
             panel.querySelector('#btn-pry-nuevo-doc')?.addEventListener('click', () => {
-              openDocumentoModal({ proyectoId: id, proyectos: [pry], documentos: docs, onSaved: draw });
+              navigate(`/proyectos/documentos/nuevo?proyecto_id=${id}`);
             });
             renderDataTable(panel.querySelector('#pry-docs-table'), {
               tableKey: `pry_docs_${id}`,
               emptyText: 'No hay artículos ni informes en este proyecto.',
               rows: docs,
-              onRowClick: (d) => openDocumentoModal({ doc: d, proyectoId: id, proyectos: [pry], documentos: docs, onSaved: draw }),
+              onRowClick: (d) => navigate(`/proyectos/documentos/${d.id}`),
               columns: [
-                { key: 'titulo', label: 'Título', render: (d) => `<strong>${esc(d.titulo)}</strong>` },
+                { key: 'titulo', label: 'Título', render: (d) => `<a href="/proyectos/documentos/${d.id}" data-link class="link-primary"><strong>${esc(d.titulo)}</strong></a>` },
                 { key: 'tipo', label: 'Tipo', render: (d) => `<span class="badge badge-info">${esc(d.tipo)}</span>` },
                 { key: 'estado', label: 'Estado', render: (d) => `<span class="badge ${d.estado === ESTADOS_DOCUMENTO_PROYECTO.PUBLICADO ? 'badge-ok' : 'badge-muted'}">${esc(d.estado)}</span>` },
                 { key: 'autor_nombre', label: 'Autor', render: (d) => esc(d.autor_nombre || '-') },
@@ -598,8 +596,7 @@ export async function renderProyectoDetalleView(proyectoId) {
             panel.querySelectorAll('[data-pdoc-edit]').forEach(btn => {
               btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const d = docs.find(x => String(x.id) === btn.dataset.pdocEdit);
-                if (d) openDocumentoModal({ doc: d, proyectoId: id, proyectos: [pry], documentos: docs, onSaved: draw });
+                navigate(`/proyectos/documentos/${btn.dataset.pdocEdit}`);
               });
             });
             panel.querySelectorAll('[data-pdoc-pdf]').forEach(btn => {
@@ -652,15 +649,15 @@ export async function renderProyectoDetalleView(proyectoId) {
           `,
           onMount: (panel) => {
             panel.querySelector('#btn-pry-nueva-hoja')?.addEventListener('click', () => {
-              openHojaModal({ proyectoId: id, proyectos: [pry], onSaved: draw });
+              navigate(`/proyectos/hojas/nuevo?proyecto_id=${id}`);
             });
             renderDataTable(panel.querySelector('#pry-hojas-table'), {
               tableKey: `pry_hojas_${id}`,
               emptyText: 'Sin hojas de cálculo cargadas en este proyecto.',
               rows: hojas,
-              onRowClick: (h) => openHojaModal({ hoja: h, proyectoId: id, proyectos: [pry], onSaved: draw }),
+              onRowClick: (h) => navigate(`/proyectos/hojas/${h.id}`),
               columns: [
-                { key: 'nombre', label: 'Hoja', render: (h) => `<strong>${esc(h.nombre)}</strong>` },
+                { key: 'nombre', label: 'Hoja', render: (h) => `<a href="/proyectos/hojas/${h.id}" data-link class="link-primary"><strong>${esc(h.nombre)}</strong></a>` },
                 { key: 'columnas', label: 'Columnas', align: 'right', render: (h) => String(h.columnas?.length || 0) },
                 { key: 'filas', label: 'Filas', align: 'right', render: (h) => String(h.filas?.length || 0) },
                 {
@@ -674,8 +671,7 @@ export async function renderProyectoDetalleView(proyectoId) {
             panel.querySelectorAll('[data-phoja-edit]').forEach(btn => {
               btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const h = hojas.find(x => String(x.id) === btn.dataset.phojaEdit);
-                if (h) openHojaModal({ hoja: h, proyectoId: id, proyectos: [pry], onSaved: draw });
+                navigate(`/proyectos/hojas/${btn.dataset.phojaEdit}`);
               });
             });
           },

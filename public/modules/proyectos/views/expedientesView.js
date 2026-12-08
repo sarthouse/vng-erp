@@ -1,6 +1,7 @@
 import { api, toast } from '../../../lib/api.js';
 import { ESTADOS_CARPETA } from '../../../lib/ssotConstants.js';
 import { esc, renderActionBtn } from '../../../lib/format.js';
+import { navigate } from '../../../router.js';
 import { renderMetaPanel } from '../../../lib/metaPanel.js';
 import {
   mountPageView,
@@ -185,14 +186,14 @@ export async function renderExpedientesView() {
           tableKey: 'proyecto_carpetas',
           emptyText: 'No hay carpetas ni expedientes creados.',
           rows: treeRows,
-          onRowClick: (c) => openContenidoModal(c),
+          onRowClick: (c) => navigate(`/proyectos/expedientes/${c.id}`),
           columns: [
             {
               key: 'nombre',
               label: 'Nombre',
               render: (c) => {
                 const indent = c._depth ? `${'└─ '.repeat(Math.min(c._depth, 4))}` : '';
-                return `<strong>${esc(indent)}${esc(c.nombre)}</strong>${c.codigo ? ` <span class="muted">(${esc(c.codigo)})</span>` : ''}`;
+                return `<a href="/proyectos/expedientes/${c.id}" data-link class="link-primary"><strong>${esc(indent)}${esc(c.nombre)}</strong></a>${c.codigo ? ` <span class="muted">(${esc(c.codigo)})</span>` : ''}`;
               },
             },
             { key: 'tipo', label: 'Tipo', render: (c) => (c.tipo === 'expediente' ? '<span class="badge badge-info">Expediente</span>' : '<span class="badge badge-muted">Carpeta</span>') },
@@ -216,13 +217,11 @@ export async function renderExpedientesView() {
 
         root.querySelectorAll('[data-carp-view]').forEach(b => b.addEventListener('click', (e) => {
           e.stopPropagation();
-          const c = carpetas.find(x => String(x.id) === b.dataset.carpView);
-          if (c) openContenidoModal(c);
+          navigate(`/proyectos/expedientes/${b.dataset.carpView}`);
         }));
         root.querySelectorAll('[data-carp-edit]').forEach(b => b.addEventListener('click', (e) => {
           e.stopPropagation();
-          const c = carpetas.find(x => String(x.id) === b.dataset.carpEdit);
-          if (c) openCarpetaModal(c);
+          navigate(`/proyectos/expedientes/${b.dataset.carpEdit}`);
         }));
         root.querySelectorAll('[data-carp-del]').forEach(b => b.addEventListener('click', async (e) => {
           e.stopPropagation();

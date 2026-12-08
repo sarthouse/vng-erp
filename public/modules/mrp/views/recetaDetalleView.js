@@ -122,7 +122,7 @@ export async function renderRecetaDetalleView({ id }) {
         <div class="card-header">
           <div>
             <h2>Insumos de la Receta</h2>
-            <span class="text-sm-muted">Click en una celda para editar · Tab/Enter navega · Ctrl+V pega desde Excel · Costo base: <strong>${fmtMoney(costoBase)} / u.</strong></span>
+            <span class="text-sm-muted">Click en una celda para editar · Tab/Enter navega · Ctrl+V pega desde planilla · Costo base: <strong>${fmtMoney(costoBase)} / u.</strong></span>
           </div>
           <button type="button" class="btn btn-sm" id="btn-map-plantilla-variantes">+ Mapear por variante</button>
         </div>

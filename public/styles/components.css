@@ -153,9 +153,16 @@
 
 .card-body { padding: 16px; }
 
-.card > form, .card > .form-grid, .card > .toolbar, .card > .actions, .card > .kpis, .card > .ve-detail-tabs, .card > .bulk-bar, .card > div > .toolbar, .card > div > .form-grid, .card > div > .bulk-bar {
+.card > form, .card > .form-grid, .card > .toolbar, .card > .actions, .card > .kpis, .card > .ve-detail-tabs, .card > .ve-toolbar-actions, .card > .bulk-bar, .card > div > .toolbar, .card > div > .form-grid, .card > div > .ve-toolbar-actions, .card > div > .bulk-bar {
   padding: 14px 16px;
   margin-bottom: 0;
+}
+
+.ve-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .card > .bulk-bar, .card > div > .bulk-bar {
@@ -657,12 +664,25 @@ input[type="number"] {
   cursor: pointer;
   margin: 0;
 }
-.checkbox-group input[type="checkbox"] {
+.checkbox-group input[type="checkbox"],
+.checkbox-row input[type="checkbox"] {
   width: auto;
   height: auto;
   min-height: 0;
   margin: 0;
   flex-shrink: 0;
+}
+
+.checkbox-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text);
+  cursor: pointer;
+  margin: 0;
 }
 
 /* Harmonized global form controls */
